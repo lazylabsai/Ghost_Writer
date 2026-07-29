@@ -1,3 +1,24 @@
+import type {
+  AnswerRequest,
+  AnswerStreamEvent,
+  MeetingAudioHealth,
+  MeetingStartMetadata,
+  RawAudioFrame,
+  TranscriptEvent,
+  VoiceEnrollmentProfile,
+} from '../../shared/meetingTypes';
+
+export interface OllamaModelCatalogEntry {
+  name: string;
+  description?: string;
+  size?: string;
+  family?: string;
+  parameterSize?: string;
+  quantizationLevel?: string;
+  runtime?: any;
+  memory?: any;
+}
+
 export interface ElectronAPI {
   updateContentDimensions: (dimensions: {
     width: number
@@ -49,7 +70,7 @@ export interface ElectronAPI {
   getActiveShortcut: () => Promise<string>
 
   // LLM Model Management
-  getCurrentLlmConfig: () => Promise<{ provider: "ollama" | "gemini"; model: string; isOllama: boolean }>
+  getCurrentLlmConfig: () => Promise<{ provider: string; model: string; isOllama: boolean }>
   getAvailableOllamaModels: () => Promise<string[]>
   switchToOllama: (model?: string, url?: string) => Promise<{ success: boolean; error?: string }>
   switchToGemini: (apiKey?: string, modelId?: string) => Promise<{ success: boolean; error?: string }>;
@@ -68,7 +89,7 @@ export interface ElectronAPI {
   getStoredCredentials: () => Promise<{ hasGeminiKey: boolean; hasGroqKey: boolean; hasOpenaiKey: boolean; hasClaudeKey: boolean; hasNvidiaKey: boolean; hasDeepseekKey: boolean; hasOpenrouterKey: boolean; googleServiceAccountPath: string | null; sttProvider: string; hasSttGroqKey: boolean; hasSttOpenaiKey: boolean; hasDeepgramKey: boolean; hasElevenLabsKey: boolean; hasAzureKey: boolean; azureRegion: string; hasIbmWatsonKey: boolean; ibmWatsonRegion: string; hasResume: boolean; hasJobDescription: boolean; airGapMode: boolean; telemetryEnabled: boolean }>
 
   // Native Audio Service Events
-  onNativeAudioTranscript: (callback: (transcript: { speaker: string; text: string; final: boolean }) => void) => () => void
+  onNativeAudioTranscript: (callback: (transcript: TranscriptEvent) => void) => () => void
   onNativeAudioSuggestion: (callback: (suggestion: { context: string; lastQuestion: string; confidence: number }) => void) => () => void
   onNativeAudioConnected: (callback: () => void) => () => void
   onNativeAudioDisconnected: (callback: () => void) => () => void
@@ -82,13 +103,31 @@ export interface ElectronAPI {
   getRecognitionLanguages: () => Promise<Record<string, any>>
 
   getNativeAudioStatus: () => Promise<{ connected: boolean }>
-  getWhisperStatus: () => Promise<{ hasBinary: boolean; hasModel: boolean; isDownloading: boolean; selectedModel: string; installedModels?: Record<string, boolean>; progress?: number; downloadingModel?: string | null; customBinaryPath?: string; customModelPath?: string }>
-  setupWhisper: (model?: string) => Promise<boolean>
-  downloadWhisperModel: (model: string) => Promise<{ success: boolean; status: any }>
-  onWhisperDownloadProgress: (callback: (data: { model: string; progress: number }) => void) => () => void
-  setLocalWhisperModel: (model: string) => Promise<{ success: boolean; status: any }>
-  setLocalWhisperPaths: (binaryPath?: string, modelPath?: string) => Promise<{ success: boolean; status: any }>
-  selectLocalFile: (prompt: string, filters: any[]) => Promise<string | null>
+  listLocalSttModels: () => Promise<any[]>
+  downloadLocalSttModel: (modelId: string, source?: { url?: string; mirrorBaseUrl?: string }) => Promise<{ success: boolean; status?: any; error?: string }>
+  cancelLocalSttModelDownload: (modelId: string) => Promise<{ success: boolean; status?: any; error?: string }>
+  deleteLocalSttModel: (modelId: string) => Promise<{ success: boolean; status?: any; error?: string }>
+  getLocalSttModelStatus: () => Promise<any>
+  setLocalSttModel: (modelId: string) => Promise<{ success: boolean; status?: any; error?: string }>
+  getAvailableSttAccelerators: () => Promise<any>
+  setSttAccelerator: (settings: { whisper?: string; ort?: string; gpuDevice?: number }) => Promise<{ success: boolean; error?: string }>
+  benchmarkLocalSttModels: (modelIds?: string[]) => Promise<{ success: boolean; results?: Record<string, any>; error?: string }>
+  onLocalSttModelStatus: (callback: (status: any) => void) => () => void
+  getLocalSttChunkInterval: () => Promise<{ intervalMs: number; minMs: number; maxMs: number; defaultMs: number }>
+  setLocalSttChunkInterval: (intervalMs: number) => Promise<{ success: boolean; intervalMs: number; error?: string }>
+  getDiarizationModelStatus: () => Promise<any>
+  downloadDiarizationModel: () => Promise<{ success: boolean; status?: any; error?: string }>
+  cancelDiarizationModelDownload: () => Promise<{ success: boolean; status?: any; error?: string }>
+  deleteDiarizationModel: () => Promise<{ success: boolean; status?: any; error?: string }>
+  getVoiceEnrollmentProfile: () => Promise<VoiceEnrollmentProfile | null>
+  captureVoiceEnrollmentSample: (deviceId?: string, durationMs?: number) => Promise<{ success: boolean; sampleCount?: number; durationMs?: number; error?: string }>
+  completeVoiceEnrollment: (name?: string) => Promise<{ success: boolean; profile?: VoiceEnrollmentProfile; error?: string }>
+  resetVoiceEnrollment: () => Promise<{ success: boolean; error?: string }>
+  getMeetingAudioHealth: () => Promise<MeetingAudioHealth>
+  getEmailAuthStatus: () => Promise<{ enabled: boolean; verified: boolean; verifiedEmail: string | null; profileEmail: string | null; matchesProfile: boolean; error?: string }>
+  sendEmailVerificationOtp: (email: string) => Promise<{ success: boolean; error?: string }>
+  verifyEmailVerificationOtp: (email: string, token: string) => Promise<{ success: boolean; error?: string; status?: { enabled: boolean; verified: boolean; verifiedEmail: string | null; profileEmail: string | null; matchesProfile: boolean } }>
+  clearEmailAuthSession: () => Promise<{ success: boolean; error?: string }>
 
   // Audio Test
   startAudioTest: (deviceId?: string) => Promise<void>
@@ -97,18 +136,20 @@ export interface ElectronAPI {
 
   // Intelligence Mode IPC
   generateAssist: () => Promise<{ insight: string | null }>
-  generateWhatToSay: (question?: string, imagePaths?: string[]) => Promise<{ answer: string | null; question?: string; error?: string }>
+  generateWhatToSay: (request: AnswerRequest) => Promise<AnswerStreamEvent>
   generateFollowUp: (intent: string, userRequest?: string, imagePaths?: string[]) => Promise<{ refined: string | null; intent: string }>
   generateFollowUpQuestions: (imagePath?: string) => Promise<{ questions: string | null }>
   generateRecap: () => Promise<{ summary: string | null }>
   submitManualQuestion: (question: string) => Promise<{ answer: string | null; question: string }>
   getIntelligenceContext: () => Promise<{ context: string; lastAssistantMessage: string | null; activeMode: string }>
   resetIntelligence: () => Promise<{ success: boolean; error?: string }>
-  onAudioCaptureFallback: (callback: (data: { reason: string }) => void) => () => void
-  sendRawAudio: (data: Buffer) => void
+  onAudioCaptureFallback: (callback: (data: { reason: string; source?: 'microphone' | 'system' | 'both'; mode?: string }) => void) => () => void
+  onStopAudioCaptureFallback: (callback: () => void) => () => void
+  onMeetingAudioHealth: (callback: (health: MeetingAudioHealth) => void) => () => void
+  sendRawAudio: (frame: RawAudioFrame) => void
 
   // Meeting Lifecycle
-  startMeeting: (metadata?: any) => Promise<{ success: boolean; error?: string }>
+  startMeeting: (metadata?: MeetingStartMetadata) => Promise<{ success: boolean; error?: string }>
   endMeeting: () => Promise<{ success: boolean; error?: string }>
   getRecentMeetings: () => Promise<Array<{ id: string; title: string; date: string; duration: string; summary: string }>>
   getMeetingDetails: (id: string) => Promise<any>
@@ -120,8 +161,8 @@ export interface ElectronAPI {
 
   // Intelligence Mode Events
   onIntelligenceAssistUpdate: (callback: (data: { insight: string }) => void) => () => void
-  onIntelligenceSuggestedAnswerToken: (callback: (data: { token: string; question: string; confidence: number }) => void) => () => void
-  onIntelligenceSuggestedAnswer: (callback: (data: { answer: string; question: string; confidence: number }) => void) => () => void
+  onIntelligenceSuggestedAnswerToken: (callback: (data: AnswerStreamEvent) => void) => () => void
+  onIntelligenceSuggestedAnswer: (callback: (data: AnswerStreamEvent) => void) => () => void
   onIntelligenceRefinedAnswerToken: (callback: (data: { token: string; intent: string }) => void) => () => void
   onIntelligenceRefinedAnswer: (callback: (data: { answer: string; intent: string }) => void) => () => void
   onIntelligenceFollowUpQuestionsUpdate: (callback: (data: { questions: string }) => void) => () => void
@@ -183,16 +224,7 @@ export interface ElectronAPI {
   uploadProject: (filePath: string) => Promise<{ success: boolean; text?: string; error?: string }>
   uploadAgenda: (filePath: string) => Promise<{ success: boolean; text?: string; error?: string }>
   getContextDocuments: () => Promise<{ resumeText: string; jdText: string; projectText: string; agendaText: string; isMeetingMode: boolean }>
-  getUserProfile: () => Promise<{
-    fullName: string
-    preferredName?: string
-    email?: string
-    currentRole?: string
-    company?: string
-    targetRole?: string
-    createdAt?: string
-    updatedAt?: string
-  } | null>
+  getUserProfile: () => Promise<any>
   saveUserProfile: (profile: {
     fullName: string
     preferredName?: string
@@ -200,7 +232,7 @@ export interface ElectronAPI {
     currentRole?: string
     company?: string
     targetRole?: string
-  }) => Promise<{ success: boolean; error?: string }>
+  }) => Promise<{ success: boolean; error?: string; profile?: any; cloudSync?: { success: boolean; error?: string } }>
   clearProject: () => Promise<{ success: boolean }>
   clearAgenda: () => Promise<{ success: boolean }>
   clearResume: () => Promise<{ success: boolean }>
@@ -218,16 +250,18 @@ export interface ElectronAPI {
   onRAGStreamError: (callback: (data: { meetingId?: string; global?: boolean; error: string }) => void) => () => void
 
   // STT Provider Management
-  setSttProvider: (provider: 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper') => Promise<{ success: boolean; error?: string }>
+  setSttProvider: (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-native') => Promise<{ success: boolean; error?: string }>
   getSttProvider: () => Promise<string>
   getAirGapMode: () => Promise<boolean>
-  setAirGapMode: (enabled: boolean) => Promise<{ success: boolean; error?: string; status?: { enabled: boolean; localWhisperReady: boolean; localWhisperModelReady: boolean; ollamaReachable: boolean; localTextModelReady: boolean; localVisionModelReady: boolean; activeOllamaModel: string; errors: string[] } }>
-  getFullPrivacyStatus: () => Promise<{ enabled: boolean; localWhisperReady: boolean; localWhisperModelReady: boolean; ollamaReachable: boolean; localTextModelReady: boolean; localVisionModelReady: boolean; activeOllamaModel: string; errors: string[] }>
+  setAirGapMode: (enabled: boolean) => Promise<{ success: boolean; error?: string; status?: { enabled: boolean; activeSttProvider: string; localNativeReady: boolean; localNativeModelReady: boolean; localSttReady: boolean; localSttModelReady: boolean; localSttDownloading: boolean; ollamaReachable: boolean; localTextModelReady: boolean; localVisionModelReady: boolean; activeOllamaModel: string; errors: string[] } }>
+  getFullPrivacyStatus: () => Promise<{ enabled: boolean; activeSttProvider: string; localNativeReady: boolean; localNativeModelReady: boolean; localSttReady: boolean; localSttModelReady: boolean; localSttDownloading: boolean; ollamaReachable: boolean; localTextModelReady: boolean; localVisionModelReady: boolean; activeOllamaModel: string; errors: string[] }>
 
 
   // Customizable Prompts
   getPromptSettings: () => Promise<Record<string, { defaultPromptId: string; extraInstructions?: string; fullOverride?: string; enabled: boolean; validation?: { isValid: boolean; error?: string } }>>
   updatePromptSettings: (mode: string, patch: { extraInstructions?: string; fullOverride?: string; enabled?: boolean }) => Promise<{ success: boolean; error?: string }>
+  getOllamaModelCatalog: () => Promise<OllamaModelCatalogEntry[]>
+  getAvailableOpenrouterModels: () => Promise<any[]>
   getDefaultPromptTemplates: () => Promise<Record<string, { id: string; title: string; description: string; sessionMode: 'interview' | 'meeting' | 'global'; prompt: string }>>
   updateGlobalInstructions: (sessionMode: 'interview' | 'meeting', instructions: string) => Promise<{ success: boolean; error?: string }>
   getGlobalInstructions: () => Promise<{ globalInterviewInstructions: string; globalMeetingInstructions: string }>
@@ -249,6 +283,8 @@ export interface ElectronAPI {
   setRemoteDisplayPin: (pin: string) => Promise<{ success: boolean; error?: string }>
   getRemoteDisplayPort: () => Promise<number>
   setRemoteDisplayPort: (port: number) => Promise<{ success: boolean; error?: string }>
+  getRemoteDisplayEnabled: () => Promise<boolean>
+  setRemoteDisplayEnabled: (enabled: boolean) => Promise<{ success: boolean; enabled?: boolean; error?: string }>
 }
 
 declare global {

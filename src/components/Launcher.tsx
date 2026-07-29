@@ -759,16 +759,16 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                                                                              try {
                                                                                                  const fullMeeting = await window.electronAPI.getMeetingDetails(m.id);
                                                                                                  if (fullMeeting) {
-                                                                                                     generateMeetingPDF(fullMeeting);
+                                                                                                     await generateMeetingPDF(fullMeeting);
                                                                                                  } else {
-                                                                                                     generateMeetingPDF(m);
+                                                                                                     await generateMeetingPDF(m);
                                                                                                  }
                                                                                              } catch (e) {
                                                                                                  console.error("Failed to fetch details for PDF", e);
-                                                                                                 generateMeetingPDF(m);
+                                                                                                 await generateMeetingPDF(m);
                                                                                              }
                                                                                          } else {
-                                                                                             generateMeetingPDF(m);
+                                                                                             await generateMeetingPDF(m);
                                                                                          }
                                                                                      }}
                                                                                  >

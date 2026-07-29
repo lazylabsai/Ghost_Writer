@@ -19,7 +19,7 @@
 
 Full Privacy Mode requires:
 
-- Local Whisper runtime and model configured.
+- Local Native STT runtime and a downloaded model configured.
 - Ollama running locally.
 - At least one local text model pulled in Ollama (e.g., `ollama run qwen2.5:7b`).
 - A local vision-capable model if you want screenshot analysis (e.g., `ollama run llava`).
@@ -32,9 +32,7 @@ Full Privacy Mode requires:
 
 ### Where is the app installed?
 
-- The one-command setup scripts clone the repository to:
-  - Windows: `~\Desktop\Ghost_Writer`
-  - macOS: `~/Desktop/Ghost_Writer`
+- The Windows setup script clones the repository to `~\Desktop\Ghost_Writer`.
 - You must launch it via terminal using `npm start` from inside that directory.
 
 ## Remote Display issues
@@ -49,8 +47,8 @@ Full Privacy Mode requires:
 ### PIN authentication fails
 
 - Verify the PIN in your PC Settings > Remote Display.
-- Enter exactly 4 digits.
-- The default PIN is `0000`.
+- Enter exactly 6 digits.
+- The app generates a random PIN; there is no shared default PIN.
 
 ### Mobile view not loading (Not Found)
 

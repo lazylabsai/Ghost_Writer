@@ -6,7 +6,6 @@ import { exec as execCb } from "node:child_process"
 import { promisify } from "node:util"
 import { app } from "electron"
 import { v4 as uuidv4 } from "uuid"
-import screenshot from "screenshot-desktop"
 
 const isDev = process.env.NODE_ENV === "development" && !app.isPackaged;
 

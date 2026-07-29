@@ -3,7 +3,7 @@
  * Configuration for STT providers (Google gRPC, REST, WebSocket)
  */
 
-export type SttProviderId = 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson';
+export type SttProviderId = 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson';
 
 export interface SttProviderConfig {
     id: SttProviderId;
@@ -23,15 +23,6 @@ export interface SttProviderConfig {
 }
 
 export const STT_PROVIDERS: Record<SttProviderId, SttProviderConfig> = {
-    google: {
-        id: 'google',
-        name: 'Google Cloud (Default)',
-        description: 'Uses gRPC streaming via Google Cloud Service Account',
-        endpoint: '', // Google uses gRPC, not REST
-        model: '',
-        authHeader: () => ({}),
-        responseContentPath: '',
-    },
     groq: {
         id: 'groq',
         name: 'Groq Whisper (Fast)',
@@ -117,5 +108,5 @@ export const STT_PROVIDERS: Record<SttProviderId, SttProviderConfig> = {
 
 export const STT_PROVIDER_OPTIONS = Object.values(STT_PROVIDERS);
 
-export const DEFAULT_STT_PROVIDER: SttProviderId = 'google';
+export const DEFAULT_STT_PROVIDER: SttProviderId = 'deepgram';
 

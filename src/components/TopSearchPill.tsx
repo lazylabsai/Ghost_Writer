@@ -195,7 +195,7 @@ const TopSearchPill: React.FC<TopSearchPillProps> = ({
                     setSelectedIndex(prev => Math.max(prev - 1, -1));
                 } else if (e.key === 'Enter') {
                     e.preventDefault();
-                    handleSelect(selectedIndex);
+                    handleSelect(selectedIndex >= 0 ? selectedIndex : 0);
                 }
             }
         };
@@ -239,7 +239,7 @@ const TopSearchPill: React.FC<TopSearchPillProps> = ({
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
                             transition={{ duration: 0.15 }}
-                            className="fixed inset-0 bg-black/30 backdrop-blur-[8px] z-[90]"
+                            className="fixed inset-0 bg-black/30 backdrop-blur-[8px] z-40"
                             onClick={close}
                         />
                     )}
@@ -250,7 +250,7 @@ const TopSearchPill: React.FC<TopSearchPillProps> = ({
             {/* Search Pill Container */}
             <div
                 ref={containerRef}
-                className="absolute left-1/2 -translate-x-1/2 top-[7px] no-drag z-40"
+                className="absolute left-1/2 -translate-x-1/2 top-[7px] no-drag z-[100]"
             >
                 <div className="relative">
                     <motion.div

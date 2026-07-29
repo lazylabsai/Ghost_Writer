@@ -18,6 +18,7 @@ pub mod speaker;
 pub mod streaming_resampler;
 pub mod audio_config;
 pub mod silence_suppression;
+pub mod local_transcription;
 
 // Keep old resampler module for compatibility
 pub mod resampler;

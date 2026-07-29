@@ -1,15 +1,12 @@
 // electron/rag/LocalEmbeddingManager.ts
-// Singleton manager for local embedding generation using Transformers.js
-// Model: Xenova/all-MiniLM-L6-v2 (384 dimensions)
-
-import path from 'path';
-import { app } from 'electron';
+// Dependency-free local embedding generation.
+// Uses a normalized 384-dimensional feature-hashing vector so local document
+// retrieval does not require a large bundled ML runtime or a network request.
 
 export class LocalEmbeddingManager {
     private static instance: LocalEmbeddingManager;
-    private extractor: any = null;
-    private isInitializing = false;
-    private transformers: any = null;
+    private initialized = false;
+    private readonly dimensions = 384;
 
     private constructor() { }
 
@@ -24,40 +21,7 @@ export class LocalEmbeddingManager {
      * Initialize the embedding pipeline
      */
     public async initialize(): Promise<void> {
-        if (this.extractor || this.isInitializing) return;
-
-        this.isInitializing = true;
-        console.log('[LocalEmbeddingManager] Initializing all-MiniLM-L6-v2 pipeline...');
-
-        try {
-            if (!this.transformers) {
-                const dynamicImport = new Function('specifier', 'return import(specifier)');
-
-                try {
-                    // Try normal resolution
-                    this.transformers = await dynamicImport('@xenova/transformers');
-                } catch (e) {
-                    console.error('Failed to resolve transformers bundle', e);
-                    throw e;
-                }
-
-                // Configure transformers.js to use local cache in userData
-                const userDataPath = app.getPath('userData');
-                const modelsPath = path.join(userDataPath, 'models');
-                this.transformers.env.cacheDir = modelsPath;
-                this.transformers.env.localModelPath = modelsPath;
-                this.transformers.env.allowRemoteModels = true;
-            }
-
-            // Using feature-extraction pipeline for embeddings
-            this.extractor = await this.transformers.pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
-            console.log('[LocalEmbeddingManager] Pipeline initialized successfully');
-        } catch (error) {
-            console.error('[LocalEmbeddingManager] Failed to initialize pipeline:', error);
-            throw error;
-        } finally {
-            this.isInitializing = false;
-        }
+        this.initialized = true;
     }
 
     /**
@@ -65,28 +29,58 @@ export class LocalEmbeddingManager {
      * Returns 384-dimensional vector
      */
     public async getEmbedding(text: string): Promise<number[]> {
-        if (!this.extractor) {
+        if (!this.initialized) {
             await this.initialize();
         }
 
-        try {
-            // Generate features (embeddings)
-            // pooling: 'mean' is standard for MiniLM
-            // normalize: true for cosine similarity compatibility
-            const output = await this.extractor(text, { pooling: 'mean', normalize: true });
+        const vector = new Array<number>(this.dimensions).fill(0);
+        const normalized = text
+            .normalize('NFKC')
+            .toLocaleLowerCase('en-US')
+            .replace(/[^\p{L}\p{N}+#.-]+/gu, ' ')
+            .trim();
 
-            // Convert to regular array
-            return Array.from(output.data);
-        } catch (error) {
-            console.error('[LocalEmbeddingManager] Embedding generation failed:', error);
-            throw error;
+        if (!normalized) {
+            return vector;
         }
+
+        const words = normalized.split(/\s+/).filter(Boolean);
+        const features = [
+            ...words.map((word) => `w:${word}`),
+            ...words.slice(0, -1).map((word, index) => `b:${word}_${words[index + 1]}`),
+            ...words.flatMap((word) => {
+                const padded = `^${word}$`;
+                return Array.from(
+                    { length: Math.max(0, padded.length - 2) },
+                    (_, index) => `c:${padded.slice(index, index + 3)}`,
+                );
+            }),
+        ];
+
+        for (const feature of features) {
+            const hash = this.hashFeature(feature);
+            const index = hash % this.dimensions;
+            const sign = (hash & 0x80000000) === 0 ? 1 : -1;
+            vector[index] += sign;
+        }
+
+        const magnitude = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0));
+        return magnitude > 0 ? vector.map((value) => value / magnitude) : vector;
+    }
+
+    private hashFeature(feature: string): number {
+        let hash = 0x811c9dc5;
+        for (let index = 0; index < feature.length; index += 1) {
+            hash ^= feature.charCodeAt(index);
+            hash = Math.imul(hash, 0x01000193);
+        }
+        return hash >>> 0;
     }
 
     /**
      * Check if model is loaded
      */
     public isReady(): boolean {
-        return this.extractor !== null;
+        return this.initialized;
     }
 }

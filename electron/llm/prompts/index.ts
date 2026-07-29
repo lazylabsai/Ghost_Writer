@@ -25,7 +25,7 @@ export {
 } from './meetings';
 
 /**
- * Legacy support for WhatToAnswerLLM
+ * Compatibility prompt for the Ctrl+J immediate-answer workflow.
  */
 export const UNIVERSAL_WHAT_TO_ANSWER_PROMPT = `You are an expert Ghost Writer interview copilot...`;
 
@@ -96,5 +96,4 @@ export function injectUserContext(
 
     return enrichedPrompt;
 }
-
 

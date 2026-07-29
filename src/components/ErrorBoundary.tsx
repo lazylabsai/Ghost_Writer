@@ -3,6 +3,8 @@ import React, { Component, ErrorInfo, ReactNode } from 'react';
 interface ErrorBoundaryProps {
   children: ReactNode;
   fallback?: ReactNode;
+  label?: string;
+  onReset?: () => void;
 }
 
 interface ErrorBoundaryState {
@@ -32,6 +34,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   handleReset = (): void => {
     this.setState({ hasError: false, error: null, errorInfo: null });
+    this.props.onReset?.();
   };
 
   render(): ReactNode {
@@ -51,7 +54,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           margin: '20px auto',
         }}>
           <h3 style={{ color: '#ff6b6b', margin: '0 0 12px 0', fontSize: '16px' }}>
-            Something went wrong
+            {this.props.label ? `${this.props.label} crashed` : 'Something went wrong'}
           </h3>
           <p style={{ fontSize: '13px', lineHeight: '1.5', margin: '0 0 16px 0', color: '#aaa' }}>
             {this.state.error?.message || 'An unexpected error occurred.'}

@@ -81,7 +81,7 @@ Before making changes, familiarize yourself with the [Architecture](ARCHITECTURE
 
 | Directory | What goes here |
 |-----------|---------------|
-| `electron/audio/` | Audio capture and whisper transcription |
+| `electron/audio/` | Audio capture, Local Native STT, and diarization |
 | `electron/llm/` | LLM processing pipeline (prompts, intent classification) |
 | `electron/rag/` | RAG pipeline (embeddings, vector store) |
 | `electron/services/` | Credential management, install tracking |

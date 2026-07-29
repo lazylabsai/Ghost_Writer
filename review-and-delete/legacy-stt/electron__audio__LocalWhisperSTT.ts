@@ -24,12 +24,7 @@ import * as os from 'os';
 import * as http from 'http';
 import * as net from 'net';
 import { GPUHelper } from '../utils/GPUHelper';
-
-// Upload interval in milliseconds (how often we process buffered audio)
-const PROCESS_INTERVAL_MS = 1500; // 1.5s chunks balance latency and transcript stability
-
-// Minimum buffer size before processing (16kHz * 2 bytes * 1ch * 2s ≈ 64000)
-const MIN_BUFFER_BYTES = 48000;
+import { resolveLocalSttChunkIntervalMs, resolveMinBufferBytesForInterval } from '../utils/localSttTiming';
 
 // Silence threshold - skip processing if audio is too quiet
 const SILENCE_RMS_THRESHOLD = 300;
@@ -109,6 +104,8 @@ export class LocalWhisperSTT extends EventEmitter {
 
     // Server binary path (derived from whisperBinaryPath)
     private serverBinaryPath: string;
+    private processIntervalMs = resolveLocalSttChunkIntervalMs();
+    private minBufferBytes = resolveMinBufferBytesForInterval(this.processIntervalMs);
 
     constructor(whisperBinaryPath: string, modelPath: string) {
         super();
@@ -489,6 +486,8 @@ export class LocalWhisperSTT extends EventEmitter {
         this.isActive = true;
         this.chunks = [];
         this.totalBufferedBytes = 0;
+        this.processIntervalMs = resolveLocalSttChunkIntervalMs();
+        this.minBufferBytes = resolveMinBufferBytesForInterval(this.processIntervalMs);
 
         // CRITICAL: Start the server and WAIT for it before processing audio.
         this.startServer()
@@ -497,7 +496,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 console.log('[LocalWhisperSTT] Server startup phase complete, starting audio processing timer');
                 this.processTimer = setInterval(() => {
                     this.flushAndProcess();
-                }, PROCESS_INTERVAL_MS);
+                }, this.processIntervalMs);
             })
             .catch((err) => {
                 console.warn('[LocalWhisperSTT] Server startup failed, starting timer with CLI fallback:', err);
@@ -505,7 +504,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 if (!this.isActive) return;
                 this.processTimer = setInterval(() => {
                     this.flushAndProcess();
-                }, PROCESS_INTERVAL_MS);
+                }, this.processIntervalMs);
             });
     }
 
@@ -556,7 +555,7 @@ export class LocalWhisperSTT extends EventEmitter {
      * Concatenate buffered chunks, write WAV file, and run whisper
      */
     private async flushAndProcess(): Promise<void> {
-        if (this.chunks.length === 0 || this.totalBufferedBytes < MIN_BUFFER_BYTES) return;
+        if (this.chunks.length === 0 || this.totalBufferedBytes < this.minBufferBytes) return;
         if (this.isProcessing) return;
 
         this.currentProcessingPromise = (async () => {

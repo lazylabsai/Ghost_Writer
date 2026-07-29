@@ -22,14 +22,29 @@ interface Meeting {
         answer?: string;
         items?: string[];
     }>;
+    screenshots?: string[];
 }
 
-export const generateMeetingPDF = (meeting: Meeting) => {
+export const generateMeetingPDF = async (meeting: Meeting) => {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
     const margin = 20;
     const contentWidth = pageWidth - (margin * 2);
     let y = 20;
+
+    const sanitizePdfText = (value: string): string => {
+        return Array.from(String(value || ''))
+            .filter((character) => {
+                const codePoint = character.codePointAt(0) || 0;
+                return codePoint >= 32 && codePoint !== 127;
+            })
+            .join('')
+            .replace(/[–—]/g, '-')
+            .replace(/[“”]/g, '"')
+            .replace(/[‘’]/g, "'")
+            .replace(/\u00e2\u20ac\u00a2/g, '-');
+    };
 
     // Helper for adding text with auto-page break
     const addText = (text: string, fontSize: number = 10, isBold: boolean = false, color: string = '#000000') => {
@@ -37,10 +52,10 @@ export const generateMeetingPDF = (meeting: Meeting) => {
         doc.setFont('helvetica', isBold ? 'bold' : 'normal');
         doc.setTextColor(color);
 
-        const lines = doc.splitTextToSize(text, contentWidth);
+        const lines = doc.splitTextToSize(sanitizePdfText(text), contentWidth);
 
         // Check if we need a new page
-        if (y + (lines.length * fontSize * 0.5) > doc.internal.pageSize.getHeight() - margin) {
+        if (y + (lines.length * fontSize * 0.5) > pageHeight - margin) {
             doc.addPage();
             y = 20;
         }
@@ -51,6 +66,13 @@ export const generateMeetingPDF = (meeting: Meeting) => {
 
     const addVerticalSpace = (amount: number) => {
         y += amount;
+    };
+
+    const addPageIfNeeded = (heightNeeded: number) => {
+        if (y + heightNeeded > pageHeight - margin) {
+            doc.addPage();
+            y = 20;
+        }
     };
 
     // --- Header ---
@@ -120,6 +142,42 @@ export const generateMeetingPDF = (meeting: Meeting) => {
         });
     }
 
+    // --- Screenshots ---
+    if (meeting.screenshots && meeting.screenshots.length > 0) {
+        addVerticalSpace(8);
+        addText('Screenshots', 14, true, '#000000');
+        addVerticalSpace(2);
+
+        for (let i = 0; i < meeting.screenshots.length; i++) {
+            const screenshotPath = meeting.screenshots[i];
+            try {
+                const preview = await window.electronAPI?.getImagePreview?.(screenshotPath);
+                if (!preview) {
+                    addText(`Screenshot ${i + 1}: preview unavailable`, 9, false, '#666666');
+                    continue;
+                }
+
+                const imageProps = doc.getImageProperties(preview);
+                const imageFormat = preview.startsWith('data:image/jpeg') || preview.startsWith('data:image/jpg')
+                    ? 'JPEG'
+                    : 'PNG';
+                const imageWidth = contentWidth;
+                const imageHeight = Math.min(
+                    (imageProps.height * imageWidth) / imageProps.width,
+                    pageHeight - (margin * 2) - 12
+                );
+
+                addPageIfNeeded(imageHeight + 14);
+                addText(`Screenshot ${i + 1}`, 10, true, '#444444');
+                doc.addImage(preview, imageFormat, margin, y, imageWidth, imageHeight, undefined, 'FAST');
+                y += imageHeight + 6;
+            } catch (error) {
+                console.error('Failed to add screenshot to PDF:', error);
+                addText(`Screenshot ${i + 1}: export failed`, 9, false, '#666666');
+            }
+        }
+    }
+
     // Save
     const safeTitle = meeting.title.replace(/[^a-z0-9]/gi, '_').toLowerCase();
 
@@ -131,7 +189,7 @@ export const generateMeetingPDF = (meeting: Meeting) => {
     const footerText = "Transcribed and summarized instantly by Ghost Writer. Get it here.";
     const footerWidth = doc.getTextWidth(footerText);
     const centerX = (pageWidth - footerWidth) / 2;
-    doc.text(footerText, centerX, doc.internal.pageSize.getHeight() - 15);
+    doc.text(footerText, centerX, pageHeight - 15);
 
     doc.save(`${safeTitle}.pdf`);
 };

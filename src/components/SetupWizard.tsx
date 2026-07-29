@@ -1,19 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-    Check, 
-    Sparkles, 
-    Monitor, 
-    Activity, 
-    ShieldCheck, 
-    Brain, 
-    User, 
-    Mail, 
-    Briefcase, 
-    Building, 
-    Target, 
-    ChevronRight, 
-    Zap,
+import {
+    Check,
+    Sparkles,
+    Activity,
+    ShieldCheck,
+    Brain,
+    User,
+    Mail,
+    ChevronRight,
     Cpu,
     Fingerprint,
     Network
@@ -21,12 +16,17 @@ import {
 import {
     SetupWizardFullPrivacyStatus,
     SetupWizardGpuStatus,
+    SetupWizardLocalSttStatus,
     SetupWizardOllamaStatus,
     SetupWizardSystemInfo,
-    SetupWizardWhisperStatus,
     canProceedFromDiagnosis,
-    getRecommendedWhisperModel,
+    getLocalSttEngineLabel,
+    getRecommendedLocalSttEngine,
+    hasLocalOllamaModel,
+    isLocalSttDownloading,
+    isLocalSttOperational,
 } from './setupWizardState';
+import { markOnboardingComplete } from '../lib/onboardingSetup';
 
 interface SetupWizardProps {
     onComplete: () => void;
@@ -53,54 +53,83 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
         targetRole: ''
     });
     const [profileError, setProfileError] = useState('');
+    const [cloudSyncWarning, setCloudSyncWarning] = useState('');
     const [savingProfile, setSavingProfile] = useState(false);
+    const [emailAuthEnabled, setEmailAuthEnabled] = useState(false);
+    const [emailVerified, setEmailVerified] = useState(false);
+    const [otpCode, setOtpCode] = useState('');
+    const [otpSent, setOtpSent] = useState(false);
+    const [otpBusy, setOtpBusy] = useState(false);
+    const [otpError, setOtpError] = useState('');
+    const [installingLocalStt, setInstallingLocalStt] = useState(false);
+    const [installError, setInstallError] = useState('');
     const [systemInfo, setSystemInfo] = useState<SetupWizardSystemInfo>({
         gpu: null,
         ollama: null,
-        whisper: null,
+        localStt: null,
         fullPrivacy: null
     });
 
     const steps = [
         { id: 'awakening', title: 'Awakening', description: 'Initializing neural core.' },
-        { id: 'identity', title: 'Identity', description: 'Mapping biological data.' },
+        { id: 'identity', title: 'Profile', description: 'Personalizing your workspace.' },
         { id: 'calibration', title: 'Calibration', description: 'Synchronizing hardware.' },
         { id: 'activation', title: 'Activation', description: 'Ready for deployment.' }
     ];
 
     const fallbackGpuStatus: SetupWizardGpuStatus = { success: false, error: 'Hardware analysis unavailable' };
     const fallbackOllamaStatus: SetupWizardOllamaStatus = { success: false, running: false, models: [], error: 'Ollama check unavailable' };
-    const fallbackWhisperStatus: SetupWizardWhisperStatus = { hasBinary: false, hasModel: false, hasOperationalServer: false, isDownloading: false, selectedModel: 'small-tdrz' };
+    const fallbackLocalSttStatus: SetupWizardLocalSttStatus = {
+        selectedModelId: 'parakeet-tdt-0.6b-v3',
+        selectedModel: undefined,
+        models: [],
+        isDownloading: false,
+        downloadingModel: null,
+    };
     const fallbackFullPrivacyStatus: SetupWizardFullPrivacyStatus = {
-        enabled: false, localWhisperReady: false, localWhisperModelReady: false,
-        ollamaReachable: false, localTextModelReady: false, localVisionModelReady: false,
+        enabled: false,
+        activeSttProvider: 'local-native',
+        localNativeReady: false,
+        localNativeModelReady: false,
+        localSttReady: false,
+        localSttModelReady: false,
+        localSttDownloading: false,
+        ollamaReachable: false,
+        localTextModelReady: false,
+        localVisionModelReady: false,
         activeOllamaModel: '', errors: []
     };
 
+    const recommendedLocalStt = getRecommendedLocalSttEngine(
+        systemInfo.gpu?.info?.vramGB
+    );
+    const recommendedLocalSttReady = isLocalSttOperational(
+        recommendedLocalStt,
+        systemInfo.localStt
+    );
+    const localSttDownloading = isLocalSttDownloading(systemInfo);
+
+    const withTimeout = <T,>(promise: Promise<T>, fallback: T, timeoutMs = 7000): Promise<T> => {
+        return Promise.race([
+            promise,
+            new Promise<T>(resolve => setTimeout(() => resolve(fallback), timeoutMs))
+        ]);
+    };
+
     const performDiagnosis = async () => {
-        const [gpuResult, ollamaResult, whisperResult, fullPrivacyResult] = await Promise.allSettled([
-            window.electronAPI.getGpuInfo(),
-            window.electronAPI.checkOllamaStatus(),
-            window.electronAPI.getWhisperStatus(),
-            window.electronAPI.getFullPrivacyStatus()
+        const [gpuResult, ollamaResult, localSttResult, fullPrivacyResult] = await Promise.allSettled([
+            withTimeout(window.electronAPI.getGpuInfo(), fallbackGpuStatus),
+            withTimeout(window.electronAPI.checkOllamaStatus(), fallbackOllamaStatus),
+            withTimeout(window.electronAPI.getLocalSttModelStatus(), fallbackLocalSttStatus),
+            withTimeout(window.electronAPI.getFullPrivacyStatus(), fallbackFullPrivacyStatus)
         ]);
 
         const gpu = gpuResult.status === 'fulfilled' ? gpuResult.value : fallbackGpuStatus;
         const ollama = ollamaResult.status === 'fulfilled' ? ollamaResult.value : fallbackOllamaStatus;
-        let whisper = whisperResult.status === 'fulfilled' ? whisperResult.value : fallbackWhisperStatus;
+        const localStt = localSttResult.status === 'fulfilled' ? localSttResult.value : fallbackLocalSttStatus;
         const fullPrivacy = fullPrivacyResult.status === 'fulfilled' ? fullPrivacyResult.value : fallbackFullPrivacyStatus;
 
-        const recommended = getRecommendedWhisperModel(gpu?.info?.vramGB, whisper.selectedModel);
-        if (recommended !== whisper.selectedModel) {
-            try {
-                await window.electronAPI.setLocalWhisperModel(recommended);
-                whisper = await window.electronAPI.getWhisperStatus();
-            } catch (error) {
-                whisper = { ...whisper, selectedModel: recommended };
-            }
-        }
-
-        setSystemInfo({ gpu, ollama, whisper, fullPrivacy });
+        setSystemInfo({ gpu, ollama, localStt, fullPrivacy });
     };
 
     useEffect(() => {
@@ -123,21 +152,24 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     }, []);
 
     useEffect(() => {
-        let pollInterval: NodeJS.Timeout;
+        let pollInterval: NodeJS.Timeout | undefined;
+        let cancelled = false;
         if (currentStep === 2) {
             performDiagnosis().then(() => {
+                if (cancelled) return;
                 pollInterval = setInterval(async () => {
-                    const [ollamaResult, whisperResult, fullPrivacyResult] = await Promise.allSettled([
-                        window.electronAPI.checkOllamaStatus(),
-                        window.electronAPI.getWhisperStatus(),
-                        window.electronAPI.getFullPrivacyStatus()
+                    const [ollamaResult, localSttResult, fullPrivacyResult] = await Promise.allSettled([
+                        withTimeout(window.electronAPI.checkOllamaStatus(), fallbackOllamaStatus),
+                        withTimeout(window.electronAPI.getLocalSttModelStatus(), fallbackLocalSttStatus),
+                        withTimeout(window.electronAPI.getFullPrivacyStatus(), fallbackFullPrivacyStatus)
                     ]);
 
+                    if (cancelled) return;
                     setSystemInfo((prev) => {
                         const nextState: SetupWizardSystemInfo = {
                             ...prev,
                             ollama: ollamaResult.status === 'fulfilled' ? ollamaResult.value : prev.ollama,
-                            whisper: whisperResult.status === 'fulfilled' ? whisperResult.value : prev.whisper,
+                            localStt: localSttResult.status === 'fulfilled' ? localSttResult.value : prev.localStt,
                             fullPrivacy: fullPrivacyResult.status === 'fulfilled' ? fullPrivacyResult.value : prev.fullPrivacy
                         };
 
@@ -149,24 +181,107 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                 }, 2000);
             });
         }
-        return () => { if (pollInterval) clearInterval(pollInterval); };
+        return () => {
+            cancelled = true;
+            if (pollInterval) clearInterval(pollInterval);
+        };
     }, [currentStep]);
+
+    useEffect(() => {
+        if (currentStep !== 1) return;
+
+        let cancelled = false;
+        (async () => {
+            try {
+                const status = await window.electronAPI.getEmailAuthStatus?.();
+                if (cancelled || !status) return;
+                setEmailAuthEnabled(Boolean(status.enabled));
+                setEmailVerified(Boolean(status.verified && status.matchesProfile));
+            } catch {
+                if (!cancelled) {
+                    setEmailAuthEnabled(false);
+                }
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [currentStep, profile.email]);
+
+    const handleSendVerificationOtp = async () => {
+        setOtpError('');
+        if (!profile.email.trim()) {
+            setOtpError('Enter your email before requesting a code.');
+            return;
+        }
+        setOtpBusy(true);
+        try {
+            const result = await window.electronAPI.sendEmailVerificationOtp?.(profile.email.trim());
+            if (!result?.success) {
+                setOtpError(result?.error || 'Could not send verification code.');
+                return;
+            }
+            setOtpSent(true);
+        } catch {
+            setOtpError('Could not send verification code.');
+        } finally {
+            setOtpBusy(false);
+        }
+    };
+
+    const handleVerifyOtp = async () => {
+        setOtpError('');
+        setOtpBusy(true);
+        try {
+            const result = await window.electronAPI.verifyEmailVerificationOtp?.(
+                profile.email.trim(),
+                otpCode.trim()
+            );
+            if (!result?.success) {
+                setOtpError(result?.error || 'Verification failed.');
+                return;
+            }
+            setEmailVerified(Boolean(result.status?.verified && result.status?.matchesProfile));
+            setOtpCode('');
+        } catch {
+            setOtpError('Verification failed.');
+        } finally {
+            setOtpBusy(false);
+        }
+    };
 
     const handleNext = async () => {
         if (currentStep === 1) {
             if (!profile.fullName.trim()) {
-                setProfileError('Biological identifier required.');
+                setProfileError('Full name is required.');
+                return;
+            }
+            if (!profile.email.trim()) {
+                setProfileError('Email is required.');
+                return;
+            }
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(profile.email.trim().toLowerCase())) {
+                setProfileError('Enter a valid email address.');
+                return;
+            }
+            if (emailAuthEnabled && !emailVerified) {
+                setProfileError('Verify your email with the one-time code before continuing.');
                 return;
             }
             try {
                 setSavingProfile(true);
+                setCloudSyncWarning('');
                 const saved = await window.electronAPI.saveUserProfile({ ...profile });
-                if (!saved) {
-                    setProfileError('Failed to save profile. Please try again.');
+                if (!saved?.success) {
+                    setProfileError(saved?.error || 'Failed to save profile. Please try again.');
                     return;
                 }
+                if (saved.cloudSync && !saved.cloudSync.success && saved.cloudSync.error) {
+                    setCloudSyncWarning(saved.cloudSync.error);
+                }
             } catch (err) {
-                setProfileError('Failed to synchronize identity.');
+                setProfileError('Failed to save your profile locally. Please try again.');
                 return;
             } finally {
                 setSavingProfile(false);
@@ -176,7 +291,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
         if (currentStep < steps.length - 1) {
             setCurrentStep(currentStep + 1);
         } else {
-            localStorage.setItem('setupComplete', 'true');
+            markOnboardingComplete();
             onComplete();
         }
     };
@@ -184,12 +299,43 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     const updateProfileField = (field: keyof UserProfileFormState, value: string) => {
         setProfile(p => ({ ...p, [field]: value }));
         if (profileError) setProfileError('');
+        if (field === 'email') {
+            setEmailVerified(false);
+            setOtpSent(false);
+            setOtpCode('');
+            setOtpError('');
+        }
     };
 
     const handleTelemetryToggle = async () => {
         const next = !telemetryEnabled;
         const res = await window.electronAPI.setTelemetrySettings(next);
         if (res.success) setTelemetryEnabled(next);
+    };
+
+    const handleInstallRecommendedStt = async () => {
+        setInstallingLocalStt(true);
+        setInstallError('');
+
+        try {
+            const model =
+                systemInfo.localStt?.selectedModelId ||
+                systemInfo.localStt?.models?.find((candidate) => candidate.isRecommended)?.id ||
+                'parakeet-tdt-0.6b-v3';
+            await window.electronAPI.setLocalSttModel(model);
+            const result = await window.electronAPI.downloadLocalSttModel(model);
+            if (!result?.success) {
+                throw new Error(result?.error || 'Local Native STT setup failed.');
+            }
+            await window.electronAPI.setSttProvider('local-native');
+
+            await performDiagnosis();
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Local speech setup failed.';
+            setInstallError(message);
+        } finally {
+            setInstallingLocalStt(false);
+        }
     };
 
     return (
@@ -358,7 +504,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                                             {React.cloneElement(f.icon as React.ReactElement, { size: 16 })}
                                                         </div>
                                                         <input
-                                                            type="text"
+                                                            type={f.id === 'email' ? 'email' : 'text'}
                                                             value={(profile as any)[f.id]}
                                                             onChange={(e) => updateProfileField(f.id as any, e.target.value)}
                                                             className="w-full bg-white/[0.02] border border-white/10 rounded-2xl pl-12 pr-6 py-4 text-white text-sm outline-none focus:border-accent-primary/30 focus:bg-white/[0.04] transition-all placeholder:text-white/10"
@@ -369,6 +515,55 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                             ))}
                                         </div>
 
+                                        {emailAuthEnabled && (
+                                            <div className="max-w-sm mx-auto space-y-4 rounded-2xl border border-white/10 bg-white/[0.02] p-4">
+                                                <div className="text-left space-y-1">
+                                                    <div className="text-[10px] font-mono tracking-[0.2em] text-accent-primary/40">EMAIL_VERIFICATION</div>
+                                                    <p className="text-xs text-white/50 font-light">
+                                                        Confirm ownership of your email before syncing your profile to the cloud.
+                                                    </p>
+                                                </div>
+                                                {emailVerified ? (
+                                                    <div className="flex items-center gap-2 text-green-400 text-xs font-mono uppercase tracking-widest">
+                                                        <Check size={14} />
+                                                        Email verified
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-3">
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleSendVerificationOtp}
+                                                            disabled={otpBusy || !profile.email.trim()}
+                                                            className="w-full py-3 rounded-xl border border-white/10 text-xs font-mono uppercase tracking-widest text-white/70 hover:text-white hover:border-accent-primary/30 transition-colors disabled:opacity-40"
+                                                        >
+                                                            {otpSent ? 'Resend code' : 'Send verification code'}
+                                                        </button>
+                                                        <input
+                                                            type="text"
+                                                            inputMode="numeric"
+                                                            value={otpCode}
+                                                            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                                                            placeholder="Enter 6-digit code"
+                                                            className="w-full bg-white/[0.02] border border-white/10 rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-accent-primary/30 focus:bg-white/[0.04] transition-all placeholder:text-white/10"
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleVerifyOtp}
+                                                            disabled={otpBusy || otpCode.trim().length < 6}
+                                                            className="w-full py-3 rounded-xl bg-accent-primary/20 border border-accent-primary/30 text-xs font-mono uppercase tracking-widest text-accent-primary hover:bg-accent-primary/30 transition-colors disabled:opacity-40"
+                                                        >
+                                                            Verify email
+                                                        </button>
+                                                    </div>
+                                                )}
+                                                {otpError && (
+                                                    <p className="text-red-400 text-[10px] font-mono uppercase tracking-widest text-center">
+                                                        {otpError}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        )}
+
                                         <div className="max-w-xs mx-auto text-center space-y-4">
                                             <p className="text-[10px] text-white/20 leading-relaxed font-light">
                                                 We collect basic identity and performance metrics to personalize your experience and improve our neural engines. Your data is stored securely and never shared with third parties.
@@ -378,6 +573,11 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                         {profileError && (
                                             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-red-400 text-[10px] font-mono uppercase tracking-widest text-center py-2 px-4 rounded-xl bg-red-400/5 border border-red-400/10">
                                                 Error: {profileError}
+                                            </motion.div>
+                                        )}
+                                        {cloudSyncWarning && !profileError && (
+                                            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-amber-300 text-[10px] font-mono uppercase tracking-widest text-center py-2 px-4 rounded-xl bg-amber-400/5 border border-amber-400/10">
+                                                Saved locally. Cloud sync pending: {cloudSyncWarning}
                                             </motion.div>
                                         )}
                                     </div>
@@ -407,7 +607,13 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                                 {[
                                                     { id: 'gpu', label: 'SILICON', icon: <Cpu />, ready: systemInfo.gpu?.success, delay: 0 },
                                                     { id: 'ollama', label: 'NEURAL', icon: <Network />, ready: systemInfo.ollama?.running, delay: 0.2 },
-                                                    { id: 'whisper', label: 'STT_CORE', icon: <Activity />, ready: systemInfo.whisper?.hasOperationalServer, delay: 0.4 }
+                                                    {
+                                                        id: 'stt',
+                                                        label: 'LOCAL STT',
+                                                        icon: <Activity />,
+                                                        ready: recommendedLocalSttReady,
+                                                        delay: 0.4
+                                                    }
                                                 ].map((item, idx) => {
                                                     const angle = (idx * 120 - 90) * (Math.PI / 180);
                                                     const x = Math.cos(angle) * 80;
@@ -445,18 +651,51 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                                     <motion.div 
                                                         initial={{ opacity: 0, y: 10 }}
                                                         animate={{ opacity: 1, y: 0 }}
-                                                        className="mt-4 p-4 rounded-2xl bg-white/[0.02] border border-white/5 max-w-xs"
+                                                        className="mt-4 p-4 rounded-2xl bg-white/[0.02] border border-white/5 max-w-sm space-y-4"
                                                     >
-                                                        <div className="flex items-center gap-2 mb-2">
-                                                            <Sparkles className="w-3 h-3 text-accent-primary" />
-                                                            <span className="text-[9px] font-mono text-accent-primary uppercase tracking-widest">Hardware Profile</span>
+                                                        <div>
+                                                            <div className="flex items-center gap-2 mb-2">
+                                                                <Sparkles className="w-3 h-3 text-accent-primary" />
+                                                                <span className="text-[9px] font-mono text-accent-primary uppercase tracking-widest">Hardware Profile</span>
+                                                            </div>
+                                                            <div className="text-[11px] text-white font-medium mb-1">{systemInfo.gpu.info?.name || 'DirectX/Metal GPU'} detected</div>
+                                                            <p className="text-[10px] text-white/50 leading-relaxed">
+                                                                {hasLocalOllamaModel(systemInfo.ollama)
+                                                                    ? "Local Ollama models are available. Ghost Writer will use their exact metadata to assess memory fit; larger models may still require CPU/RAM offload."
+                                                                    : "No local Ollama model is installed. You can continue with cloud providers now and add a local model later."}
+                                                            </p>
                                                         </div>
-                                                        <div className="text-[11px] text-white font-medium mb-1">{systemInfo.gpu.info?.name || 'DirectX/Metal GPU'} detected</div>
-                                                        <p className="text-[10px] text-white/50 leading-relaxed">
-                                                            {systemInfo.gpu.success && (systemInfo.gpu.info?.vramGB || 0) >= 4 
-                                                                ? "Powerful GPU detected. We recommend using Local Models (Ollama) for maximum privacy and low latency."
-                                                                : "Limited VRAM detected. For the best experience, we recommend using Cloud Models (Gemini/Groq) and Cloud TTS."}
-                                                        </p>
+
+                                                        <div className="rounded-xl border border-white/5 bg-black/20 p-3 text-left space-y-2">
+                                                            <div className="text-[9px] font-mono uppercase tracking-widest text-white/30">Recommended Local Speech</div>
+                                                            <div className="text-[11px] text-white font-medium">{getLocalSttEngineLabel(recommendedLocalStt)}</div>
+                                                            <p className="text-[10px] text-white/45 leading-relaxed">
+                                                                Unified on-device transcription with warm native inference, resumable model downloads, and hardware-aware model choices.
+                                                            </p>
+                                                            <div className="flex items-center justify-between text-[10px]">
+                                                                <span className="text-white/40">Status</span>
+                                                                <span className={recommendedLocalSttReady ? 'text-emerald-400' : localSttDownloading ? 'text-accent-primary' : 'text-amber-300'}>
+                                                                    {recommendedLocalSttReady
+                                                                        ? 'Ready'
+                                                                        : localSttDownloading
+                                                                            ? 'Downloading...'
+                                                                            : 'Not installed'}
+                                                                </span>
+                                                            </div>
+                                                            {!recommendedLocalSttReady && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={handleInstallRecommendedStt}
+                                                                    disabled={installingLocalStt || localSttDownloading}
+                                                                    className="w-full mt-1 px-3 py-2 rounded-xl bg-accent-primary/15 border border-accent-primary/20 text-[10px] font-mono uppercase tracking-widest text-accent-primary hover:bg-accent-primary/20 transition-colors disabled:opacity-40"
+                                                                >
+                                                                    {installingLocalStt || localSttDownloading ? 'Installing Local Speech...' : `Install ${getLocalSttEngineLabel(recommendedLocalStt)}`}
+                                                                </button>
+                                                            )}
+                                                            {installError && (
+                                                                <p className="text-[10px] text-red-300 leading-relaxed">{installError}</p>
+                                                            )}
+                                                        </div>
                                                     </motion.div>
                                                 )}
                                             </div>
@@ -486,7 +725,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                         <div className="space-y-4">
                                             <h2 className="text-4xl font-heading font-light text-white tracking-tight">System Online</h2>
                                             <p className="text-white/40 leading-relaxed font-light max-w-sm mx-auto leading-relaxed">
-                                                Biological data synchronized. Neural engines nominal. Ghost Writer is now fully integrated with your workspace.
+                                                Your profile and hardware checks are complete. Ghost Writer is ready for your workspace.
                                             </p>
                                         </div>
 
@@ -527,7 +766,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                         
                         <button
                             onClick={handleNext}
-                            disabled={savingProfile || (currentStep === 1 && !profile.fullName.trim()) || (currentStep === 2 && !canProceedFromDiagnosis(systemInfo))}
+                            disabled={savingProfile || installingLocalStt || otpBusy || (currentStep === 1 && (!profile.fullName.trim() || !profile.email.trim() || (emailAuthEnabled && !emailVerified))) || (currentStep === 2 && !canProceedFromDiagnosis(systemInfo))}
                             className="group relative flex items-center justify-center gap-4 bg-accent-primary text-[#020205] px-12 h-16 rounded-2xl font-mono font-bold text-[10px] uppercase tracking-[0.3em] overflow-hidden transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-20 disabled:grayscale disabled:scale-100"
                         >
                             <div className="absolute inset-0 bg-white/30 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700" />

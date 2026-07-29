@@ -22,13 +22,14 @@
  * ❌ Any repeated pings (fires exactly once per install)
  * ❌ Timestamps or timezone data
  *
- * PRIVACY GUARANTEES:
+ * CLIENT-SIDE PRIVACY PROPERTIES:
  * - The install_id is a random UUID with no correlation to hardware or identity
  * - Once sent, the ping is never repeated (controlled by local flag file)
  * - If the ping fails, it fails silently - no aggressive retries
  * - This code is fully auditable and easy to remove if unwanted
  *
- * This is NOT analytics. This is NOT telemetry. This is a simple install counter.
+ * This is limited install-count telemetry. Server-side logging and retention are
+ * controlled by the configured endpoint and must be disclosed separately.
  * ================================================================================
  */
 

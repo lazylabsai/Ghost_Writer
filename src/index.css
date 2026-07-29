@@ -252,6 +252,13 @@ a:hover,
   cursor: pointer;
 }
 
+/* Overlay cursor stability: the meeting overlay must not expose hover/click
+   affordance changes while it is being used over other applications. */
+.ghost-overlay-window.stable-cursor,
+.ghost-overlay-window.stable-cursor * {
+  cursor: default !important;
+}
+
 /* Utilities for sidebar layout */
 .app-sidebar {
   background: var(--bg-sidebar-alpha);

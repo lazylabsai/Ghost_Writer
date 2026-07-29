@@ -1,7 +1,7 @@
 // ipcHandlers.ts — Coordinator
 // Delegates to focused sub-handler modules in ./ipc/
 
-import { app, ipcMain, shell, dialog, BrowserWindow } from "electron"
+import { app, ipcMain, shell, BrowserWindow } from "electron"
 import { AppState } from "./main"
 import { DatabaseManager } from "./db/DatabaseManager"
 import { rateLimiter } from "./utils/rateLimiter"
@@ -22,6 +22,7 @@ import { registerRAGHandlers } from "./ipc/ragHandlers"
 import { registerCalendarEmailHandlers } from "./ipc/calendarEmailHandlers"
 import { registerCostHandlers } from "./ipc/costHandlers"
 import { registerLicenseHandlers } from "./ipc/licenseHandlers"
+import { registerAuthHandlers } from "./ipc/authHandlers"
 
 let ipcHandlersInitialized = false;
 
@@ -83,11 +84,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     "get-stored-credentials",
     "set-stt-provider",
     "get-stt-provider",
-    "get-whisper-status",
-    "setup-whisper",
-    "set-local-whisper-model",
-    "set-local-whisper-paths",
-    "select-local-file",
     "set-groq-stt-api-key",
     "set-openai-stt-api-key",
     "set-deepgram-api-key",
@@ -123,6 +119,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   registerCalendarEmailHandlers(appState);
   registerCostHandlers(appState);
   registerLicenseHandlers();
+  registerAuthHandlers(appState);
 
   safeIpcHandle("get-recognition-languages", async () => {
     return ENGLISH_VARIANTS;
@@ -357,29 +354,44 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
 
   safeIpcHandle("save-user-profile", async (event, profile: any) => {
-    let result = false;
+    let result: { success: boolean; error?: string; profile?: any };
     try {
       result = DatabaseManager.getInstance().saveUserProfile(profile);
     } catch (err: any) {
       console.error('[IPC] save-user-profile database write failed:', err.message);
-      // If database is completely broken (native module mismatch), still allow
-      // the user to proceed through setup. The profile won't persist until
-      // the native module is rebuilt, but the app won't be hard-locked.
-      result = true;
-    }
-    
-    // Trigger background sync with cloud — wrapped in try-catch so it never
-    // crashes the profile-save handler even if LicenseManager fails to load.
-    try {
-      const { LicenseManager } = require('./services/LicenseManager');
-      LicenseManager.getInstance().checkLicense().catch((err: any) => {
-        console.warn('[IPC] Failed to background sync profile to cloud:', err.message);
-      });
-    } catch (err: any) {
-      console.warn('[IPC] LicenseManager unavailable for background sync:', err.message);
+      result = { success: false, error: 'Could not save your profile locally. Please restart the app and try again.' };
     }
 
-    return result;
+    if (!result.success) {
+      return result;
+    }
+
+    let cloudSync: { success: boolean; error?: string } | undefined;
+    try {
+      const { LicenseManager } = require('./services/LicenseManager');
+      const syncResult = await Promise.race([
+        LicenseManager.getInstance().syncUserProfile(result.profile),
+        new Promise<{ success: false; error: string }>((resolve) => {
+          setTimeout(() => resolve({
+            success: false,
+            error: 'Cloud sync timed out. Your profile was saved locally and will retry later.',
+          }), 15000);
+        }),
+      ]);
+
+      if ('cloudSyncError' in syncResult && syncResult.cloudSyncError) {
+        cloudSync = { success: false, error: syncResult.cloudSyncError };
+      } else if (!syncResult.success && syncResult.error) {
+        cloudSync = { success: false, error: syncResult.error };
+      } else {
+        cloudSync = { success: true };
+      }
+    } catch (err: any) {
+      console.warn('[IPC] LicenseManager unavailable for background sync:', err.message);
+      cloudSync = { success: false, error: 'Cloud sync is unavailable right now. Your profile was saved locally.' };
+    }
+
+    return { ...result, cloudSync };
   });
 
 
@@ -412,6 +424,13 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeIpcHandle("gemini-chat", async (event, message: string, imagePath?: string, context?: string, options?: { skipSystemPrompt?: boolean }, imagePaths?: string[]) => {
     try {
+      if (appState.getIsMeetingActive() && !options?.skipSystemPrompt) {
+        const result = await appState.getIntelligenceManager().runActiveSessionQuestion(message);
+        const { RemoteServer } = require('./services/RemoteServer');
+        RemoteServer.getInstance().pushAnswer(result);
+        return result;
+      }
+
       const systemPrompt = options?.skipSystemPrompt
         ? undefined
         : buildGroundedChatSystemPrompt(appState);
@@ -435,21 +454,19 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Don't process empty responses
       if (!result || result.trim().length === 0) {
         console.warn("[IPC] Empty response from LLM, not updating IntelligenceManager");
-        return "I apologize, but I couldn't generate a response. Please try again.";
+        throw new Error('The selected model returned an empty response.');
       }
 
       // Sync with IntelligenceManager so Follow-Up/Recap work
       const intelligenceManager = appState.getIntelligenceManager();
 
       // 1. Add user question to context (as 'user')
-      // CRITICAL: Skip refinement check to prevent auto-triggering follow-up logic
-      // The user's manual question is a NEW input, not a refinement of previous answer.
       intelligenceManager.addTranscript({
         text: message,
         speaker: 'user',
         timestamp: Date.now(),
         final: true
-      }, true);
+      });
 
       // 2. Add assistant response and set as last message
       console.log(`[IPC] Updating IntelligenceManager with assistant message...`);
@@ -473,6 +490,15 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeIpcHandle("gemini-chat-stream", async (event, message: string, imagePath?: string, context?: string, options?: { skipSystemPrompt?: boolean }, imagePaths?: string[]) => {
     try {
       console.log("[IPC] gemini-chat-stream started using LLMHelper.streamChat");
+      if (appState.getIsMeetingActive() && !options?.skipSystemPrompt) {
+        const result = await appState.getIntelligenceManager().runActiveSessionQuestion(message);
+        const { RemoteServer } = require('./services/RemoteServer');
+        event.sender.send("gemini-stream-token", result);
+        event.sender.send("gemini-stream-done");
+        RemoteServer.getInstance().pushAnswer(result, context);
+        return null;
+      }
+
       const llmHelper = appState.processingHelper.getLLMHelper();
       const systemPrompt = options?.skipSystemPrompt
         ? undefined
@@ -490,7 +516,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         speaker: 'user',
         timestamp: Date.now(),
         final: true
-      }, true);
+      });
 
       let fullResponse = "";
 
@@ -524,6 +550,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           fullResponse += token;
         }
 
+        if (!fullResponse.trim()) {
+          throw new Error('The selected model returned an empty response.');
+        }
         event.sender.send("gemini-stream-done");
         RemoteServer.getInstance().pushAnswer(fullResponse, context);
 
@@ -680,7 +709,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         hasNvidiaKey: !!creds.nvidiaApiKey,
         hasDeepseekKey: !!creds.deepseekApiKey,
         googleServiceAccountPath: creds.googleServiceAccountPath || null,
-        sttProvider: creds.sttProvider || 'google',
+        sttProvider: creds.sttProvider || 'deepgram',
         groqSttModel: creds.groqSttModel || 'whisper-large-v3-turbo',
         hasSttGroqKey: !!creds.groqSttApiKey,
         hasSttOpenaiKey: !!creds.openAiSttApiKey,
@@ -696,7 +725,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         hasAgenda: !!appState.contextManager.getAgendaText(),
       };
     } catch (error: any) {
-      return { hasGeminiKey: false, hasGroqKey: false, hasOpenaiKey: false, hasClaudeKey: false, hasNvidiaKey: false, hasDeepseekKey: false, googleServiceAccountPath: null, sttProvider: 'google', groqSttModel: 'whisper-large-v3-turbo', hasSttGroqKey: false, hasSttOpenaiKey: false, hasDeepgramKey: false, hasElevenLabsKey: false, hasAzureKey: false, azureRegion: 'eastus', hasIbmWatsonKey: false, ibmWatsonRegion: 'us-south', hasResume: false, hasJobDescription: false, hasProject: false, hasAgenda: false };
+      return { hasGeminiKey: false, hasGroqKey: false, hasOpenaiKey: false, hasClaudeKey: false, hasNvidiaKey: false, hasDeepseekKey: false, googleServiceAccountPath: null, sttProvider: 'deepgram', groqSttModel: 'whisper-large-v3-turbo', hasSttGroqKey: false, hasSttOpenaiKey: false, hasDeepgramKey: false, hasElevenLabsKey: false, hasAzureKey: false, azureRegion: 'eastus', hasIbmWatsonKey: false, ibmWatsonRegion: 'us-south', hasResume: false, hasJobDescription: false, hasProject: false, hasAgenda: false };
     }
   });
 
@@ -704,7 +733,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // STT Provider Management Handlers
   // ==========================================
 
-  safeIpcHandle("set-stt-provider", async (_, provider: 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson') => {
+  safeIpcHandle("set-stt-provider", async (_, provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson') => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       CredentialsManager.getInstance().setSttProvider(provider);
@@ -726,106 +755,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch (error: any) {
       return 'google';
     }
-  });
-
-  // ==========================================
-  // Local Whisper Setup Handlers
-  // ==========================================
-
-  safeIpcHandle("get-whisper-status", async () => {
-    try {
-      const { WhisperModelManager } = require('./audio/WhisperModelManager');
-      const { CredentialsManager } = require('./services/CredentialsManager');
-      const manager = WhisperModelManager.getInstance();
-      const status = manager.getStatus();
-
-      // Add custom paths and correct "ready" status based on manager
-      // processingHelper might need to be re-checked if paths changed
-      const creds = CredentialsManager.getInstance();
-
-      return {
-        ...status,
-        customBinaryPath: creds.getLocalWhisperBinaryPath(),
-        customModelPath: creds.getLocalWhisperModelPath()
-      };
-    } catch (error: any) {
-      return { hasBinary: false, hasModel: false, isDownloading: false, selectedModel: 'small' };
-    }
-  });
-
-  safeIpcHandle("setup-whisper", async (_, model?: string) => {
-    try {
-      const { WhisperModelManager } = require('./audio/WhisperModelManager');
-      const manager = WhisperModelManager.getInstance();
-
-      if (model) {
-        manager.setModel(model);
-      }
-
-      const ready = await manager.ensureReady();
-
-      if (ready) {
-        // Reconfigure STT to pick up local whisper
-        await appState.reconfigureSttProvider();
-      }
-
-      return { success: ready, status: manager.getStatus() };
-    } catch (error: any) {
-      console.error("Error setting up whisper:", error);
-      return { success: false, error: error.message };
-    }
-  });
-
-  safeIpcHandle("set-local-whisper-model", async (_, model: string) => {
-    try {
-      const { WhisperModelManager } = require('./audio/WhisperModelManager');
-      const manager = WhisperModelManager.getInstance();
-      manager.setModel(model);
-      // If already ready (i.e. model exists), we might want to ensure it? 
-      // But usually we just set the preference. The user might need to download it.
-      // Let's return the status so UI updates.
-      return { success: true, status: manager.getStatus() };
-    } catch (error: any) {
-      console.error("Error setting local whisper model:", error);
-      return { success: false, error: error.message };
-    }
-  });
-
-  safeIpcHandle("set-local-whisper-paths", async (_, binaryPath: string, modelPath: string) => {
-    try {
-      const { CredentialsManager } = require('./services/CredentialsManager');
-      // Only set if provided (allow partial updates if needed, though usually both or one)
-      if (binaryPath !== undefined) CredentialsManager.getInstance().setLocalWhisperBinaryPath(binaryPath);
-      if (modelPath !== undefined) CredentialsManager.getInstance().setLocalWhisperModelPath(modelPath);
-
-      // Re-check status and reconfigure if ready
-      const { WhisperModelManager } = require('./audio/WhisperModelManager');
-      const manager = WhisperModelManager.getInstance();
-
-      // Force check? ensureReady might verify paths
-      // If we are ready now, reconfigure
-      if (manager.isReady()) {
-        await appState.reconfigureSttProvider();
-      }
-
-      return { success: true, status: manager.getStatus() };
-    } catch (error: any) {
-      console.error("Error setting local whisper paths:", error);
-      return { success: false, error: error.message };
-    }
-  });
-
-  safeIpcHandle("select-local-file", async (_, prompt: string, filters: any[]) => {
-    const result = await dialog.showOpenDialog({
-      title: prompt,
-      properties: ['openFile'],
-      filters: filters
-    }) as any;
-
-    if (result.canceled || result.filePaths.length === 0) {
-      return null;
-    }
-    return result.filePaths[0];
   });
 
   safeIpcHandle("set-groq-stt-api-key", async (_, apiKey: string) => {
@@ -1154,13 +1083,16 @@ export function initializeIpcHandlers(appState: AppState): void {
   // ==========================================
   safeIpcHandle("get-remote-display-url", async () => {
     return {
-      url: appState.remoteServer.getConnectionUrl(),
-      port: 4004,
-      isActive: true
+      url: appState.remoteServer.isRunning() ? appState.remoteServer.getConnectionUrl() : '',
+      port: appState.credentialsManager.getRemoteDisplayPort(),
+      isActive: appState.remoteServer.isRunning()
     };
   });
 
   safeIpcHandle("restart-remote-server", async () => {
+    if (!appState.credentialsManager.getRemoteDisplayEnabled()) {
+      return { success: false, error: 'Enable Remote Display before starting its local server.' };
+    }
     appState.remoteServer.stop();
     appState.remoteServer.start();
     return { success: true, url: appState.remoteServer.getConnectionUrl() };

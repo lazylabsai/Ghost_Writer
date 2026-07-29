@@ -4,6 +4,8 @@ import path from 'path';
 import { app } from 'electron';
 import fs from 'fs';
 import { logger, ModuleLogger } from '../utils/logger';
+import { normalizeUserProfile } from '../utils/userIdentity';
+import type { AudioSource, SpeakerRole } from '../../shared/meetingTypes';
 
 // Interfaces for our data objects
 export interface Meeting {
@@ -18,9 +20,20 @@ export interface Meeting {
         keyPoints: string[];
     };
     transcript?: Array<{
-        speaker: string;
+        segmentId?: string;
+        speaker: SpeakerRole | string;
         text: string;
         timestamp: number;
+        startTimestamp?: number;
+        endTimestamp?: number;
+        source?: AudioSource;
+        sttProvider?: string;
+        diarizationProvider?: string | null;
+        speakerId?: string | null;
+        speakerConfidence?: number | null;
+        confidence?: number;
+        overlap?: boolean;
+        final?: boolean;
     }>;
     usage?: Array<{
         type: 'assist' | 'followup' | 'chat' | 'followup_questions';
@@ -51,11 +64,18 @@ export interface UserProfile {
     fullName: string;
     preferredName?: string;
     email?: string;
+    normalizedEmail?: string;
     currentRole?: string;
     company?: string;
     targetRole?: string;
     createdAt?: string;
     updatedAt?: string;
+}
+
+export interface UserProfileSaveResult {
+    success: boolean;
+    error?: string;
+    profile?: UserProfile;
 }
 
 export class DatabaseManager {
@@ -119,6 +139,17 @@ export class DatabaseManager {
                 speaker TEXT,
                 content TEXT,
                 timestamp_ms INTEGER,
+                segment_id TEXT,
+                start_timestamp_ms INTEGER,
+                end_timestamp_ms INTEGER,
+                source TEXT,
+                stt_provider TEXT,
+                diarization_provider TEXT,
+                speaker_id TEXT,
+                speaker_confidence REAL,
+                transcript_confidence REAL,
+                overlap INTEGER DEFAULT 0,
+                is_final INTEGER DEFAULT 1,
                 FOREIGN KEY(meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
             );
         `;
@@ -146,6 +177,7 @@ export class DatabaseManager {
                 full_name TEXT NOT NULL,
                 preferred_name TEXT,
                 email TEXT,
+                email_normalized TEXT,
                 current_role TEXT,
                 company TEXT,
                 target_role TEXT,
@@ -154,6 +186,21 @@ export class DatabaseManager {
             );
         `;
         this.db.exec(createUserProfileTable);
+
+        try {
+            this.db.exec("ALTER TABLE user_profile ADD COLUMN email_normalized TEXT");
+        } catch (e) { /* Column likely exists */ }
+
+        try {
+            this.db.exec(`
+                UPDATE user_profile
+                SET email_normalized = lower(trim(email))
+                WHERE email IS NOT NULL
+                  AND trim(email) != ''
+                  AND (email_normalized IS NULL OR email_normalized = '')
+            `);
+            this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_user_profile_email_normalized ON user_profile(email_normalized) WHERE email_normalized IS NOT NULL");
+        } catch (e) { /* Best-effort migration for older local DBs */ }
 
         // RAG: Semantic chunks with embeddings
         const createChunksTable = `
@@ -223,6 +270,32 @@ export class DatabaseManager {
             this.db.exec("ALTER TABLE meetings ADD COLUMN is_processed INTEGER DEFAULT 1"); // Default to 1 (true) for existing records
         } catch (e) { /* Column likely exists */ }
 
+        const transcriptMigrations = [
+            "ALTER TABLE transcripts ADD COLUMN segment_id TEXT",
+            "ALTER TABLE transcripts ADD COLUMN start_timestamp_ms INTEGER",
+            "ALTER TABLE transcripts ADD COLUMN end_timestamp_ms INTEGER",
+            "ALTER TABLE transcripts ADD COLUMN source TEXT",
+            "ALTER TABLE transcripts ADD COLUMN stt_provider TEXT",
+            "ALTER TABLE transcripts ADD COLUMN diarization_provider TEXT",
+            "ALTER TABLE transcripts ADD COLUMN speaker_id TEXT",
+            "ALTER TABLE transcripts ADD COLUMN speaker_confidence REAL",
+            "ALTER TABLE transcripts ADD COLUMN transcript_confidence REAL",
+            "ALTER TABLE transcripts ADD COLUMN overlap INTEGER DEFAULT 0",
+            "ALTER TABLE transcripts ADD COLUMN is_final INTEGER DEFAULT 1",
+        ];
+        for (const migration of transcriptMigrations) {
+            try {
+                this.db.exec(migration);
+            } catch {
+                // Backward-compatible migration: the column already exists.
+            }
+        }
+        try {
+            this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_transcripts_segment_id ON transcripts(segment_id) WHERE segment_id IS NOT NULL");
+        } catch {
+            // Existing databases remain readable even if an old duplicate prevents this index.
+        }
+
         // Token usage tracking table
         const createTokenUsageTable = `
             CREATE TABLE IF NOT EXISTS token_usage (
@@ -268,7 +341,7 @@ export class DatabaseManager {
         if (!this.db) return null;
 
         const row = this.db.prepare(`
-            SELECT full_name, preferred_name, email, current_role, company, target_role, created_at, updated_at
+            SELECT full_name, preferred_name, email, email_normalized, current_role, company, target_role, created_at, updated_at
             FROM user_profile
             WHERE id = 1
         `).get() as any;
@@ -279,6 +352,7 @@ export class DatabaseManager {
             fullName: row.full_name,
             preferredName: row.preferred_name || '',
             email: row.email || '',
+            normalizedEmail: row.email_normalized || row.email || '',
             currentRole: row.current_role || '',
             company: row.company || '',
             targetRole: row.target_role || '',
@@ -287,11 +361,13 @@ export class DatabaseManager {
         };
     }
 
-    public saveUserProfile(profile: UserProfile): boolean {
-        if (!this.db) return false;
+    public saveUserProfile(profile: UserProfile): UserProfileSaveResult {
+        if (!this.db) return { success: false, error: 'Local database is unavailable.' };
 
-        const fullName = profile.fullName?.trim();
-        if (!fullName) return false;
+        const normalized = normalizeUserProfile(profile);
+        if (!normalized.success) {
+            return { success: false, error: 'error' in normalized ? normalized.error : 'Invalid profile.' };
+        }
 
         const now = new Date().toISOString();
 
@@ -303,36 +379,40 @@ export class DatabaseManager {
                     full_name,
                     preferred_name,
                     email,
+                    email_normalized,
                     current_role,
                     company,
                     target_role,
                     created_at,
                     updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     full_name = excluded.full_name,
                     preferred_name = excluded.preferred_name,
                     email = excluded.email,
+                    email_normalized = excluded.email_normalized,
                     current_role = excluded.current_role,
                     company = excluded.company,
                     target_role = excluded.target_role,
                     updated_at = excluded.updated_at
             `).run(
                 1,
-                fullName,
-                profile.preferredName?.trim() || null,
-                profile.email?.trim() || null,
-                profile.currentRole?.trim() || null,
-                profile.company?.trim() || null,
-                profile.targetRole?.trim() || null,
+                normalized.profile.fullName,
+                normalized.profile.preferredName || null,
+                normalized.profile.email,
+                normalized.profile.normalizedEmail,
+                normalized.profile.currentRole || null,
+                normalized.profile.company || null,
+                normalized.profile.targetRole || null,
                 existing?.createdAt || now,
                 now
             );
 
-            return true;
+            const savedProfile = this.getUserProfile();
+            return { success: true, profile: savedProfile || undefined };
         } catch (error) {
             console.error('[DatabaseManager] Failed to save user profile:', error);
-            return false;
+            return { success: false, error: error instanceof Error ? error.message : 'Failed to save profile.' };
         }
     }
 
@@ -348,8 +428,24 @@ export class DatabaseManager {
         `);
 
         const insertTranscript = this.db.prepare(`
-            INSERT INTO transcripts (meeting_id, speaker, content, timestamp_ms)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO transcripts (
+                meeting_id,
+                speaker,
+                content,
+                timestamp_ms,
+                segment_id,
+                start_timestamp_ms,
+                end_timestamp_ms,
+                source,
+                stt_provider,
+                diarization_provider,
+                speaker_id,
+                speaker_confidence,
+                transcript_confidence,
+                overlap,
+                is_final
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         const insertInteraction = this.db.prepare(`
@@ -385,7 +481,18 @@ export class DatabaseManager {
                         meeting.id,
                         segment.speaker,
                         segment.text,
-                        segment.timestamp
+                        segment.timestamp,
+                        segment.segmentId || null,
+                        segment.startTimestamp ?? segment.timestamp,
+                        segment.endTimestamp ?? segment.timestamp,
+                        segment.source || null,
+                        segment.sttProvider || null,
+                        segment.diarizationProvider || null,
+                        segment.speakerId || null,
+                        segment.speakerConfidence ?? null,
+                        segment.confidence ?? null,
+                        segment.overlap ? 1 : 0,
+                        segment.final === false ? 0 : 1
                     );
                 }
             }
@@ -546,9 +653,20 @@ export class DatabaseManager {
         const durationStr = `${minutes}:${seconds.toString().padStart(2, '0')}`;
 
         const transcript = transcriptRows.map(row => ({
+            segmentId: row.segment_id || undefined,
             speaker: row.speaker,
             text: row.content,
-            timestamp: row.timestamp_ms
+            timestamp: row.timestamp_ms,
+            startTimestamp: row.start_timestamp_ms ?? row.timestamp_ms,
+            endTimestamp: row.end_timestamp_ms ?? row.timestamp_ms,
+            source: row.source || undefined,
+            sttProvider: row.stt_provider || undefined,
+            diarizationProvider: row.diarization_provider || null,
+            speakerId: row.speaker_id || null,
+            speakerConfidence: row.speaker_confidence ?? null,
+            confidence: row.transcript_confidence ?? undefined,
+            overlap: Boolean(row.overlap),
+            final: row.is_final !== 0,
         }));
 
         const usage = usageRows.map(row => {
@@ -772,7 +890,7 @@ Go to **Settings → Language Preferences** to:
 - Enable real-time translation during calls
 
 ### Undetectability
-Unlock the **Undetectability** add-on to keep Ghost Writer invisible during screen sharing.
+Visibility controls can reduce capture in supported screen-sharing setups, but no mode is guaranteed to hide the application. Test the exact meeting software and use the application only with appropriate consent.
 
 # Interface Basics
 
@@ -869,7 +987,7 @@ ghostwriter.contact@gmail.com`;
                 { speaker: 'user', text: "Can I take screenshots during calls?", timestamp: 45000 },
                 { speaker: 'interviewer', text: "Yes! Press Cmd+H for full screen or Cmd+Shift+H to select an area. The AI will analyze it and help you.", timestamp: 50000 },
                 { speaker: 'user', text: "How do I hide Ghost Writer during screen share?", timestamp: 60000 },
-                { speaker: 'interviewer', text: "Press Cmd+B to toggle visibility anytime. You can also enable undetectable mode in settings.", timestamp: 65000 },
+                { speaker: 'interviewer', text: "Press Ctrl+B on Windows to toggle visibility. Ghost Mode may reduce capture in supported tools, but it is not guaranteed; test your exact screen-sharing setup first.", timestamp: 65000 },
                 { speaker: 'user', text: "This is amazing. What happens after the call?", timestamp: 75000 },
                 { speaker: 'interviewer', text: "You get detailed meeting notes with action items, key points, full transcript, and a log of all AI interactions.", timestamp: 80000 }
             ],

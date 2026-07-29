@@ -132,7 +132,6 @@ function writeReleaseNotes(assets) {
         "",
         "## Primary install commands",
         `- Windows: \`powershell -NoProfile -ExecutionPolicy Bypass -Command "irm ${getRawScriptUrl(launchConfig.release.installScriptWindows)} | iex"\``,
-        `- macOS: \`curl -fsSL ${getRawScriptUrl(launchConfig.release.installScriptMac)} | bash\``,
         "",
         "## Included artifacts",
         ...assets.map((asset) => `- ${asset.fileName} (${asset.platform}/${asset.arch}, ${asset.kind})`),
@@ -165,10 +164,6 @@ function writeReleaseManifest(assets) {
             windows: {
                 scriptUrl: getRawScriptUrl(launchConfig.release.installScriptWindows),
                 command: `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm ${getRawScriptUrl(launchConfig.release.installScriptWindows)} | iex"`
-            },
-            macos: {
-                scriptUrl: getRawScriptUrl(launchConfig.release.installScriptMac),
-                command: `curl -fsSL ${getRawScriptUrl(launchConfig.release.installScriptMac)} | bash`
             }
         },
         support: {

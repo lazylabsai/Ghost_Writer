@@ -1,44 +1,46 @@
 # Privacy
 
-Ghost Writer v1.0.0 ships as a desktop beta with local-first behavior and optional cloud providers.
+Ghost Writer is a Windows x64 private beta with local storage and optional cloud providers. It is not a promise that all processing is local.
 
-## What stays local
+## Data kept on the PC
 
-- Stored meeting history
-- Local transcripts
-- Context documents you attach
-- Local Whisper runtime and local model configuration
-- Ollama model selection and local-only routing state
+- Meeting records, finalized transcripts, and generated answers
+- Resume, job-description, project, and agenda context supplied by the user
+- Local STT and diarization model files downloaded by the user
+- A 384-dimensional local retrieval index derived from meeting text
+- The enrolled speaker embedding, encrypted at rest with Electron `safeStorage`
+- API credentials, remote-display PIN, and application settings, encrypted with `safeStorage`
 
-## What can leave the device
+Voice-enrollment audio samples are held only while enrollment is in progress. The completed embedding is stored; the raw samples are not persisted. Resetting the voice profile deletes the stored embedding.
 
-- Prompts and transcript context sent to a cloud LLM provider that you explicitly configure
-- Cloud STT traffic if you choose a cloud transcription provider instead of Local Whisper
-- Optional telemetry metadata if you enable telemetry in Settings or onboarding
+If OS-backed secure storage is unavailable, the app refuses to save secrets or the voice profile instead of falling back to plaintext.
 
-## Telemetry
- 
-Telemetry is intended for launch-quality monitoring and enterprise usage metrics. It is disabled by default for v1.0.0, but users may opt-in during onboarding or through Settings.
- 
-If enabled, Ghost Writer sends:
- 
-- **Identity Metadata**: Your provided Name and Email are synchronized with the cloud backend to enable personalized support and enterprise license management.
-- **Granular Usage Tracking**: Heartbeats that record the duration of meetings and interviews separately.
-- **AI Analytics**: Interaction metadata such as provider, model, token counts, and processing duration.
-- **Business Events**: Checkout flow attempts and license activation status.
-- **App Health**: Anonymous install activity and application crash reports.
+## Data that can leave the PC
 
-## Secrets and credentials
+- In cloud room mode, microphone audio is sent to Deepgram for transcription and diarization.
+- Other configured cloud STT providers receive the audio submitted to them.
+- A configured cloud answer model receives the current question, relevant transcript history, recent generated-answer context, attached grounding documents, and an optional screenshot/OCR result needed for the request.
+- Optional telemetry sends application-health and usage metadata only after the user enables it.
 
-- API keys and license keys are stored using Electron `safeStorage` when encryption is available on the machine.
-- Ghost Writer no longer falls back to plaintext secret storage if secure storage is unavailable.
-- If secure storage is unavailable, saving secrets is blocked instead of silently downgrading storage security.
+The locally enrolled voice embedding is not sent to Deepgram, another STT provider, an answer provider, the remote viewer, or telemetry.
 
-## Uninstall behavior
+## Local modes
 
-- Removing the app bundle or uninstalling the Windows app removes the app itself.
-- User data may remain in the app data directory unless you explicitly remove it.
+Local Native STT, local diarization, and a local Ollama answer model can keep meeting audio and answer generation on the PC. Model downloads and update checks still require network access when initiated. “Local mode” does not imply that unrelated enabled features, such as telemetry or remote display, are automatically enabled or disabled; their controls remain separate and visible.
 
-## Support
+## Remote display
 
-Questions and issues: [GitHub Issues](https://github.com/Sasidhar-7302/Ghost_Writer/issues)
+Remote display is disabled by default. When enabled, it listens on the configured local-network port and requires a six-digit PIN. Pairing attempts are rate limited, successful sessions use random expiring tokens, and the server stops when the feature is disabled. Anyone with access to the same network and valid pairing credentials may see displayed content, so it should be disabled when not needed.
+
+## Retention and deletion
+
+- Deleting a meeting removes its stored meeting data through the application.
+- Resetting voice enrollment removes the encrypted speaker profile.
+- Optional STT and diarization model packs have explicit delete controls.
+- Uninstalling the application does not automatically delete the user-data directory unless that option is chosen separately.
+
+## Accuracy and consent
+
+A single room microphone cannot guarantee speaker identity. Low-confidence and overlapping segments are labeled `unknown`. Transcription, diarization, and generated answers can still be wrong. Users must obtain any required consent and comply with applicable recording, workplace, interview, and privacy rules.
+
+Questions and issues: [GitHub Issues](https://github.com/lazylabsai/Ghost_Writer/issues)

@@ -303,6 +303,34 @@ export class RAGManager {
     }
 
     /**
+     * Backfill recent saved sessions so global memory search covers older meetings/interviews.
+     * Runs in the background and skips meetings that already have embeddings.
+     */
+    async processUnindexedRecentMeetings(limit: number = 100): Promise<{ processed: number; skipped: number }> {
+        if (!this.embeddingPipeline.isReady()) {
+            console.log('[RAGManager] Embeddings not ready; skipping recent meeting backfill for now');
+            return { processed: 0, skipped: 0 };
+        }
+
+        const { DatabaseManager } = require('../db/DatabaseManager');
+        const meetings = DatabaseManager.getInstance().getRecentMeetings(limit);
+        let processed = 0;
+        let skipped = 0;
+
+        for (const meeting of meetings) {
+            if (this.isMeetingProcessed(meeting.id)) {
+                skipped += 1;
+                continue;
+            }
+
+            await this.reprocessMeeting(meeting.id);
+            processed += 1;
+        }
+
+        return { processed, skipped };
+    }
+
+    /**
      * Cleanup stale queue items for meetings that no longer exist
      */
     public cleanupStaleQueueItems(): void {

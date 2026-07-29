@@ -3,8 +3,13 @@
  */
 const path = require('path');
 
-// Load the native module
-const nativeModulePath = path.join(__dirname, '..', 'native-module');
+if (process.env.GHOST_WRITER_SKIP_HARDWARE_AUDIO === '1') {
+    console.log('System audio hardware test skipped explicitly; run it on the Windows beta target with audio playing.');
+    process.exit(0);
+}
+
+// Load the packaged N-API audio module used by the app.
+const nativeModulePath = path.join(__dirname, '..', 'electron', 'native');
 const native = require(nativeModulePath);
 
 console.log('=== System Audio Capture Diagnostic ===\n');
@@ -50,7 +55,7 @@ try {
             console.log('   This might mean no audio is playing, or the stream is silent.');
             console.log('   Try playing some audio (YouTube, music) and re-run this test.');
         }
-        process.exit(0);
+        process.exit(dataCount > 0 ? 0 : 1);
     }, 3000);
 
 } catch (e) {

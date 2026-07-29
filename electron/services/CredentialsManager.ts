@@ -6,10 +6,16 @@
 import { app, safeStorage } from 'electron';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { launchConfig } from '../config/launchConfig';
 import { normalizePromptSettings } from '../llm/promptRegistry';
 import type { LicenseVerificationRecord, PromptMode, PromptSettings, PromptSettingsMap } from '../llm/promptTypes';
 import { logger } from '../utils/logger';
+import type {
+    DiarizationMode,
+    MeetingAudioMode,
+    VoiceEnrollmentProfile,
+} from '../../shared/meetingTypes';
 
 const log = logger.createChild('CredentialsManager');
 
@@ -23,6 +29,15 @@ export interface CustomProvider {
     curlCommand: string;
 }
 
+export type SttProvider =
+    | 'groq'
+    | 'openai'
+    | 'deepgram'
+    | 'elevenlabs'
+    | 'azure'
+    | 'ibmwatson'
+    | 'local-native';
+
 export interface StoredCredentials {
     geminiApiKey?: string;
     groqApiKey?: string;
@@ -33,7 +48,7 @@ export interface StoredCredentials {
     googleServiceAccountPath?: string;
     customProviders?: CustomProvider[];
     // STT Provider settings
-    sttProvider?: 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper';
+    sttProvider?: SttProvider;
     groqSttApiKey?: string;
     groqSttModel?: string;
     openAiSttApiKey?: string;
@@ -52,15 +67,11 @@ export interface StoredCredentials {
     promptSettings?: Partial<PromptSettingsMap>;
     isMeetingMode?: boolean;
     telemetryEnabled?: boolean;
-    // Local Whisper Manual Paths
-    localWhisperBinaryPath?: string;
-    localWhisperModelPath?: string;
-    localWhisperModel?: string;
     // Ollama settings
     ollamaModel?: string;
     // Security
     airGapMode?: boolean;
-    fullPrivacyPreviousSttProvider?: 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper';
+    fullPrivacyPreviousSttProvider?: SttProvider;
     fullPrivacyPreviousModel?: string;
     // Licensing
     gumroadLicenseKey?: string;
@@ -68,10 +79,21 @@ export interface StoredCredentials {
     licenseStatus?: 'beta' | 'trial' | 'paid' | 'expired';
     betaRegisteredAt?: string;
     licenseVerificationRecord?: LicenseVerificationRecord;
+    // Local STT tuning
+    localSttChunkIntervalMs?: number;
+    // Supabase email verification (optional)
+    authVerifiedEmail?: string;
+    authAccessToken?: string;
+    authRefreshToken?: string;
+    authExpiresAt?: number | null;
     modelPreference?: string;
     openrouterApiKey?: string;
     remoteDisplayPin?: string;
     remoteDisplayPort?: number;
+    remoteDisplayEnabled?: boolean;
+    meetingAudioMode?: MeetingAudioMode;
+    diarizationMode?: DiarizationMode;
+    voiceEnrollmentProfile?: VoiceEnrollmentProfile;
     // Stealth Mode
     isUndetectable?: boolean;
     disguiseMode?: string;
@@ -105,6 +127,15 @@ export class CredentialsManager {
         console.log(`[CredentialsManager] Data path: ${app.getPath('userData')}`);
         console.log(`[CredentialsManager] Loading from: ${getCredentialsPath()}`);
         this.loadCredentials();
+        if ((this.credentials.sttProvider as string | undefined) === 'google') {
+            this.credentials.sttProvider = 'deepgram';
+            this.credentials.fullPrivacyPreviousSttProvider = undefined;
+            this.saveCredentials();
+        }
+        if (!this.credentials.remoteDisplayPin || this.credentials.remoteDisplayPin === '0000') {
+            this.credentials.remoteDisplayPin = crypto.randomInt(100000, 1000000).toString();
+            this.saveCredentials();
+        }
         log.info('Initialized');
     }
 
@@ -149,11 +180,32 @@ export class CredentialsManager {
     }
 
     public getRemoteDisplayPin(): string {
-        return this.credentials.remoteDisplayPin || '0000';
+        return this.credentials.remoteDisplayPin || 'not-configured';
     }
 
     public getRemoteDisplayPort(): number {
         return this.credentials.remoteDisplayPort || 4004;
+    }
+
+    public getRemoteDisplayEnabled(): boolean {
+        return this.credentials.remoteDisplayEnabled ?? false;
+    }
+
+    public getMeetingAudioMode(): MeetingAudioMode {
+        return this.credentials.meetingAudioMode || 'same-device-dual-stream';
+    }
+
+    public getDiarizationMode(): DiarizationMode {
+        return this.credentials.diarizationMode || 'cloud';
+    }
+
+    public getVoiceEnrollmentProfile(): VoiceEnrollmentProfile | null {
+        const profile = this.credentials.voiceEnrollmentProfile;
+        if (!profile) return null;
+        return {
+            ...profile,
+            embedding: [...profile.embedding],
+        };
     }
 
     public getResumePath(): string | undefined {
@@ -180,15 +232,15 @@ export class CredentialsManager {
         return this.credentials.customProviders || [];
     }
 
-    public getSttProvider(): 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper' {
+    public getSttProvider(): SttProvider {
         if (this.credentials.sttProvider) {
             return this.credentials.sttProvider;
         }
         const envProvider = process.env.STT_PROVIDER;
-        if (envProvider && ['google', 'groq', 'openai', 'deepgram', 'elevenlabs', 'azure', 'ibmwatson', 'local-whisper'].includes(envProvider)) {
+        if (envProvider && ['groq', 'openai', 'deepgram', 'elevenlabs', 'azure', 'ibmwatson', 'local-native'].includes(envProvider)) {
             return envProvider as any;
         }
-        return 'google';
+        return 'deepgram';
     }
 
     public getDeepgramApiKey(): string | undefined {
@@ -227,14 +279,6 @@ export class CredentialsManager {
         return this.credentials.ibmWatsonRegion || 'us-south';
     }
 
-    public getLocalWhisperBinaryPath(): string | undefined {
-        return this.credentials.localWhisperBinaryPath;
-    }
-
-    public getLocalWhisperModelPath(): string | undefined {
-        return this.credentials.localWhisperModelPath;
-    }
-
     public getIsMeetingMode(): boolean {
         return !!this.credentials.isMeetingMode;
     }
@@ -243,7 +287,7 @@ export class CredentialsManager {
         return !!this.credentials.airGapMode;
     }
 
-    public getFullPrivacyPreviousSttProvider(): 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper' | undefined {
+    public getFullPrivacyPreviousSttProvider(): SttProvider | undefined {
         return this.credentials.fullPrivacyPreviousSttProvider;
     }
 
@@ -362,6 +406,34 @@ export class CredentialsManager {
         console.log(`[CredentialsManager] Remote Display Port updated to: ${port}`);
     }
 
+    public setRemoteDisplayEnabled(enabled: boolean): void {
+        this.credentials.remoteDisplayEnabled = enabled;
+        this.saveCredentials();
+        console.log(`[CredentialsManager] Remote Display enabled set to: ${enabled}`);
+    }
+
+    public setMeetingAudioMode(mode: MeetingAudioMode): void {
+        this.credentials.meetingAudioMode = mode;
+        this.saveCredentials();
+    }
+
+    public setDiarizationMode(mode: DiarizationMode): void {
+        this.credentials.diarizationMode = mode;
+        this.saveCredentials();
+    }
+
+    public setVoiceEnrollmentProfile(profile: VoiceEnrollmentProfile | null): void {
+        if (profile) {
+            this.credentials.voiceEnrollmentProfile = {
+                ...profile,
+                embedding: [...profile.embedding],
+            };
+        } else {
+            delete this.credentials.voiceEnrollmentProfile;
+        }
+        this.saveCredentials();
+    }
+
     public setResumePath(filePath: string): void {
         this.credentials.resumePath = filePath;
         this.saveCredentials();
@@ -414,7 +486,7 @@ export class CredentialsManager {
         console.log('[CredentialsManager] Google Service Account path updated');
     }
 
-    public setSttProvider(provider: 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper'): void {
+    public setSttProvider(provider: SttProvider): void {
         this.credentials.sttProvider = provider;
         this.saveCredentials();
         console.log(`[CredentialsManager] STT Provider set to: ${provider}`);
@@ -474,31 +546,6 @@ export class CredentialsManager {
         console.log(`[CredentialsManager] IBM Watson Region set to: ${region}`);
     }
 
-    public setLocalWhisperBinaryPath(path: string): void {
-        this.credentials.localWhisperBinaryPath = path;
-        this.saveCredentials();
-        console.log(`[CredentialsManager] Local Whisper Binary Path set to: ${path}`);
-    }
-
-    public setLocalWhisperModelPath(path: string): void {
-        this.credentials.localWhisperModelPath = path;
-        this.saveCredentials();
-        console.log(`[CredentialsManager] Local Whisper Model Path set to: ${path}`);
-    }
-
-    public getLocalWhisperModel(): string {
-        return this.credentials.localWhisperModel || 'medium';
-    }
-
-    public setLocalWhisperModel(model: string): void {
-        if (this.credentials.localWhisperModel === model) {
-            return;
-        }
-        this.credentials.localWhisperModel = model;
-        this.saveCredentials();
-        console.log(`[CredentialsManager] Local Whisper Model set to: ${model}`);
-    }
-
     public setAirGapMode(enabled: boolean): void {
         this.credentials.airGapMode = enabled;
         this.saveCredentials();
@@ -510,7 +557,7 @@ export class CredentialsManager {
         });
     }
 
-    public setFullPrivacyPreviousSttProvider(provider: 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper'): void {
+    public setFullPrivacyPreviousSttProvider(provider: SttProvider): void {
         this.credentials.fullPrivacyPreviousSttProvider = provider;
         this.saveCredentials();
     }
@@ -558,6 +605,38 @@ export class CredentialsManager {
 
     public setBetaRegisteredAt(date: string): void {
         this.credentials.betaRegisteredAt = date;
+        this.saveCredentials();
+    }
+
+    public getLocalSttChunkIntervalMs(): number | undefined {
+        return this.credentials.localSttChunkIntervalMs;
+    }
+
+    public setLocalSttChunkIntervalMs(intervalMs: number): void {
+        this.credentials.localSttChunkIntervalMs = intervalMs;
+        this.saveCredentials();
+    }
+
+    public getAuthVerifiedEmail(): string | undefined {
+        return this.credentials.authVerifiedEmail;
+    }
+
+    public setAuthVerifiedEmail(email: string): void {
+        this.credentials.authVerifiedEmail = email || undefined;
+        this.saveCredentials();
+    }
+
+    public setAuthSession(session: { accessToken: string; refreshToken: string; expiresAt: number | null }): void {
+        this.credentials.authAccessToken = session.accessToken;
+        this.credentials.authRefreshToken = session.refreshToken;
+        this.credentials.authExpiresAt = session.expiresAt;
+        this.saveCredentials();
+    }
+
+    public clearAuthSession(): void {
+        delete this.credentials.authAccessToken;
+        delete this.credentials.authRefreshToken;
+        delete this.credentials.authExpiresAt;
         this.saveCredentials();
     }
 

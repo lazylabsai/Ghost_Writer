@@ -4,13 +4,14 @@ import { motion } from 'framer-motion';
 
 export const RemoteSyncSection: React.FC = () => {
     const [url, setUrl] = useState<string>('');
-    const [pin, setPin] = useState<string>('0000');
+    const [pin, setPin] = useState<string>('');
     const [port, setPort] = useState<number>(4004);
     const [isLoading, setIsLoading] = useState(true);
     const [isRestarting, setIsRestarting] = useState(false);
     const [copied, setCopied] = useState(false);
     const [isSavingPin, setIsSavingPin] = useState(false);
     const [isSavingPort, setIsSavingPort] = useState(false);
+    const [enabled, setEnabled] = useState(false);
 
     const loadData = async () => {
         setIsLoading(true);
@@ -18,6 +19,9 @@ export const RemoteSyncSection: React.FC = () => {
             if (window.electronAPI?.getRemoteDisplayUrl) {
                 const res = await window.electronAPI.getRemoteDisplayUrl();
                 setUrl(res.url);
+            }
+            if (window.electronAPI?.getRemoteDisplayEnabled) {
+                setEnabled(await window.electronAPI.getRemoteDisplayEnabled());
             }
             if (window.electronAPI?.getRemoteDisplayPin) {
                 const savedPin = await window.electronAPI.getRemoteDisplayPin();
@@ -52,9 +56,16 @@ export const RemoteSyncSection: React.FC = () => {
         }
     };
 
+    const handleEnabled = async (nextEnabled: boolean) => {
+        const result = await window.electronAPI.setRemoteDisplayEnabled(nextEnabled);
+        if (!result.success) return;
+        setEnabled(nextEnabled);
+        await loadData();
+    };
+
     const handleSavePin = async (newPin: string) => {
         setPin(newPin);
-        if (newPin.length === 4) {
+        if (newPin.length === 6) {
             setIsSavingPin(true);
             try {
                 if (window.electronAPI?.setRemoteDisplayPin) {
@@ -93,19 +104,31 @@ export const RemoteSyncSection: React.FC = () => {
         setTimeout(() => setCopied(false), 2000);
     };
 
-    const qrUrl = url ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(url)}` : '';
-
     return (
         <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
             {/* Header */}
             <div className="flex flex-col gap-1">
                 <div className="flex items-center gap-2 text-text-primary">
                     <Smartphone size={20} className="text-accent-primary" />
-                    <h2 className="text-xl font-bold tracking-tight">Stealth Remote Display</h2>
+                    <h2 className="text-xl font-bold tracking-tight">Remote Display</h2>
                 </div>
                 <p className="text-sm text-text-tertiary">
-                    Bypass screen-overlay detection by viewing AI answers on your mobile device.
+                    Optionally view answers on another device connected to the same trusted local network.
                 </p>
+            </div>
+
+            <div className="flex items-center justify-between rounded-2xl border border-border-subtle bg-bg-card p-4">
+                <div>
+                    <p className="text-sm font-semibold text-text-primary">Local remote-display server</p>
+                    <p className="text-[11px] text-text-tertiary">Disabled by default. Enable only on a network you trust.</p>
+                </div>
+                <button
+                    type="button"
+                    onClick={() => handleEnabled(!enabled)}
+                    className={`rounded-full px-4 py-2 text-xs font-bold ${enabled ? 'bg-emerald-500 text-white' : 'bg-bg-input text-text-secondary'}`}
+                >
+                    {enabled ? 'Enabled' : 'Disabled'}
+                </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -119,7 +142,10 @@ export const RemoteSyncSection: React.FC = () => {
                                     <RefreshCw className="w-8 h-8 text-accent-primary animate-spin" />
                                 </div>
                             ) : url ? (
-                                <img src={qrUrl} alt="QR Code" className="w-[160px] h-[160px] block" />
+                                <div className="flex h-[160px] w-[160px] flex-col items-center justify-center gap-3 rounded-lg bg-gray-50 px-4 text-center text-gray-700">
+                                    <Smartphone size={42} />
+                                    <span className="break-all text-[10px] font-mono">{url}</span>
+                                </div>
                             ) : (
                                 <div className="w-[160px] h-[160px] flex items-center justify-center bg-gray-100 rounded-lg text-text-tertiary">
                                     No Connection
@@ -128,8 +154,8 @@ export const RemoteSyncSection: React.FC = () => {
                         </div>
                     </div>
                     <div className="text-center space-y-1">
-                        <p className="text-sm font-semibold text-text-primary">Scan to Connect</p>
-                        <p className="text-[11px] text-text-tertiary">Point your phone camera here</p>
+                        <p className="text-sm font-semibold text-text-primary">Open on your other device</p>
+                        <p className="text-[11px] text-text-tertiary">Type or copy the local URL shown here</p>
                     </div>
                 </div>
 
@@ -161,11 +187,11 @@ export const RemoteSyncSection: React.FC = () => {
                                 <div className="relative group/pin">
                                     <input
                                         type="text"
-                                        maxLength={4}
+                                        maxLength={6}
                                         value={pin}
                                         onChange={(e) => handleSavePin(e.target.value.replace(/\D/g, ''))}
                                         className="w-full bg-bg-input border border-border-subtle rounded-xl px-4 py-3 text-sm font-mono tracking-[0.2em] text-accent-primary focus:border-accent-primary focus:ring-1 focus:ring-accent-primary outline-none transition-all"
-                                        placeholder="0000"
+                                        placeholder="000000"
                                     />
                                 </div>
                             </div>
@@ -192,7 +218,7 @@ export const RemoteSyncSection: React.FC = () => {
                         <div className="flex flex-col gap-3">
                             <button
                                 onClick={handleRestart}
-                                disabled={isRestarting}
+                                disabled={isRestarting || !enabled}
                                 className="w-full bg-accent-primary text-white font-bold py-3.5 rounded-xl text-xs uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-accent-primary/90 transition-all active:scale-[0.98] shadow-lg shadow-accent-primary/20 disabled:opacity-50"
                             >
                                 <RefreshCw size={16} className={isRestarting ? 'animate-spin' : ''} />
@@ -221,14 +247,14 @@ export const RemoteSyncSection: React.FC = () => {
                         <ShieldCheck className="text-accent-primary" size={24} />
                     </div>
                     <div className="space-y-2">
-                        <h3 className="text-sm font-bold text-text-primary flex items-center gap-2"> Why use Remote Display? </h3>
+                        <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">Remote viewing</h3>
                         <p className="text-xs text-text-secondary leading-relaxed">
-                            Some interview platforms (like Proctoring software) detect overlays on your computer screen. By using <strong>Remote Display</strong>, Ghost Writer's AI answers are sent directly to your phone. 
+                            Authenticated answers can be shown on a phone or tablet on your local network. Pairing sessions expire automatically and repeated invalid PIN attempts are rate-limited.
                         </p>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
                             <div className="flex items-start gap-2 text-[11px] text-text-secondary">
                                 <div className="w-1.5 h-1.5 rounded-full bg-accent-primary mt-1 shrink-0" />
-                                <span>Zero desktop footprint</span>
+                                <span>Optional local-network access</span>
                             </div>
                             <div className="flex items-start gap-2 text-[11px] text-text-secondary">
                                 <div className="w-1.5 h-1.5 rounded-full bg-accent-primary mt-1 shrink-0" />
@@ -236,11 +262,11 @@ export const RemoteSyncSection: React.FC = () => {
                             </div>
                             <div className="flex items-start gap-2 text-[11px] text-text-secondary">
                                 <div className="w-1.5 h-1.5 rounded-full bg-accent-primary mt-1 shrink-0" />
-                                <span>Bypasses proctoring overlays</span>
+                                <span>Expiring pairing sessions</span>
                             </div>
                             <div className="flex items-start gap-2 text-[11px] text-text-secondary">
                                 <div className="w-1.5 h-1.5 rounded-full bg-accent-primary mt-1 shrink-0" />
-                                <span>Perfect for recruiter calls</span>
+                                <span>Six-digit pairing PIN</span>
                             </div>
                         </div>
                     </div>

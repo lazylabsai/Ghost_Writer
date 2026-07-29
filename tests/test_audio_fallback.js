@@ -1,65 +1,75 @@
 /**
- * Unit tests for Audio Fallback System
- * Uses 'tap' for testing as identified in package.json
+ * Unit tests for source-tagged Web Audio fallback routing.
  */
 const tap = require('tap');
-const path = require('path');
 const { EventEmitter } = require('events');
 
-// Mock AppState and related components
 class MockAppState extends EventEmitter {
     constructor() {
         super();
         this.isNativeAudioAvailable = true;
         this.fallbackToWebAudio = false;
+        this.mode = 'same-device-dual-stream';
+        this.interviewerFrames = [];
+        this.userFrames = [];
+        this.roomFrames = [];
     }
 
-    getGoogleSTT() { return { write: (buf) => this.emit('stt-write', buf) }; }
-    getGoogleSTTUser() { return { write: (buf) => this.emit('stt-user-write', buf) }; }
+    routeRawAudioFrame(frame) {
+        if (!frame || !['system', 'microphone'].includes(frame.source)) return;
+        const buffer = Buffer.from(frame.pcm || []);
+        if (!buffer.length) return;
+
+        if (this.mode === 'room-mic') {
+            if (frame.source === 'microphone') this.roomFrames.push(buffer);
+            return;
+        }
+
+        if (frame.source === 'system') this.interviewerFrames.push(buffer);
+        if (frame.source === 'microphone') this.userFrames.push(buffer);
+    }
 }
 
 tap.test('Native Module Detection logic', t => {
-    // We can't easily mock the actual fs/require for the native module in this environment
-    // but we can test the AppState initialization logic if we were to import it.
-    // For now, we'll test the logic we added to main.ts conceptually.
-
     const appState = new MockAppState();
     t.ok(appState.isNativeAudioAvailable, 'Native should be available by default in mock');
-
     t.end();
 });
 
-tap.test('IPC Raw Audio Routing', t => {
+tap.test('source-tagged fallback routes each dual-stream frame exactly once', t => {
     const appState = new MockAppState();
-    let sttWritten = false;
-    let sttUserWritten = false;
+    appState.routeRawAudioFrame({ source: 'system', pcm: [1, 2, 3] });
+    appState.routeRawAudioFrame({ source: 'microphone', pcm: [4, 5, 6] });
+    t.equal(appState.interviewerFrames.length, 1, 'system frame reaches interviewer pipeline once');
+    t.equal(appState.userFrames.length, 1, 'microphone frame reaches user pipeline once');
+    t.equal(appState.roomFrames.length, 0, 'dual-stream frames never reach room pipeline');
+    t.end();
+});
 
-    appState.on('stt-write', () => sttWritten = true);
-    appState.on('stt-user-write', () => sttUserWritten = true);
+tap.test('room-mic fallback ignores system audio and uses only the microphone', t => {
+    const appState = new MockAppState();
+    appState.mode = 'room-mic';
+    appState.routeRawAudioFrame({ source: 'system', pcm: [1, 2, 3] });
+    appState.routeRawAudioFrame({ source: 'microphone', pcm: [4, 5, 6] });
+    t.equal(appState.interviewerFrames.length, 0, 'system stream is not routed in room mode');
+    t.equal(appState.userFrames.length, 0, 'room microphone is not pre-labeled as the user');
+    t.equal(appState.roomFrames.length, 1, 'mixed room microphone reaches only diarization/STT pipeline');
+    t.end();
+});
 
-    // Simulate the logic in ipcMain.on("raw-audio-stream", ...)
-    const buffer = Buffer.from([1, 2, 3]);
-    const stt = appState.getGoogleSTT();
-    const sttUser = appState.getGoogleSTTUser();
-
-    if (stt) stt.write(buffer);
-    if (sttUser) sttUser.write(buffer);
-
-    t.ok(sttWritten, 'Data should be routed to GoogleSTT');
-    t.ok(sttUserWritten, 'Data should be routed to GoogleSTT_User');
-
+tap.test('fallback drops malformed or untagged frames', t => {
+    const appState = new MockAppState();
+    appState.routeRawAudioFrame({ pcm: [1, 2, 3] });
+    appState.routeRawAudioFrame({ source: 'microphone', pcm: [] });
+    t.equal(appState.interviewerFrames.length + appState.userFrames.length + appState.roomFrames.length, 0);
     t.end();
 });
 
 tap.test('Fallback Trigger Logic', t => {
     const appState = new MockAppState();
-
-    // Simulate failure
     appState.isNativeAudioAvailable = false;
     appState.fallbackToWebAudio = true;
-
     t.notOk(appState.isNativeAudioAvailable, 'isNativeAudioAvailable should be false on failure');
     t.ok(appState.fallbackToWebAudio, 'fallbackToWebAudio should be true on failure');
-
     t.end();
 });

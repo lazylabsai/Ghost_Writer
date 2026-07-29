@@ -26,7 +26,7 @@ export default defineConfig({
           ui: ['lucide-react', '@radix-ui/react-dialog', '@radix-ui/react-toast'],
           markdown: ['react-markdown', 'remark-gfm'],
           markdownMath: ['remark-math', 'rehype-katex', 'katex'],
-          syntax: ['react-syntax-highlighter', 'react-code-blocks'],
+          syntax: ['react-syntax-highlighter'],
           export: ['jspdf'],
         },
       },

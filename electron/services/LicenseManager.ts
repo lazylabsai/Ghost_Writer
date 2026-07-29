@@ -3,14 +3,16 @@
  */
 
 import { app, shell } from 'electron';
-import { createClient, SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
+import { SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
 import { isBetaFreeLaunch, launchConfig } from '../config/launchConfig';
 import type { LicenseVerificationRecord } from '../llm/promptTypes';
 import { CredentialsManager } from './CredentialsManager';
 import { AnalyticsManager } from './AnalyticsManager';
-import { DatabaseManager } from '../db/DatabaseManager';
+import { DatabaseManager, UserProfile } from '../db/DatabaseManager';
+import { normalizeEmail, normalizeUserProfile } from '../utils/userIdentity';
 import * as https from 'https';
 import * as crypto from 'crypto';
+import { createSupabaseClientForDesktop } from './SupabaseClientFactory';
 
 const LICENSE_GRACE_PERIOD_DAYS = 7;
 
@@ -27,7 +29,7 @@ export interface LicenseState {
 
 export class LicenseManager {
     private static instance: LicenseManager;
-    private supabase: SupabaseClient;
+    private supabase: SupabaseClient | null;
     private credentials: CredentialsManager;
     private machineId: string = '';
     private currentState: LicenseState | null = null;
@@ -36,10 +38,7 @@ export class LicenseManager {
     private onLicenseActivated: ((state: LicenseState) => void) | null = null;
 
     private constructor() {
-        this.supabase = createClient(
-            launchConfig.remoteServices.supabaseUrl,
-            launchConfig.remoteServices.supabaseAnonKey
-        );
+        this.supabase = createSupabaseClientForDesktop('LicenseManager');
         this.credentials = CredentialsManager.getInstance();
     }
 
@@ -118,6 +117,45 @@ export class LicenseManager {
         return this.currentState;
     }
 
+    public async syncUserProfile(profile?: UserProfile): Promise<{ success: boolean; error?: string; cloudSyncError?: string; licenseState?: LicenseState }> {
+        const userProfile = profile || DatabaseManager.getInstance().getUserProfile();
+        if (!userProfile) {
+            return { success: false, error: 'No user profile found.' };
+        }
+
+        const normalized = normalizeUserProfile(userProfile);
+        if (!normalized.success) {
+            return { success: false, error: 'error' in normalized ? normalized.error : 'Invalid profile.' };
+        }
+
+        await this.getMachineId().then((id) => { this.machineId = id; });
+
+        try {
+            await this.syncCloudUserProfile(normalized.profile);
+        } catch (error: any) {
+            const cloudSyncError = error?.message || 'Cloud profile sync failed.';
+            console.warn('[LicenseManager] Supabase profile sync skipped:', cloudSyncError);
+
+            try {
+                const licenseState = await this.checkLicense();
+                return { success: true, cloudSyncError, licenseState };
+            } catch (licenseError: any) {
+                return {
+                    success: false,
+                    error: licenseError?.message || 'Profile saved locally, but cloud license sync failed.',
+                    cloudSyncError,
+                };
+            }
+        }
+
+        try {
+            const licenseState = await this.checkLicense();
+            return { success: true, licenseState };
+        } catch (error: any) {
+            return { success: false, error: error?.message || 'Profile saved locally, but cloud license sync failed.' };
+        }
+    }
+
     public async initiateCheckout(): Promise<string> {
         // Only block checkout if they are currently in an active beta period.
         // If they are trial/expired, let them buy even if the config is "beta-free".
@@ -125,8 +163,9 @@ export class LicenseManager {
             throw new Error('Checkout is disabled for active beta users.');
         }
 
+        const supabase = this.requireSupabase('Checkout');
         const sessionId = crypto.randomUUID();
-        await this.supabase.from('checkout_sessions').insert({
+        await supabase.from('checkout_sessions').insert({
             session_id: sessionId,
             machine_id: this.machineId,
             status: 'pending',
@@ -141,13 +180,14 @@ export class LicenseManager {
     }
 
     public subscribeToCheckout(sessionId: string, onComplete: (licenseKey: string) => void): void {
+        const supabase = this.requireSupabase('Checkout monitoring');
         this.stopCheckoutMonitoring();
         const timeout = setTimeout(() => {
             this.stopCheckoutMonitoring();
             onComplete('');
         }, 120000);
 
-        this.realtimeChannel = this.supabase
+        this.realtimeChannel = supabase
             .channel(`checkout-${sessionId}`)
             .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'checkout_sessions', filter: `session_id=eq.${sessionId}` }, (payload: any) => {
                 const { status, license_key } = payload.new;
@@ -162,7 +202,7 @@ export class LicenseManager {
 
         this.pollInterval = setInterval(async () => {
             try {
-                const { data } = await this.supabase.from('checkout_sessions').select('status, license_key').eq('session_id', sessionId).maybeSingle();
+                const { data } = await supabase.from('checkout_sessions').select('status, license_key').eq('session_id', sessionId).maybeSingle();
                 if (data && data.status === 'completed' && data.license_key) {
                     clearTimeout(timeout);
                     this.stopCheckoutMonitoring();
@@ -174,7 +214,7 @@ export class LicenseManager {
     }
 
     private stopCheckoutMonitoring(): void {
-        if (this.realtimeChannel) { this.supabase.removeChannel(this.realtimeChannel); this.realtimeChannel = null; }
+        if (this.realtimeChannel && this.supabase) { this.supabase.removeChannel(this.realtimeChannel); this.realtimeChannel = null; }
         if (this.pollInterval) { clearInterval(this.pollInterval); this.pollInterval = null; }
     }
 
@@ -188,7 +228,8 @@ export class LicenseManager {
             this.credentials.setLicenseStatus('paid');
             this.cacheVerifiedLicense('manual');
 
-            await this.supabase.from('installations').update({ has_paid_license: true }).eq('machine_id', this.machineId);
+            const supabase = this.requireSupabase('License activation');
+            await supabase.from('installations').update({ has_paid_license: true }).eq('machine_id', this.machineId);
             AnalyticsManager.getInstance().reportBusinessEvent('checkout_completed', { source: 'activation', licenseKey: licenseKey.substring(0, 8) + '...' });
 
             this.currentState = {
@@ -221,14 +262,15 @@ export class LicenseManager {
     }
 
     private async checkCloudLicense(): Promise<LicenseState> {
+        const supabase = this.requireSupabase('Cloud license check');
         const appVersion = app.getVersion();
         const osInfo = `${process.platform}-${process.arch}`;
         
         const profile = DatabaseManager.getInstance().getUserProfile();
         const fullName = profile?.fullName || '';
-        const email = profile?.email || '';
+        const email = normalizeEmail(profile?.email || profile?.normalizedEmail || '');
 
-        const { data, error } = await this.supabase.rpc('register_beta_user', {
+        const { data, error } = await supabase.rpc('register_beta_user', {
             p_machine_id: this.machineId,
             p_version: appVersion,
             p_os: osInfo,
@@ -282,6 +324,44 @@ export class LicenseManager {
         } catch {
             return { status: 'beta', remainingDays: 0, isBetaUser: true, betaUsersCount: 0, machineId: this.machineId, isServiceActive: true, maintenanceMessage: '' };
         }
+    }
+
+    private async syncCloudUserProfile(profile: {
+        fullName: string;
+        preferredName: string;
+        email: string;
+        normalizedEmail: string;
+        currentRole: string;
+        company: string;
+        targetRole: string;
+    }): Promise<void> {
+        const appVersion = app.getVersion();
+        const osInfo = `${process.platform}-${process.arch}`;
+        const payload = {
+            p_email: profile.normalizedEmail,
+            p_full_name: profile.fullName,
+            p_preferred_name: profile.preferredName || null,
+            p_current_role: profile.currentRole || null,
+            p_company: profile.company || null,
+            p_target_role: profile.targetRole || null,
+            p_machine_id: this.machineId,
+            p_version: appVersion,
+            p_os: osInfo,
+        };
+
+        const supabase = this.requireSupabase('Profile sync');
+        const rpcResult = await supabase.rpc('upsert_user_profile_by_email', payload);
+        if (!rpcResult.error) {
+            return;
+        }
+        throw new Error(`Supabase profile RPC failed: ${rpcResult.error.message}`);
+    }
+
+    private requireSupabase(operation: string): SupabaseClient {
+        if (!this.supabase) {
+            throw new Error(`${operation} is unavailable because Supabase public configuration is missing or unsafe.`);
+        }
+        return this.supabase;
     }
 
     private verifyGumroadLicense(licenseKey: string): Promise<{ valid: boolean; failureReason?: string }> {

@@ -1,8 +1,18 @@
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import os from 'os';
+import crypto from 'crypto';
+
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const MAX_AUTH_ATTEMPTS = 5;
+const SESSION_TTL_MS = 10 * 60 * 1000;
+
+interface AuthAttempt {
+    count: number;
+    windowStartedAt: number;
+}
 
 export class RemoteServer {
     private static instance: RemoteServer;
@@ -10,6 +20,8 @@ export class RemoteServer {
     private wss: WebSocketServer | null = null;
     private clients: Set<WebSocket> = new Set();
     private authenticatedClients: Set<WebSocket> = new Set();
+    private authAttempts = new Map<string, AuthAttempt>();
+    private sessionTimers = new Map<WebSocket, NodeJS.Timeout>();
     private port: number = 4004;
 
     private constructor() {
@@ -37,7 +49,7 @@ export class RemoteServer {
                     // Fallback for development (relative to source electron/services)
                     path.join(process.cwd(), 'electron', 'services', 'remote-display', 'index.html'),
                     // Fallback for production extraResources
-                    path.join(process.cwd(), 'resources', 'remote-display', 'index.html')
+                    path.join(process.resourcesPath, 'remote-display', 'index.html')
                 ];
 
                 let filePath = '';
@@ -49,7 +61,14 @@ export class RemoteServer {
                 }
 
                 if (filePath) {
-                    res.writeHead(200, { 'Content-Type': 'text/html' });
+                    res.writeHead(200, {
+                        'Content-Type': 'text/html; charset=utf-8',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                        'X-Frame-Options': 'DENY',
+                        'Referrer-Policy': 'no-referrer',
+                        'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'",
+                    });
                     res.end(fs.readFileSync(filePath));
                 } else {
                     console.error('[RemoteServer] Mobile view not found in any of:', possiblePaths);
@@ -64,28 +83,46 @@ export class RemoteServer {
 
         this.wss = new WebSocketServer({ server: this.server });
 
-        this.wss.on('connection', (ws) => {
-            console.log('[RemoteServer] Mobile client connected');
+        this.wss.on('connection', (ws, request) => {
+            const remoteAddress = request.socket.remoteAddress || 'unknown';
             this.clients.add(ws);
 
-            ws.on('message', (message: string) => {
+            ws.on('message', (message: RawData) => {
                 try {
                     const payload = JSON.parse(message.toString());
                     if (payload.type === 'auth') {
+                        if (!this.canAttemptAuth(remoteAddress)) {
+                            ws.send(JSON.stringify({
+                                type: 'auth_failure',
+                                message: 'Too many pairing attempts. Try again later.',
+                            }));
+                            ws.close(1008, 'Pairing rate limit exceeded');
+                            return;
+                        }
                         const { CredentialsManager } = require('./CredentialsManager');
                         const correctPin = CredentialsManager.getInstance().getRemoteDisplayPin();
                         
-                        if (payload.pin === correctPin) {
-                            console.log('[RemoteServer] Mobile client authenticated');
+                        if (this.safePinEquals(String(payload.pin || ''), correctPin)) {
+                            this.authAttempts.delete(remoteAddress);
                             this.authenticatedClients.add(ws);
-                            ws.send(JSON.stringify({ type: 'auth_success' }));
+                            const token = crypto.randomBytes(24).toString('base64url');
+                            const expiresAt = Date.now() + SESSION_TTL_MS;
+                            ws.send(JSON.stringify({ type: 'auth_success', token, expiresAt }));
+                            const timer = setTimeout(() => {
+                                this.authenticatedClients.delete(ws);
+                                if (ws.readyState === WebSocket.OPEN) {
+                                    ws.send(JSON.stringify({ type: 'session_expired' }));
+                                    ws.close(1008, 'Pairing session expired');
+                                }
+                            }, SESSION_TTL_MS);
+                            this.sessionTimers.set(ws, timer);
                         } else {
-                            console.log('[RemoteServer] Mobile client authentication failed');
+                            this.recordFailedAuth(remoteAddress);
                             ws.send(JSON.stringify({ type: 'auth_failure', message: 'Invalid PIN' }));
                         }
                     }
                 } catch (error) {
-                    console.error('[RemoteServer] Error parsing message:', error);
+                    ws.send(JSON.stringify({ type: 'error', message: 'Invalid message' }));
                 }
             });
 
@@ -93,12 +130,19 @@ export class RemoteServer {
                 console.log('[RemoteServer] Mobile client disconnected');
                 this.clients.delete(ws);
                 this.authenticatedClients.delete(ws);
+                const timer = this.sessionTimers.get(ws);
+                if (timer) clearTimeout(timer);
+                this.sessionTimers.delete(ws);
             });
             
             // Send a welcome message
             ws.send(JSON.stringify({ type: 'status', message: 'Connected to Ghost Writer' }));
         });
 
+        this.server.on('error', (error) => {
+            console.error('[RemoteServer] Server error:', error);
+            this.stop();
+        });
         this.server.listen(this.port, '0.0.0.0', () => {
             console.log(`[RemoteServer] Running at http://${this.getLocalIP()}:${this.port}`);
         });
@@ -111,6 +155,9 @@ export class RemoteServer {
         this.wss = null;
         this.clients.clear();
         this.authenticatedClients.clear();
+        for (const timer of this.sessionTimers.values()) clearTimeout(timer);
+        this.sessionTimers.clear();
+        this.authAttempts.clear();
     }
 
     public pushAnswer(answer: string, context?: string): void {
@@ -164,5 +211,34 @@ export class RemoteServer {
         const { CredentialsManager } = require('./CredentialsManager');
         const currentPort = CredentialsManager.getInstance().getRemoteDisplayPort();
         return `http://${this.getLocalIP()}:${currentPort}`;
+    }
+
+    public isRunning(): boolean {
+        return Boolean(this.server?.listening);
+    }
+
+    private canAttemptAuth(address: string): boolean {
+        const attempt = this.authAttempts.get(address);
+        if (!attempt) return true;
+        if (Date.now() - attempt.windowStartedAt > AUTH_WINDOW_MS) {
+            this.authAttempts.delete(address);
+            return true;
+        }
+        return attempt.count < MAX_AUTH_ATTEMPTS;
+    }
+
+    private recordFailedAuth(address: string): void {
+        const current = this.authAttempts.get(address);
+        if (!current || Date.now() - current.windowStartedAt > AUTH_WINDOW_MS) {
+            this.authAttempts.set(address, { count: 1, windowStartedAt: Date.now() });
+            return;
+        }
+        current.count += 1;
+    }
+
+    private safePinEquals(candidate: string, expected: string): boolean {
+        const left = Buffer.from(candidate);
+        const right = Buffer.from(expected);
+        return left.length === right.length && crypto.timingSafeEqual(left, right);
     }
 }

@@ -6,7 +6,6 @@ export { AssistLLM } from "./AssistLLM";
 export { FollowUpLLM } from "./FollowUpLLM";
 export { FollowUpQuestionsLLM } from "./FollowUpQuestionsLLM";
 export { RecapLLM } from "./RecapLLM";
-export { WhatToAnswerLLM } from "./WhatToAnswerLLM";
 export { clampResponse, validateResponse, postProcessForInterview, stripMetaCommentary } from "./postProcessor";
 export {
     cleanTranscript,
@@ -24,7 +23,18 @@ export {
     classifyIntent,
     getAnswerShapeGuidance
 } from "./IntentClassifier";
+export {
+    getScreenshotAnswerShapeGuidance,
+    INTENT_ANSWER_SHAPES
+} from "./answerShapeGuidance";
 export type { ConversationIntent, IntentResult } from "./IntentClassifier";
+export {
+    buildGroundingRetryInstruction,
+    buildInterviewGroundingProfile,
+    formatGroundingProfileForPrompt,
+    validateInterviewAnswerGrounding
+} from "./InterviewGrounding";
+export type { GroundingConstraint, GroundingPolicy, GroundingProfile, GroundingValidation } from "./InterviewGrounding";
 export { MODE_CONFIGS } from "./types";
 export type { GenerationConfig, GeminiContent, LLMClient } from "./types";
 export { buildPromptForMode, getDefaultPromptSettings, getDefaultPromptTemplates, getPromptModesForSession, normalizePromptSettings } from "./promptRegistry";
@@ -34,6 +44,10 @@ export type { LicenseVerificationRecord, PromptMode, PromptSettings, PromptSetti
 export { InterviewCopilot } from "./services/InterviewCopilot";
 export { MeetingCopilot } from "./services/MeetingCopilot";
 export { MeetingSummarizer } from "./services/MeetingSummarizer";
+export { SessionAnswerOrchestrator } from "./services/SessionAnswerOrchestrator";
+export type { SummarySessionMode } from "./services/MeetingSummarizer";
+export { resolveActiveSessionMode, resolveSavedSessionMode, isInterviewMode } from "./SessionModeResolver";
+export type { SessionMode } from "./SessionModeResolver";
 
 export {
     CORE_IDENTITY,

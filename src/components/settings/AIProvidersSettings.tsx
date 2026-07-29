@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Edit2, AlertCircle, CheckCircle, Save, ChevronDown, Check, RefreshCw, Zap } from 'lucide-react';
 import { validateCurl } from '../../lib/curl-validator';
+import { ConnectionDebugDetails, type ConnectionTestResult } from '../ui/ConnectionDebugDetails';
 
 interface CustomProvider {
     id: string;
@@ -30,7 +31,7 @@ export const AIProvidersSettings: React.FC = () => {
     const [savingStatus, setSavingStatus] = useState<Record<string, boolean>>({});
     const [hasStoredKey, setHasStoredKey] = useState<Record<string, boolean>>({});
     const [testingStatus, setTestingStatus] = useState<Record<string, boolean>>({});
-    const [testResult, setTestResult] = useState<Record<string, { success: boolean; error?: string } | null>>({});
+    const [testResult, setTestResult] = useState<Record<string, ConnectionTestResult | null>>({});
 
     // --- Custom Providers ---
     const [customProviders, setCustomProviders] = useState<CustomProvider[]>([]);
@@ -330,9 +331,12 @@ export const AIProvidersSettings: React.FC = () => {
 
                         {/* Test Result Display */}
                         {testResult[selectedProviderId] && (
-                            <div className={`animated slideInDown flex items-center gap-2 p-3 rounded-xl border ${testResult[selectedProviderId].success ? 'bg-green-500/5 border-green-500/20 text-green-400' : 'bg-red-500/5 border-red-500/20 text-red-400'}`}>
-                                {testResult[selectedProviderId].success ? <CheckCircle size={14} /> : <AlertCircle size={14} />}
-                                <span className="text-xs">{testResult[selectedProviderId].success ? 'Connection verified!' : `Verification failed: ${testResult[selectedProviderId].error}`}</span>
+                            <div className={`animated slideInDown p-3 rounded-xl border ${testResult[selectedProviderId].success ? 'bg-green-500/5 border-green-500/20 text-green-400' : 'bg-red-500/5 border-red-500/20 text-red-400'}`}>
+                                <div className="flex items-center gap-2">
+                                    {testResult[selectedProviderId].success ? <CheckCircle size={14} /> : <AlertCircle size={14} />}
+                                    <span className="text-xs">{testResult[selectedProviderId].success ? 'Connection verified!' : `Verification failed: ${testResult[selectedProviderId].error}`}</span>
+                                </div>
+                                <ConnectionDebugDetails debug={testResult[selectedProviderId]?.debug} />
                             </div>
                         )}
 
@@ -663,9 +667,12 @@ export const AIProvidersSettings: React.FC = () => {
                             </div>
 
                             {testResult.custom && (
-                                <div className={`flex items-start gap-2 p-3 ${testResult.custom.success ? 'bg-green-500/10 border-green-500/20 text-green-400' : 'bg-red-500/10 border-red-500/20 text-red-400'} border rounded-lg text-xs`}>
-                                    {testResult.custom.success ? <CheckCircle size={14} className="shrink-0 mt-0.5" /> : <AlertCircle size={14} className="shrink-0 mt-0.5" />}
-                                    <span>{testResult.custom.success ? 'Connection successful! The provider is responding correctly.' : `Connection failed: ${testResult.custom.error}`}</span>
+                                <div className={`p-3 ${testResult.custom.success ? 'bg-green-500/10 border-green-500/20 text-green-400' : 'bg-red-500/10 border-red-500/20 text-red-400'} border rounded-lg text-xs`}>
+                                    <div className="flex items-start gap-2">
+                                        {testResult.custom.success ? <CheckCircle size={14} className="shrink-0 mt-0.5" /> : <AlertCircle size={14} className="shrink-0 mt-0.5" />}
+                                        <span>{testResult.custom.success ? 'Connection successful! The provider is responding correctly.' : `Connection failed: ${testResult.custom.error}`}</span>
+                                    </div>
+                                    <ConnectionDebugDetails debug={testResult.custom.debug} />
                                 </div>
                             )}
 

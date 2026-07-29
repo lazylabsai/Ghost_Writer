@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { ChevronDown, Check, Save, RefreshCw } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, ChevronDown, RefreshCw, Save } from 'lucide-react';
+import type { OllamaModelCatalogEntry } from '../../types/electron';
 
 interface CustomProvider {
     id: string;
@@ -19,7 +20,15 @@ interface ModelSelectProps {
     placeholder?: string;
 }
 
-const ModelSelect: React.FC<ModelSelectProps> = ({ value, options, onChange, placeholder = "Select model" }) => {
+interface DetectedGpuInfo {
+    name: string;
+    vramGB: number;
+    tier: string;
+    memoryType?: 'dedicated' | 'unified' | 'shared' | 'unknown';
+    source?: string;
+}
+
+const ModelSelect: React.FC<ModelSelectProps> = ({ value, options, onChange, placeholder = 'Select model' }) => {
     const [isOpen, setIsOpen] = useState(false);
     const containerRef = React.useRef<HTMLDivElement>(null);
 
@@ -33,23 +42,23 @@ const ModelSelect: React.FC<ModelSelectProps> = ({ value, options, onChange, pla
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
-    const selectedOption = options.find(o => o.id === value);
+    const selectedOption = options.find(option => option.id === value);
 
     return (
         <div className="relative" ref={containerRef}>
             <button
                 onClick={() => setIsOpen(!isOpen)}
-                className="w-56 bg-white/5 border border-white/10 rounded-xl px-4 py-2 text-xs text-text-primary focus:outline-none focus:border-white/30 flex items-center justify-between hover:bg-white/10 transition-all duration-300 shadow-sm"
+                className="w-64 bg-white/5 border border-white/10 rounded-xl px-4 py-2 text-xs text-text-primary focus:outline-none focus:border-white/30 flex items-center justify-between hover:bg-white/10 transition-all duration-300 shadow-sm"
                 type="button"
             >
-                <span className="truncate pr-2 font-bold">{selectedOption ? selectedOption.name : placeholder}</span>
+                <span className="truncate pr-2 font-bold">{selectedOption?.name || placeholder}</span>
                 <ChevronDown size={14} className={`text-text-tertiary transition-transform duration-500 ${isOpen ? 'rotate-180 text-white' : ''}`} />
             </button>
 
             {isOpen && (
                 <div className="absolute top-full right-0 mt-1 w-full bg-bg-elevated border border-border-subtle rounded-lg shadow-xl z-50 max-h-60 overflow-y-auto animated fadeIn">
                     <div className="p-1 space-y-0.5">
-                        {options.map((option) => (
+                        {options.map(option => (
                             <button
                                 key={option.id}
                                 onClick={() => {
@@ -74,141 +83,123 @@ const ModelSelect: React.FC<ModelSelectProps> = ({ value, options, onChange, pla
 };
 
 export const AIModelsSettings: React.FC = () => {
-    // State
     const [hasStoredKey, setHasStoredKey] = useState<Record<string, boolean>>({});
     const [customProviders, setCustomProviders] = useState<CustomProvider[]>([]);
-    const [ollamaModels, setOllamaModels] = useState<string[]>([]);
-    const [savedModel, setSavedModel] = useState<string>('gemini');
-    const [selectedModel, setSelectedModel] = useState<string>('gemini');
+    const [ollamaModels, setOllamaModels] = useState<OllamaModelCatalogEntry[]>([]);
+    const [savedModel, setSavedModel] = useState('gemini');
+    const [selectedModel, setSelectedModel] = useState('gemini');
     const [isApplying, setIsApplying] = useState(false);
     const [showApplied, setShowApplied] = useState(false);
-    const [gpuInfo, setGpuInfo] = useState<{ name: string, vramGB: number, tier: string } | null>(null);
+    const [gpuInfo, setGpuInfo] = useState<DetectedGpuInfo | null>(null);
+    const [applyError, setApplyError] = useState('');
 
-    // Load Data
     useEffect(() => {
         const loadSettings = async () => {
             try {
-                // @ts-ignore
-                const currentConfig = await window.electronAPI?.invoke('get-current-llm-config');
-                if (currentConfig && currentConfig.model) {
-                    // Logic to reconstruct the "selected" ID from the backend config
-                    // This might be tricky if backend only returns model ID but not provider.
-                    // But usually we set the "provider" based on the selection.
-                    // For now, let's rely on 'get-current-llm-config' or we might need to store the "user selection" in credentials too?
-                    // The UI currently sets it via 'set-model'.
-                    // Actually, 'get-current-llm-config' returns { provider, model, isOllama }.
+                const [currentConfig, creds, custom, models, gpu] = await Promise.all([
+                    window.electronAPI.getCurrentLlmConfig(),
+                    window.electronAPI.getStoredCredentials(),
+                    window.electronAPI.invoke('get-custom-providers') as Promise<CustomProvider[]>,
+                    window.electronAPI.getOllamaModelCatalog(),
+                    window.electronAPI.getGpuInfo(),
+                ]);
 
-                    // But we don't have a direct "get-default-model-selection" API that maps back to the UI ID.
-                    // However, we can infer it.
-                    // If isOllama, ID is `ollama-${model}`.
-                    // If custom, ID is provider.id.
-                    // If cloud, ID is usually the provider name or specific model ID (e.g. 'gemini-pro').
-
-                    // Let's check how 'set-model' works in main.ts.
-                    // It seems it calls llmHelper.setModel(val). 
-                    // AND it calls `reconfigureSTT`? No, that's for STT.
-
-                    // Actually, let's check `get-current-llm-config` in `ipcHandlers.ts` (line 354). 
-                    // It returns { provider, model, isOllama }.
+                setHasStoredKey({
+                    gemini: creds.hasGeminiKey,
+                    groq: creds.hasGroqKey,
+                    openai: creds.hasOpenaiKey,
+                    claude: creds.hasClaudeKey,
+                    nvidia: creds.hasNvidiaKey,
+                    deepseek: creds.hasDeepseekKey,
+                });
+                setCustomProviders(custom || []);
+                setOllamaModels(models || []);
+                if (gpu.success && gpu.info) {
+                    setGpuInfo(gpu.info);
                 }
 
-                // Load Credentials (to see which cloud providers are enabled)
-                // @ts-ignore
-                const creds = await window.electronAPI?.getStoredCredentials?.();
-                if (creds) {
-                    setHasStoredKey({
-                        gemini: creds.hasGeminiKey,
-                        groq: creds.hasGroqKey,
-                        openai: creds.hasOpenaiKey,
-                        claude: creds.hasClaudeKey,
-                        nvidia: creds.hasNvidiaKey,
-                        deepseek: creds.hasDeepseekKey
-                    });
+                if (currentConfig.isOllama) {
+                    setSavedModel(`ollama-${currentConfig.model}`);
+                    setSelectedModel(`ollama-${currentConfig.model}`);
+                    return;
                 }
 
-                // Load Custom Providers
-                // @ts-ignore
-                const custom = await window.electronAPI?.invoke('get-custom-providers');
-                if (custom) setCustomProviders(custom);
-
-                // Load Ollama Models
-                // @ts-ignore
-                const models = await window.electronAPI?.invoke('get-available-ollama-models');
-                if (models) setOllamaModels(models);
-
-                // Determine current selection
-                // This is a bit of a heuristic since we don't store the exact "UI ID" in the backend, we store the result.
-                // But `set-model` in the UI does this: 
-                // invoke('set-model', val)
-
-                // Wait, I didn't see `set-model` handler in `ipcHandlers.ts` view!
-                // It might be in `main.ts` or somewhere else I missed?
-                // Or I missed it in `ipcHandlers.ts`. 
-                // Let's assume there is a `get-ui-selected-model` or similar, OR just rely on `get-current-llm-config` and map it back.
-
-                // Actually, in `AIProvidersSettings.tsx` it did `setDefaultModel(val)`. It had local state `defaultModel`. 
-                // Does it persist?
-                // `handleTestKey` etc persist keys.
-                // `setDefaultModel` is just state?
-                // Ah, line 332: `window.electronAPI?.invoke('set-model', val)`.
-
-                // If I reload the app, does it remember?
-                // If the backend remembers, then `get-current-llm-config` should tell us.
-                // Let's mapping:
-                // if provider == 'gemini', model == 'gemini-1.5-flash' -> id = 'gemini'
-                // if provider == 'gemini', model == 'gemini-1.5-pro' -> id = 'gemini-pro'
-                // etc.
-
-                if (currentConfig) {
-                    const { provider, model, isOllama } = currentConfig;
-                    if (isOllama) {
-                        setSavedModel(`ollama-${model}`);
-                        setSelectedModel(`ollama-${model}`);
-                    } else if (provider === 'custom') {
-                        const found = custom?.find((c: CustomProvider) => c.id === model || c.name === model);
-                        if (found) {
-                            setSavedModel(found.id);
-                            setSelectedModel(found.id);
-                        }
-                    } else {
-                        // Cloud mapping
-                        let id = 'gemini';
-                        if (provider === 'gemini') id = model === 'gemini-1.5-pro' ? 'gemini-pro' : 'gemini';
-                        else if (provider === 'openai') id = 'gpt-4o';
-                        else if (provider === 'claude') id = 'claude';
-                        else if (provider === 'groq') id = 'llama';
-                        else if (provider === 'nvidia') id = 'nvidia';
-                        else if (provider === 'deepseek') id = 'deepseek';
-
-                        setSavedModel(id);
-                        setSelectedModel(id);
+                if (currentConfig.provider === 'custom') {
+                    const found = custom?.find(entry => entry.id === currentConfig.model || entry.name === currentConfig.model);
+                    if (found) {
+                        setSavedModel(found.id);
+                        setSelectedModel(found.id);
                     }
+                    return;
                 }
 
-                if (window.electronAPI?.getGpuInfo) {
-                    const gpu = await window.electronAPI.getGpuInfo();
-                    if (gpu.success && gpu.info) {
-                        setGpuInfo(gpu.info);
-                    }
-                }
+                let id = 'gemini';
+                if (currentConfig.provider === 'gemini') id = currentConfig.model === 'gemini-1.5-pro' ? 'gemini-pro' : 'gemini';
+                else if (currentConfig.provider === 'openai') id = currentConfig.model;
+                else if (currentConfig.provider === 'claude') id = currentConfig.model.includes('sonnet') ? 'claude-sonnet' : 'claude';
+                else if (currentConfig.provider === 'groq') id = 'llama';
+                else if (currentConfig.provider === 'nvidia') id = 'nvidia';
+                else if (currentConfig.provider === 'deepseek') id = 'deepseek';
+                else if (currentConfig.provider === 'openrouter') id = currentConfig.model;
 
-            } catch (e) {
-                console.error("Failed to load AI Models settings:", e);
+                setSavedModel(id);
+                setSelectedModel(id);
+            } catch (error) {
+                console.error('Failed to load AI Models settings:', error);
             }
         };
         loadSettings();
     }, []);
 
+    const modelOptions = useMemo<ModelOption[]>(() => [
+        ...(hasStoredKey.gemini ? [{ id: 'gemini', name: 'Gemini Flash (Cloud)' }, { id: 'gemini-pro', name: 'Gemini Pro (Cloud)' }] : []),
+        ...(hasStoredKey.openai ? [
+            { id: 'gpt-4o-mini', name: 'OpenAI GPT-4o Mini (Cloud)' },
+            { id: 'gpt-4o', name: 'OpenAI GPT-4o (Cloud)' },
+        ] : []),
+        ...(hasStoredKey.claude ? [
+            { id: 'claude', name: 'Claude Haiku (Cloud)' },
+            { id: 'claude-sonnet', name: 'Claude Sonnet (Cloud)' },
+        ] : []),
+        ...(hasStoredKey.groq ? [{ id: 'llama', name: 'Groq Llama 3.3 (Cloud)' }] : []),
+        ...(hasStoredKey.nvidia ? [{ id: 'nvidia', name: 'NVIDIA API (Cloud)' }] : []),
+        ...(hasStoredKey.deepseek ? [{ id: 'deepseek', name: 'DeepSeek (Cloud)' }] : []),
+        ...customProviders.map(provider => ({ id: provider.id, name: `${provider.name} (Custom)` })),
+        ...ollamaModels.map(model => ({
+            id: `ollama-${model.name}`,
+            name: `${model.name} (${model.runtime === 'cloud' ? 'Cloud' : 'Local'})`,
+        })),
+    ], [customProviders, hasStoredKey, ollamaModels]);
+
+    const selectedOllamaModel = selectedModel.startsWith('ollama-')
+        ? ollamaModels.find(model => model.name === selectedModel.replace('ollama-', ''))
+        : undefined;
+    const selectedMemory = selectedOllamaModel?.memory;
+    const capacityGiB = gpuInfo && gpuInfo.vramGB > 0 ? gpuInfo.vramGB : null;
+    const recommendedGiB = selectedMemory?.recommendedGiB ?? null;
+    const minimumGiB = selectedMemory?.minimumGiB ?? null;
+    const ratio = capacityGiB && recommendedGiB ? Math.min((recommendedGiB / capacityGiB) * 100, 100) : null;
+    const requiresOffload = capacityGiB !== null && minimumGiB !== null && minimumGiB > capacityGiB;
+    const nearCapacity = !requiresOffload && capacityGiB !== null && recommendedGiB !== null && recommendedGiB > capacityGiB;
+    const capacityLabel = capacityGiB === null
+        ? 'Capacity unknown'
+        : `${capacityGiB} GiB ${gpuInfo?.memoryType === 'unified' ? 'unified memory' : 'VRAM'}`;
+
     const handleApply = async () => {
         setIsApplying(true);
+        setApplyError('');
         try {
-            // @ts-ignore
-            await window.electronAPI?.invoke('set-model', selectedModel);
+            const result = await window.electronAPI.invoke('set-model', selectedModel) as { success: boolean; error?: string };
+            if (!result?.success) {
+                setApplyError(result?.error || 'Failed to apply the selected model.');
+                return;
+            }
             setSavedModel(selectedModel);
             setShowApplied(true);
             setTimeout(() => setShowApplied(false), 3000);
-        } catch (e) {
-            console.error("Failed to apply model settings:", e);
+        } catch (error) {
+            console.error('Failed to apply model settings:', error);
+            setApplyError(error instanceof Error ? error.message : 'Failed to apply the selected model.');
         } finally {
             setIsApplying(false);
         }
@@ -233,20 +224,7 @@ export const AIModelsSettings: React.FC = () => {
                             Applied
                         </div>
                     )}
-                    <ModelSelect
-                        value={selectedModel}
-                        options={[
-                            ...(hasStoredKey.gemini ? [{ id: 'gemini', name: 'Gemini 3 Flash' }, { id: 'gemini-pro', name: 'Gemini 3 Pro' }] : []),
-                            ...(hasStoredKey.openai ? [{ id: 'gpt-4o', name: 'GPT 5.2' }] : []),
-                            ...(hasStoredKey.claude ? [{ id: 'claude', name: 'Sonnet 4.5' }] : []),
-                            ...(hasStoredKey.groq ? [{ id: 'llama', name: 'Groq Llama 3.3' }] : []),
-                            ...(hasStoredKey.nvidia ? [{ id: 'nvidia', name: 'NVIDIA Kimi K2.5' }] : []),
-                            ...(hasStoredKey.deepseek ? [{ id: 'deepseek', name: 'DeepSeek R1' }] : []),
-                            ...customProviders.map(p => ({ id: p.id, name: p.name })),
-                            ...ollamaModels.map(m => ({ id: `ollama-${m}`, name: `${m} (Local)` }))
-                        ]}
-                        onChange={(val) => setSelectedModel(val)}
-                    />
+                    <ModelSelect value={selectedModel} options={modelOptions} onChange={setSelectedModel} />
                     {selectedModel !== savedModel && (
                         <button
                             onClick={handleApply}
@@ -260,108 +238,73 @@ export const AIModelsSettings: React.FC = () => {
                 </div>
             </div>
 
-            {/* VRAM Budgeting UI - Only show when an Ollama model is selected and GPU is detected */}
-            {selectedModel.startsWith('ollama-') && gpuInfo && (
+            {applyError && (
+                <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-[11px] text-red-300">
+                    {applyError}
+                </div>
+            )}
+
+            {selectedOllamaModel?.runtime === 'cloud' && (
+                <div className="relative z-20 rounded-2xl border border-sky-500/20 bg-sky-500/10 p-6 text-[11px] text-sky-200">
+                    <div className="mb-1 text-xs font-bold uppercase tracking-wide">Ollama Cloud</div>
+                    This model is processed by Ollama&apos;s cloud service. It does not consume local model VRAM and is blocked by Full Privacy Mode.
+                </div>
+            )}
+
+            {selectedOllamaModel?.runtime === 'local' && gpuInfo && (
                 <div className="relative z-20 bg-white/5 backdrop-blur-3xl rounded-2xl p-6 border border-white/10 mt-4 space-y-4 shadow-xl transition-all duration-500 hover:bg-white/[0.07]">
                     <div className="flex items-center justify-between">
-                        <label className="text-xs font-bold text-text-primary uppercase tracking-wide">VRAM Budget</label>
+                        <label className="text-xs font-bold text-text-primary uppercase tracking-wide">Local Memory Estimate</label>
                         <span className="text-[10px] text-text-secondary bg-bg-input px-2 py-1 rounded-md border border-border-subtle">{gpuInfo.name}</span>
                     </div>
 
-                    {(() => {
-                        const modelName = selectedModel.replace('ollama-', '');
-
-                        // Heuristic VRAM calculation (rough estimates based on 4-bit quantization overhead)
-                        let requiredVRAM: number | null = null;
-                        const sizeMatch = modelName.match(/(\d+(?:\.\d+)?)b/i);
-
-                        if (sizeMatch) {
-                            const size = parseFloat(sizeMatch[1]);
-                            if (size >= 70) requiredVRAM = 40;
-                            else if (size >= 32) requiredVRAM = 18;
-                            else if (size >= 14) requiredVRAM = 9;
-                            else if (size >= 12) requiredVRAM = 8;
-                            else if (size >= 9) requiredVRAM = 6.5;
-                            else if (size >= 8) requiredVRAM = 5.5;
-                            else if (size >= 7) requiredVRAM = 4.5;
-                            else if (size >= 3) requiredVRAM = 2.5;
-                            else if (size >= 1.5) requiredVRAM = 1.5;
-                            else requiredVRAM = Math.max(1, Math.ceil(size * 0.8 * 10) / 10);
-                        } else if (modelName.includes('mixtral')) {
-                            // 8x7b defaults
-                            requiredVRAM = 26;
-                        } else if (modelName.includes('command-r-plus')) {
-                            requiredVRAM = 60;
-                        } else if (modelName.includes('command-r')) {
-                            requiredVRAM = 20;
-                        }
-
-                        const totalVRAM = gpuInfo.vramGB;
-                        // For non-NVIDIA/AMD discrete GPUs or generic, totalVRAM might be 0, assume minimum shared.
-                        const effectiveVRAM = totalVRAM > 0 ? totalVRAM : 8; // fallback assuming shared memory
-
-                        if (requiredVRAM === null) {
-                            return (
-                                <div className="space-y-4">
-                                    <div className="space-y-1">
-                                        <div className="flex justify-between text-[11px] font-medium">
-                                            <span className="text-gray-400">
-                                                Estimated Usage: Unknown
-                                            </span>
-                                            <span className="text-text-secondary">Capacity: {totalVRAM > 0 ? `${totalVRAM} GB` : 'Shared Memory'}</span>
-                                        </div>
-                                        <div className="w-full h-1.5 bg-bg-input rounded-full overflow-hidden">
-                                            <div
-                                                className="h-full rounded-full transition-all duration-500 bg-gray-500/50 w-full"
-                                            />
-                                        </div>
-                                    </div>
-                                    <div className="text-[10px] text-text-secondary italic">
-                                        Could not determine parameter size from model name.
-                                    </div>
-                                </div>
-                            );
-                        }
-
-                        const usedRatio = Math.min((requiredVRAM / effectiveVRAM) * 100, 100);
-                        const isWarning = usedRatio > 85;
-                        const isDanger = usedRatio > 100 || effectiveVRAM < requiredVRAM;
-
-                        return (
-                            <div className="space-y-4">
-                                <div className="space-y-1">
-                                    <div className="flex justify-between text-[11px] font-medium">
-                                        <span className={isDanger ? 'text-red-400' : isWarning ? 'text-orange-400' : 'text-emerald-400'}>
-                                            Estimated Usage: {requiredVRAM} GB
-                                        </span>
-                                        <span className="text-text-secondary">Capacity: {totalVRAM > 0 ? `${totalVRAM} GB` : 'Shared Memory'}</span>
-                                    </div>
-                                    <div className="w-full h-1.5 bg-bg-input rounded-full overflow-hidden">
-                                        <div
-                                            className={`h-full rounded-full transition-all duration-500 ${isDanger ? 'bg-red-500' : isWarning ? 'bg-orange-500' : 'bg-emerald-500'}`}
-                                            style={{ width: `${usedRatio}%` }}
-                                        />
-                                    </div>
-                                </div>
-
-                                {isDanger && (
-                                    <div className="bg-red-500/10 border border-red-500/20 text-red-400 px-3 py-2 rounded-lg text-[11px] leading-relaxed">
-                                        <strong>⚠️ Potential Slower Generation:</strong> This model requires more VRAM than your GPU has available. It will fallback to system RAM, causing significantly slower response times.
-                                    </div>
-                                )}
-                                {!isDanger && isWarning && (
-                                    <div className="bg-orange-500/10 border border-orange-500/20 text-orange-400 px-3 py-2 rounded-lg text-[11px] leading-relaxed">
-                                        <strong>⚠️ High VRAM Expected:</strong> This model will use most of your VRAM, leaving little room for other heavy applications or high-res gaming during generation.
-                                    </div>
-                                )}
-                                {!isDanger && !isWarning && totalVRAM > 0 && (
-                                    <div className="text-[10px] text-text-secondary italic">
-                                        Your hardware can comfortably run this model.
-                                    </div>
-                                )}
+                    <div className="space-y-4">
+                        <div className="space-y-1">
+                            <div className="flex justify-between gap-4 text-[11px] font-medium">
+                                <span className={requiresOffload ? 'text-red-400' : nearCapacity ? 'text-orange-400' : recommendedGiB ? 'text-emerald-400' : 'text-gray-400'}>
+                                    {minimumGiB !== null && recommendedGiB !== null
+                                        ? `Estimated full-GPU target: ${minimumGiB}-${recommendedGiB} GiB`
+                                        : 'Estimated full-GPU target: Unknown'}
+                                </span>
+                                <span className="shrink-0 text-text-secondary">{capacityLabel}</span>
                             </div>
-                        );
-                    })()}
+                            <div className="w-full h-1.5 bg-bg-input rounded-full overflow-hidden">
+                                <div
+                                    className={`h-full rounded-full transition-all duration-500 ${requiresOffload ? 'bg-red-500' : nearCapacity ? 'bg-orange-500' : recommendedGiB ? 'bg-emerald-500' : 'bg-gray-500/50'}`}
+                                    style={{ width: `${ratio ?? 100}%` }}
+                                />
+                            </div>
+                        </div>
+
+                        {selectedMemory?.actualVramGiB !== null && selectedMemory?.actualVramGiB !== undefined && (
+                            <div className="text-[10px] text-text-secondary">
+                                Currently measured by Ollama: {selectedMemory.actualVramGiB} GiB VRAM
+                                {selectedMemory.totalRuntimeGiB ? ` / ${selectedMemory.totalRuntimeGiB} GiB total runtime memory` : ''}.
+                            </div>
+                        )}
+
+                        {requiresOffload && (
+                            <div className="bg-red-500/10 border border-red-500/20 text-red-300 px-3 py-2 rounded-lg text-[11px] leading-relaxed">
+                                This model is larger than the detected accelerator memory. Ollama will likely use partial CPU/RAM offload, which can substantially reduce generation speed.
+                            </div>
+                        )}
+                        {!requiresOffload && nearCapacity && (
+                            <div className="bg-orange-500/10 border border-orange-500/20 text-orange-300 px-3 py-2 rounded-lg text-[11px] leading-relaxed">
+                                The model may run, but full GPU offload is not guaranteed at the current context length. Close GPU-heavy applications or reduce context if generation is slow.
+                            </div>
+                        )}
+                        {!requiresOffload && !nearCapacity && recommendedGiB !== null && capacityGiB !== null && (
+                            <div className="text-[10px] text-text-secondary italic">
+                                The detected memory is within the recommended range for full GPU offload.
+                            </div>
+                        )}
+
+                        <div className="text-[10px] text-text-secondary italic">
+                            {selectedMemory?.note || 'Ollama did not provide enough metadata for a reliable estimate.'}
+                            {selectedOllamaModel.parameterSize ? ` Model: ${selectedOllamaModel.parameterSize}` : ''}
+                            {selectedOllamaModel.quantizationLevel ? `, ${selectedOllamaModel.quantizationLevel}` : ''}.
+                        </div>
+                    </div>
                 </div>
             )}
         </div>

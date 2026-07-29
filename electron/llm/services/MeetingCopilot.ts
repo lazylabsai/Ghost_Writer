@@ -90,7 +90,7 @@ export class MeetingCopilot {
 
         } catch (error) {
             console.error("[MeetingCopilot] Stream failed:", error);
-            yield "Could you repeat that? I want to make sure I address your question properly.";
+            throw error;
         }
     }
 
@@ -127,7 +127,7 @@ export class MeetingCopilot {
 
         } catch (error) {
             console.error("[MeetingCopilot] Manual generation failed:", error);
-            return "";
+            throw error;
         }
     }
 

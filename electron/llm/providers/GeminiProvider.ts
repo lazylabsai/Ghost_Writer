@@ -12,7 +12,7 @@ export class GeminiProvider implements ILLMProvider {
     readonly name = "Gemini";
     readonly isVisionCapable = true;
 
-    constructor(private client: GoogleGenAI) { }
+    constructor(private client: GoogleGenAI, private modelId: string = GEMINI_FLASH_MODEL) { }
 
     public isAvailable(): boolean {
         return !!this.client;
@@ -47,10 +47,10 @@ export class GeminiProvider implements ILLMProvider {
             return this.generateContent([
                 { text: fullPrompt },
                 { inlineData: { mimeType: "image/png", data: imageData.toString("base64") } }
-            ], GEMINI_FLASH_MODEL);
+            ], this.modelId);
         }
 
-        return this.generateContent([{ text: fullPrompt }], GEMINI_FLASH_MODEL);
+        return this.generateContent([{ text: fullPrompt }], this.modelId);
     }
 
     /**
@@ -62,9 +62,9 @@ export class GeminiProvider implements ILLMProvider {
         fullPrompt += `\n\nUSER QUESTION:\n${payload.message}`;
 
         if (payload.imagePath) {
-            yield* this.streamMultimodal(fullPrompt, payload.imagePath, GEMINI_FLASH_MODEL);
+            yield* this.streamMultimodal(fullPrompt, payload.imagePath, this.modelId);
         } else {
-            yield* this.streamWithModel(fullPrompt, GEMINI_FLASH_MODEL);
+            yield* this.streamWithModel(fullPrompt, this.modelId);
         }
     }
 

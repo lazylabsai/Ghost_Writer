@@ -8,6 +8,7 @@ import path from "path";
 
 import { GeminiProvider } from "./llm/providers/GeminiProvider";
 import { OllamaProvider, isLikelyVisionModelName } from "./llm/providers/OllamaProvider";
+import { isOllamaCloudModelName, type OllamaModelCatalogEntry } from "./llm/ollamaModelCatalog";
 import { OpenAICompatProvider } from "./llm/providers/OpenAICompatProvider";
 import { ClaudeProvider } from "./llm/providers/ClaudeProvider";
 import { GroqProvider } from "./llm/providers/GroqProvider";
@@ -23,6 +24,7 @@ import { GPUHelper, GPUInfo } from "./utils/GPUHelper";
 import { CostTracker } from "./utils/costTracker";
 import { MultimodalHelper } from "./utils/MultimodalHelper";
 import { buildFullPrivacyBlockingMessage, getFullPrivacyStatus } from "./utils/fullPrivacyMode";
+import { validateAnswerCapability, validateSpeakableAnswer } from "../shared/answerValidation";
 
 import {
   UNIVERSAL_SYSTEM_PROMPT,
@@ -41,6 +43,7 @@ export const DEEPSEEK_MODEL = "deepseek-reasoner";
 export const RUNPOD_MODEL = "openai/runpod-model";
 export const NVIDIA_MODEL = "meta/llama-3.3-70b-instruct";
 const GROQ_MODEL = "llama-3.3-70b-versatile";
+const CLAUDE_SONNET_MODEL = "claude-3-5-sonnet-latest";
 
 // Let the provider handle its own config, orchestrator shouldn't hardcode if possible
 // We keep it for the OpenAI/Claude instances for now
@@ -50,6 +53,19 @@ const SCREENSHOT_VISION_PROXY_TIMEOUT_MS = 20000;
 type PreparedChatPayload = {
   payload: ChatPayload;
   cleanupPaths: string[];
+};
+
+type ConnectionTestDebug = {
+  provider: string;
+  elapsedMs?: number;
+  request?: unknown;
+  response?: unknown;
+};
+
+type ConnectionTestResult = {
+  success: boolean;
+  error?: string;
+  debug?: ConnectionTestDebug;
 };
 
 export class LLMHelper extends EventEmitter {
@@ -78,6 +94,7 @@ export class LLMHelper extends EventEmitter {
   private deepseekClient: OpenAI | null = null
   
   private openrouterApiKey: string = ""
+  private openrouterClient: OpenAI | null = null
   private openrouterModelsCache: { models: any[], timestamp: number } | null = null;
 
   private gpuInfo: GPUInfo | null = null
@@ -87,6 +104,7 @@ export class LLMHelper extends EventEmitter {
   private customProvider: CustomProvider | null = null;
   private airGapMode: boolean = false;
   private screenshotSessionContext = new ScreenshotSessionContext();
+  private answerCapabilityCache = new Map<string, { checkedAt: number; result: ConnectionTestResult }>();
 
   constructor(apiKey: string = "") {
     super()
@@ -129,7 +147,11 @@ export class LLMHelper extends EventEmitter {
   // ─── GETTERS & SETTERS ────────────────────────────────────────────
 
   public setApiKey(apiKey: string): void {
-    if (!apiKey) return
+    if (!apiKey) {
+      this.apiKey = "";
+      this.client = null;
+      return;
+    }
     this.apiKey = apiKey
     this.client = new GoogleGenAI({
       apiKey: apiKey,
@@ -138,41 +160,65 @@ export class LLMHelper extends EventEmitter {
   }
 
   public setGroqApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.groqApiKey = "";
+      this.groqClient = null;
+      return;
+    }
     this.groqApiKey = apiKey;
     this.groqClient = new Groq({ apiKey, dangerouslyAllowBrowser: true });
     GroqProvider.resolveModel(apiKey);
   }
 
   public setOpenaiApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.openaiApiKey = "";
+      this.openaiClient = null;
+      return;
+    }
     this.openaiApiKey = apiKey;
     this.openaiClient = new OpenAI({ apiKey, dangerouslyAllowBrowser: true });
   }
 
   public setClaudeApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.claudeApiKey = "";
+      this.claudeClient = null;
+      return;
+    }
     this.claudeApiKey = apiKey;
     this.claudeClient = new Anthropic({ apiKey });
   }
 
   public setNvidiaApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.nvidiaApiKey = "";
+      this.nvidiaClient = null;
+      return;
+    }
     this.nvidiaApiKey = apiKey;
     this.nvidiaClient = new OpenAI({ apiKey, baseURL: 'https://integrate.api.nvidia.com/v1', dangerouslyAllowBrowser: true });
   }
 
   public setDeepseekApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.deepseekApiKey = "";
+      this.deepseekClient = null;
+      return;
+    }
     this.deepseekApiKey = apiKey;
     this.deepseekClient = new OpenAI({ apiKey, baseURL: 'https://api.deepseek.com', dangerouslyAllowBrowser: true });
   }
 
   public setOpenrouterApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.openrouterApiKey = "";
+      this.openrouterClient = null;
+      this.openrouterModelsCache = null;
+      return;
+    }
     this.openrouterApiKey = apiKey;
-    // OpenAI client for OpenRouter
-    this.openaiClient = new OpenAI({ 
+    this.openrouterClient = new OpenAI({
       apiKey, 
       baseURL: 'https://openrouter.ai/api/v1', 
       dangerouslyAllowBrowser: true,
@@ -206,13 +252,13 @@ export class LLMHelper extends EventEmitter {
       return 'groq'; // Default to groq for llama if unsure
     }
     if (this.currentModelId === DEEPSEEK_MODEL) return 'deepseek';
-    if (this.currentModelId.includes('/') || this.openrouterApiKey) return 'openrouter';
+    if (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-')) return 'openrouter';
     return 'unknown';
   }
 
   public getCurrentModel(): string {
     if (this.useOllama) return this.ollamaModel;
-    if (this.customProvider) return this.customProvider.name;
+    if (this.customProvider) return this.customProvider.id || this.customProvider.name;
     return this.currentModelId;
   }
 
@@ -220,16 +266,21 @@ export class LLMHelper extends EventEmitter {
     this.airGapMode = enabled;
     if (enabled && !this.useOllama) {
       this.useOllama = true;
+      this.customProvider = null;
       console.log("[LLMHelper] Full Privacy Mode enabled: Switched to Ollama automatically");
     }
   }
 
   public setModel(modelId: string, customProviders: CustomProvider[] = []): void {
-    const isLocalOllama = modelId.startsWith("ollama:") || modelId.startsWith("ollama-");
+    const isOllama = modelId.startsWith("ollama:") || modelId.startsWith("ollama-");
+    const ollamaModelName = isOllama
+      ? modelId.replace(/^ollama[:-]/, "")
+      : "";
+    const isLocalOllama = isOllama && !isOllamaCloudModelName(ollamaModelName);
 
     // Strict Full Privacy Mode enforcement
     if (this.airGapMode && !isLocalOllama) {
-      console.warn(`[LLMHelper] Blocked non-Ollama model switch due to Full Privacy Mode: ${modelId}`);
+      console.warn(`[LLMHelper] Blocked non-local model switch due to Full Privacy Mode: ${modelId}`);
       this.useOllama = true;
       return;
     }
@@ -237,8 +288,9 @@ export class LLMHelper extends EventEmitter {
     let targetModelId = modelId;
     if (modelId === 'gemini') targetModelId = GEMINI_FLASH_MODEL;
     if (modelId === 'gemini-pro') targetModelId = GEMINI_PRO_MODEL;
-    if (modelId === 'gpt-4o') targetModelId = OPENAI_MODEL;
+    if (modelId === 'gpt-4o-mini') targetModelId = OPENAI_MODEL;
     if (modelId === 'claude') targetModelId = CLAUDE_MODEL;
+    if (modelId === 'claude-sonnet') targetModelId = CLAUDE_SONNET_MODEL;
     if (modelId === 'llama') targetModelId = GROQ_MODEL;
     if (modelId === 'nvidia') targetModelId = NVIDIA_MODEL;
     if (modelId === 'deepseek') targetModelId = DEEPSEEK_MODEL;
@@ -256,6 +308,7 @@ export class LLMHelper extends EventEmitter {
     if (custom) {
       this.useOllama = false;
       this.customProvider = custom;
+      this.currentModelId = custom.id || custom.name;
       console.log(`[LLMHelper] Switched to Custom Provider: ${custom.name}`);
       return;
     }
@@ -759,6 +812,19 @@ The attached screenshot could not be analyzed visually by the available vision h
     return provider.getModels();
   }
 
+  public async getOllamaModelCatalog(): Promise<OllamaModelCatalogEntry[]> {
+    const provider = new OllamaProvider(this.ollamaUrl, this.ollamaModel);
+    return provider.getModelCatalog();
+  }
+
+  public async isOllamaCloudModel(modelName: string): Promise<boolean> {
+    if (isOllamaCloudModelName(modelName)) {
+      return true;
+    }
+    const catalog = await this.getOllamaModelCatalog();
+    return catalog.find(model => model.name === modelName)?.runtime === "cloud";
+  }
+
   public async forceRestartOllama(): Promise<boolean> {
     const provider = new OllamaProvider(this.ollamaUrl, this.ollamaModel);
     return provider.forceRestart();
@@ -850,12 +916,12 @@ The attached screenshot could not be analyzed visually by the available vision h
   // ─── MORE GEMINI STREAMS ──────────────────────────────────────────
 
   private async * streamWithGeminiMultimodal(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new GeminiProvider(this.client!);
+    const provider = new GeminiProvider(this.client!, this.geminiModel);
     yield* provider.stream(payload);
   }
 
   private async * streamWithGeminiModel(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new GeminiProvider(this.client!);
+    const provider = new GeminiProvider(this.client!, this.geminiModel);
     yield* provider.stream(payload);
   }
 
@@ -887,7 +953,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   }
 
   private async generateWithGemini(payload: ChatPayload): Promise<string> {
-    const provider = new GeminiProvider(this.client!);
+    const provider = new GeminiProvider(this.client!, this.geminiModel);
     return provider.generate(payload);
   }
 
@@ -907,7 +973,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   // ─── OPENAI-COMPAT PROVIDER DELEGATIONS ───────────────────────────
 
   private async generateWithOpenai(payload: ChatPayload): Promise<string> {
-    const provider = new OpenAICompatProvider(this.openaiClient!, OPENAI_MODEL, "OpenAI");
+    const provider = new OpenAICompatProvider(this.openaiClient!, this.currentModelId, "OpenAI");
     return provider.generate(payload);
   }
 
@@ -921,8 +987,13 @@ The attached screenshot could not be analyzed visually by the available vision h
     return provider.generate(payload);
   }
 
-  private async * streamWithOpenai(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new OpenAICompatProvider(this.openaiClient!, OPENAI_MODEL, "OpenAI");
+  private async * streamWithOpenai(payload: ChatPayload, modelId: string = this.currentModelId): AsyncGenerator<string, void, unknown> {
+    const provider = new OpenAICompatProvider(this.openaiClient!, modelId, "OpenAI");
+    yield* provider.stream(payload);
+  }
+
+  private async * streamWithOpenrouter(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
+    const provider = new OpenAICompatProvider(this.openrouterClient!, this.currentModelId, "OpenRouter");
     yield* provider.stream(payload);
   }
 
@@ -936,25 +1007,25 @@ The attached screenshot could not be analyzed visually by the available vision h
     yield* provider.stream(payload);
   }
 
-  private async * streamWithOpenaiMultimodal(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new OpenAICompatProvider(this.openaiClient!, OPENAI_MODEL, "OpenAI");
+  private async * streamWithOpenaiMultimodal(payload: ChatPayload, modelId: string = this.currentModelId): AsyncGenerator<string, void, unknown> {
+    const provider = new OpenAICompatProvider(this.openaiClient!, modelId, "OpenAI");
     yield* provider.stream(payload);
   }
 
   // ─── CLAUDE PROVIDER DELEGATIONS ──────────────────────────────────
 
   private async generateWithClaude(payload: ChatPayload): Promise<string> {
-    const provider = new ClaudeProvider(this.claudeClient!);
+    const provider = new ClaudeProvider(this.claudeClient!, this.currentModelId);
     return provider.generate(payload);
   }
 
-  private async * streamWithClaude(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new ClaudeProvider(this.claudeClient!);
+  private async * streamWithClaude(payload: ChatPayload, modelId: string = this.currentModelId): AsyncGenerator<string, void, unknown> {
+    const provider = new ClaudeProvider(this.claudeClient!, modelId);
     yield* provider.stream(payload);
   }
 
-  private async * streamWithClaudeMultimodal(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new ClaudeProvider(this.claudeClient!);
+  private async * streamWithClaudeMultimodal(payload: ChatPayload, modelId: string = this.currentModelId): AsyncGenerator<string, void, unknown> {
+    const provider = new ClaudeProvider(this.claudeClient!, modelId);
     yield* provider.stream(payload);
   }
 
@@ -978,43 +1049,189 @@ The attached screenshot could not be analyzed visually by the available vision h
 
   // ─── CONNECTION TESTING ───────────────────────────────────────────
 
-  public async testSpecificConnection(provider: string, apiKey: string): Promise<{ success: boolean; error?: string }> {
+  private redactDebugString(value: string): string {
+    const truncated = value.length > 4000 ? `${value.slice(0, 4000)}...[truncated]` : value;
+    return truncated
+      .replace(/(authorization\s*[:=]\s*(?:bearer|token)?\s*)[^\s"',\\]+/gi, '$1[redacted]')
+      .replace(/((?:api[-_]?key|x-api-key|xi-api-key|ocp-apim-subscription-key)\s*[:=]\s*)[^\s"',\\]+/gi, '$1[redacted]')
+      .replace(/("(?:apiKey|api_key|token|secret|password|authorization)"\s*:\s*")[^"]+(")/gi, '$1[redacted]$2');
+  }
+
+  private sanitizeForConnectionDebug(value: unknown): unknown {
+    if (value === null || value === undefined) return value;
+    if (typeof value === 'string') return this.redactDebugString(value);
+    if (typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map(item => this.sanitizeForConnectionDebug(item));
+
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (/(authorization|api[-_]?key|token|secret|password|credential)/i.test(key)) {
+        sanitized[key] = '[redacted]';
+      } else {
+        sanitized[key] = this.sanitizeForConnectionDebug(entry);
+      }
+    }
+    return sanitized;
+  }
+
+  private buildConnectionDebug(
+    provider: string,
+    request: unknown,
+    response: unknown,
+    startedAt: number
+  ): ConnectionTestDebug {
+    return {
+      provider,
+      elapsedMs: Date.now() - startedAt,
+      request: this.sanitizeForConnectionDebug(request),
+      response: this.sanitizeForConnectionDebug(response)
+    };
+  }
+
+  private extractConnectionErrorResponse(error: any): unknown {
+    return {
+      status: error?.status || error?.response?.status || 'error',
+      body: error?.response?.data || error?.error || error?.message || 'Connection failed'
+    };
+  }
+
+  public async testSpecificConnection(provider: string, apiKey: string): Promise<ConnectionTestResult> {
+    let debugRequest: unknown;
+    const startedAt = Date.now();
     try {
       switch (provider) {
         case 'gemini': {
+          debugRequest = {
+            transport: 'GoogleGenAI SDK',
+            method: 'models.generateContent',
+            headers: { apiKey: '[redacted]' },
+            body: { model: GEMINI_FLASH_MODEL, contents: [{ role: 'user', parts: [{ text: 'Say "Hello"' }] }] }
+          };
           const client = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: "v1alpha" } });
           const response = await client.models.generateContent({ model: GEMINI_FLASH_MODEL, contents: [{ role: 'user', parts: [{ text: 'Say "Hello"' }] }] });
-          return response?.text ? { success: true } : { success: false, error: "Empty response" };
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: { model: GEMINI_FLASH_MODEL, text: response?.text || '' }
+          }, startedAt);
+          return response?.text ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'groq': {
+          const body: any = { model: GROQ_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 };
+          debugRequest = {
+            transport: 'Groq SDK',
+            method: 'POST',
+            url: 'https://api.groq.com/openai/v1/chat/completions',
+            headers: { Authorization: 'Bearer [redacted]' },
+            body
+          };
           const client = new Groq({ apiKey, dangerouslyAllowBrowser: true });
-          const response = await client.chat.completions.create({ model: GROQ_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 });
-          return response?.choices?.[0]?.message?.content ? { success: true } : { success: false, error: "Empty response" };
+          const response = await client.chat.completions.create(body);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: {
+              id: response?.id,
+              model: response?.model,
+              content: response?.choices?.[0]?.message?.content || '',
+              usage: response?.usage
+            }
+          }, startedAt);
+          return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'openai': {
+          const body: any = { model: OPENAI_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 };
+          debugRequest = {
+            transport: 'OpenAI SDK',
+            method: 'POST',
+            url: 'https://api.openai.com/v1/chat/completions',
+            headers: { Authorization: 'Bearer [redacted]' },
+            body
+          };
           const client = new OpenAI({ apiKey, dangerouslyAllowBrowser: true });
-          const response = await client.chat.completions.create({ model: OPENAI_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 });
-          return response?.choices?.[0]?.message?.content ? { success: true } : { success: false, error: "Empty response" };
+          const response = await client.chat.completions.create(body);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: {
+              id: response?.id,
+              model: response?.model,
+              content: response?.choices?.[0]?.message?.content || '',
+              usage: response?.usage
+            }
+          }, startedAt);
+          return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'claude': {
+          const body: any = { model: CLAUDE_MODEL, max_tokens: 10, messages: [{ role: "user", content: "Say hello" }] };
+          debugRequest = {
+            transport: 'Anthropic SDK',
+            method: 'POST',
+            url: 'https://api.anthropic.com/v1/messages',
+            headers: { 'x-api-key': '[redacted]', 'anthropic-version': 'sdk-default' },
+            body
+          };
           const client = new Anthropic({ apiKey });
-          const response = await client.messages.create({ model: CLAUDE_MODEL, max_tokens: 10, messages: [{ role: "user", content: "Say hello" }] });
+          const response = await client.messages.create(body);
           const block = response?.content?.[0];
-          return (block && 'text' in block && block.text) ? { success: true } : { success: false, error: "Empty response" };
+          const text = block && 'text' in block ? block.text : '';
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: { id: response?.id, model: response?.model, content: response?.content, usage: response?.usage }
+          }, startedAt);
+          return text ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'nvidia': {
+          const body: any = { model: NVIDIA_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 };
+          debugRequest = {
+            transport: 'OpenAI-compatible SDK',
+            method: 'POST',
+            url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+            headers: { Authorization: 'Bearer [redacted]' },
+            body
+          };
           const client = new OpenAI({ apiKey, baseURL: 'https://integrate.api.nvidia.com/v1', dangerouslyAllowBrowser: true });
-          const response = await client.chat.completions.create({ model: NVIDIA_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 });
-          return response?.choices?.[0]?.message?.content ? { success: true } : { success: false, error: "Empty response" };
+          const response = await client.chat.completions.create(body);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: {
+              id: response?.id,
+              model: response?.model,
+              content: response?.choices?.[0]?.message?.content || '',
+              usage: response?.usage
+            }
+          }, startedAt);
+          return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'deepseek': {
+          const body: any = { model: DEEPSEEK_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 };
+          debugRequest = {
+            transport: 'OpenAI-compatible SDK',
+            method: 'POST',
+            url: 'https://api.deepseek.com/chat/completions',
+            headers: { Authorization: 'Bearer [redacted]' },
+            body
+          };
           const client = new OpenAI({ apiKey, baseURL: 'https://api.deepseek.com', dangerouslyAllowBrowser: true });
-          const response = await client.chat.completions.create({ model: DEEPSEEK_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 });
-          return response?.choices?.[0]?.message?.content ? { success: true } : { success: false, error: "Empty response" };
+          const response = await client.chat.completions.create(body);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: {
+              id: response?.id,
+              model: response?.model,
+              content: response?.choices?.[0]?.message?.content || '',
+              usage: response?.usage
+            }
+          }, startedAt);
+          return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'ollama': {
+          debugRequest = { method: 'GET', url: `${this.ollamaUrl}/api/tags` };
           const resp = await fetch(`${this.ollamaUrl}/api/tags`);
-          return resp.ok ? { success: true } : { success: false, error: `HTTP ${resp.status}` };
+          const body = await resp.json().catch((): null => null);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: resp.status,
+            ok: resp.ok,
+            body
+          }, startedAt);
+          return resp.ok ? { success: true, debug } : { success: false, error: `HTTP ${resp.status}`, debug };
         }
         case 'custom': {
           // In this case, apiKey is actually the curlCommand (reused parameter)
@@ -1024,11 +1241,24 @@ The attached screenshot could not be analyzed visually by the available vision h
           return { success: false, error: `Unknown provider: ${provider}` };
       }
     } catch (error: any) {
-      return { success: false, error: error.message };
+      return {
+        success: false,
+        error: error?.response?.data?.error?.message || error?.message || 'Connection failed',
+        debug: this.buildConnectionDebug(provider, debugRequest || { provider }, this.extractConnectionErrorResponse(error), startedAt)
+      };
     }
   }
 
-  public async testCustomProvider(curlCommand: string): Promise<{ success: boolean; error?: string }> {
+  public async testCustomProvider(curlCommand: string): Promise<ConnectionTestResult> {
+    const startedAt = Date.now();
+    const debugRequest = {
+      transport: 'Custom cURL adapter',
+      curlCommand: this.redactDebugString(curlCommand),
+      body: {
+        message: 'Hello',
+        systemPrompt: "You are a helpful assistant. Reply only with 'Hello' if you hear me."
+      }
+    };
     try {
       const provider = new CustomCurlProvider({
         id: 'test',
@@ -1040,36 +1270,100 @@ The attached screenshot could not be analyzed visually by the available vision h
         systemPrompt: "You are a helpful assistant. Reply only with 'Hello' if you hear me."
       });
       if (response && response.trim().length > 0) {
-        return { success: true };
+        return {
+          success: true,
+          debug: this.buildConnectionDebug('custom', debugRequest, { status: 'ok', body: { text: response } }, startedAt)
+        };
       }
-      return { success: false, error: "Empty response from custom provider" };
+      return {
+        success: false,
+        error: "Empty response from custom provider",
+        debug: this.buildConnectionDebug('custom', debugRequest, { status: 'empty', body: '' }, startedAt)
+      };
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message,
+        debug: this.buildConnectionDebug('custom', debugRequest, this.extractConnectionErrorResponse(error), startedAt)
+      };
+    }
+  }
+
+  public async testConnection(): Promise<ConnectionTestResult> {
+    const startedAt = Date.now();
+    try {
+      if (this.useOllama) {
+        const request = { method: 'GET', url: `${this.ollamaUrl}/api/tags` };
+        const available = await this.checkOllamaAvailable();
+        if (!available) {
+          return {
+            success: false,
+            error: `Ollama not available at ${this.ollamaUrl}`,
+            debug: this.buildConnectionDebug('ollama', request, { status: 'unavailable' }, startedAt)
+          };
+        }
+        await this.callOllama("Hello");
+        return { success: true, debug: this.buildConnectionDebug('ollama', request, { status: 'ok' }, startedAt) };
+      } else {
+        if (!this.client) {
+          return { success: false, error: "No Gemini client configured" };
+        }
+        const request = {
+          transport: 'GoogleGenAI SDK',
+          method: 'models.generateContent',
+          headers: { apiKey: '[redacted]' },
+          body: { model: this.geminiModel, contents: [{ text: 'Hello' }] }
+        };
+        const text = await this.generateContent([{ text: "Hello" }]);
+        if (text) {
+          return { success: true, debug: this.buildConnectionDebug('gemini', request, { status: 'ok', body: { text } }, startedAt) };
+        } else {
+          return { success: false, error: "Empty response from Gemini", debug: this.buildConnectionDebug('gemini', request, { status: 'empty' }, startedAt) };
+        }
+      }
     } catch (error: any) {
       return { success: false, error: error.message };
     }
   }
 
-  public async testConnection(): Promise<{ success: boolean; error?: string }> {
+  /**
+   * Verify that the selected model can produce a direct, user-speakable answer.
+   * A transport-only "hello" check is insufficient: tool-only/function models,
+   * refusals, empty text, and meta-commentary must not activate a meeting.
+   */
+  public async testAnswerCapability(force = false): Promise<ConnectionTestResult> {
+    const cacheKey = `${this.getCurrentProvider()}:${this.getCurrentModel()}`;
+    const cached = this.answerCapabilityCache.get(cacheKey);
+    if (!force && cached && Date.now() - cached.checkedAt < 10 * 60 * 1000) {
+      return cached.result;
+    }
+
     try {
-      if (this.useOllama) {
-        const available = await this.checkOllamaAvailable();
-        if (!available) {
-          return { success: false, error: `Ollama not available at ${this.ollamaUrl}` };
-        }
-        await this.callOllama("Hello");
-        return { success: true };
-      } else {
-        if (!this.client) {
-          return { success: false, error: "No Gemini client configured" };
-        }
-        const text = await this.generateContent([{ text: "Hello" }]);
-        if (text) {
-          return { success: true };
-        } else {
-          return { success: false, error: "Empty response from Gemini" };
-        }
-      }
-    } catch (error: any) {
-      return { success: false, error: error.message };
+      const response = (await this.chat({
+        systemPrompt: 'Return only the exact first-person answer requested. Do not explain your role, use tools, return JSON, or add coaching.',
+        message: 'Question: How did you improve API performance? Answer in one sentence using these facts: cached repeated reads; measured 35% lower latency.',
+        options: {
+          maxTokens: 80,
+          temperature: 0,
+          skipSystemPrompt: false,
+        },
+      })).trim();
+      const unsuitable = validateAnswerCapability(response, [
+        { label: 'cached repeated reads', pattern: /cach/i },
+        { label: '35% lower latency', pattern: /35[^.]*latency|latency[^.]*35/i },
+      ]);
+      const result: ConnectionTestResult = unsuitable
+        ? { success: false, error: 'The selected model did not return a direct, relevant answer. Choose a general chat/instruct model rather than a function-calling or refusal-prone model.' }
+        : { success: true };
+      this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
+      return result;
+    } catch (error) {
+      const result = {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+      this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
+      return result;
     }
   }
 
@@ -1077,6 +1371,7 @@ The attached screenshot could not be analyzed visually by the available vision h
 
   public async switchToOllama(model?: string, url?: string): Promise<void> {
     this.useOllama = true;
+    this.customProvider = null;
     if (url) this.ollamaUrl = url;
 
     if (model) {
@@ -1118,10 +1413,6 @@ The attached screenshot could not be analyzed visually by the available vision h
   public async switchToCustom(provider: CustomProvider): Promise<void> {
     this.customProvider = provider;
     this.useOllama = false;
-    this.client = null;
-    this.groqClient = null;
-    this.openaiClient = null;
-    this.claudeClient = null;
     this.currentModelId = provider.name;
     console.log(`[LLMHelper] Switched to Custom Provider: ${provider.name}`);
   }
@@ -1182,6 +1473,15 @@ The attached screenshot could not be analyzed visually by the available vision h
       return processed;
     };
 
+    const trySelectedProvider = async (name: string, request: Promise<string>): Promise<string | null> => {
+      try {
+        return await processProviderResponse(request);
+      } catch (error: any) {
+        console.warn(`[LLMHelper] Selected provider ${name} failed, trying configured fallbacks: ${error?.message || error}`);
+        return null;
+      }
+    };
+
     try {
       if (this.useOllama) {
         const ollamaProvider = new OllamaProvider(this.ollamaUrl, this.ollamaModel);
@@ -1193,42 +1493,46 @@ The attached screenshot could not be analyzed visually by the available vision h
         return await processProviderResponse(provider.generate(customPayload));
       }
 
-      if (this.currentModelId === OPENAI_MODEL && this.openaiClient) {
-        const provider = new OpenAICompatProvider(this.openaiClient, OPENAI_MODEL, "OpenAI");
-        return await processProviderResponse(provider.generate(openaiPayload));
+      if ((this.currentModelId === GEMINI_FLASH_MODEL || this.currentModelId === GEMINI_PRO_MODEL) && this.client) {
+        const provider = new GeminiProvider(this.client, this.geminiModel);
+        const response = await trySelectedProvider("Gemini", provider.generate(geminiPayload));
+        if (response) return response;
       }
 
-      if (this.currentModelId === CLAUDE_MODEL && this.claudeClient) {
-        const provider = new ClaudeProvider(this.claudeClient);
-        return await processProviderResponse(provider.generate(claudePayload));
+      if (this.currentModelId.startsWith('gpt-') && this.openaiClient) {
+        const provider = new OpenAICompatProvider(this.openaiClient, this.currentModelId, "OpenAI");
+        const response = await trySelectedProvider("OpenAI", provider.generate(openaiPayload));
+        if (response) return response;
+      }
+
+      if (this.currentModelId.startsWith('claude-') && this.claudeClient) {
+        const provider = new ClaudeProvider(this.claudeClient, this.currentModelId);
+        const response = await trySelectedProvider("Claude", provider.generate(claudePayload));
+        if (response) return response;
       }
 
       if (this.currentModelId === GROQ_MODEL && this.groqClient && !isMultimodal) {
         const provider = new GroqProvider(this.groqClient);
-        return await processProviderResponse(provider.generate(groqPayload));
+        const response = await trySelectedProvider("Groq", provider.generate(groqPayload));
+        if (response) return response;
       }
 
       if (this.currentModelId === NVIDIA_MODEL && this.nvidiaClient && !isMultimodal) {
         const provider = new OpenAICompatProvider(this.nvidiaClient, NVIDIA_MODEL, "NVIDIA");
-        return await processProviderResponse(provider.generate(openaiPayload));
+        const response = await trySelectedProvider("NVIDIA", provider.generate(openaiPayload));
+        if (response) return response;
       }
 
       if (this.currentModelId === DEEPSEEK_MODEL && this.deepseekClient && !isMultimodal) {
         const provider = new OpenAICompatProvider(this.deepseekClient, DEEPSEEK_MODEL, "DeepSeek");
-        return await processProviderResponse(provider.generate(openaiPayload));
+        const response = await trySelectedProvider("DeepSeek", provider.generate(openaiPayload));
+        if (response) return response;
       }
 
-      if (this.openrouterApiKey && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-'))) {
-        const provider = new OpenAICompatProvider(this.openaiClient!, this.currentModelId, "OpenRouter");
-        try {
-          return await processProviderResponse(provider.generate(openaiPayload));
-        } catch (error: any) {
-          // OpenRouter specific: catch 402 Payment Required
-          if (error.status === 402 || error.message?.includes('402') || error.message?.includes('insufficient_credits')) {
-            throw new Error("Payment Required: Your OpenRouter account has insufficient credits. Please switch to a :free model or add credits at openrouter.ai.");
-          }
-          throw error;
-        }
+      if (this.openrouterClient && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-'))) {
+        const provider = new OpenAICompatProvider(this.openrouterClient, this.currentModelId, "OpenRouter");
+        const response = await trySelectedProvider("OpenRouter", provider.generate(openaiPayload));
+        if (response) return response;
       }
 
       type ProviderAttempt = { name: string; execute: () => Promise<string> };
@@ -1244,7 +1548,7 @@ The attached screenshot could not be analyzed visually by the available vision h
           providers.push({ name: "OpenAI", execute: () => provider.generate(openaiPayload) });
         }
         if (this.claudeClient) {
-          const provider = new ClaudeProvider(this.claudeClient);
+          const provider = new ClaudeProvider(this.claudeClient, CLAUDE_MODEL);
           providers.push({ name: "Claude", execute: () => provider.generate(claudePayload) });
         }
         if (!this.useOllama) {
@@ -1253,7 +1557,7 @@ The attached screenshot could not be analyzed visually by the available vision h
         }
       } else {
         if (this.claudeClient) {
-          const provider = new ClaudeProvider(this.claudeClient);
+          const provider = new ClaudeProvider(this.claudeClient, CLAUDE_MODEL);
           providers.push({ name: "Claude", execute: () => provider.generate(claudePayload) });
         }
         if (this.client) {
@@ -1352,27 +1656,28 @@ The attached screenshot could not be analyzed visually by the available vision h
       } else if (this.customProvider) {
         addAttempt("Custom", true, () => this.streamWithCustom(customPayload));
       } else if (isMultimodal) {
-        addAttempt("OpenAI", !!this.openaiClient && this.currentModelId === OPENAI_MODEL, () => this.streamWithOpenai(openaiPayload));
-        addAttempt("Claude", !!this.claudeClient && this.currentModelId === CLAUDE_MODEL, () => this.streamWithClaude(claudePayload));
+        addAttempt("OpenRouter", !!this.openrouterClient && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-')), () => this.streamWithOpenrouter(openaiPayload));
+        addAttempt("OpenAI", !!this.openaiClient && this.currentModelId.startsWith('gpt-'), () => this.streamWithOpenai(openaiPayload));
+        addAttempt("Claude", !!this.claudeClient && this.currentModelId.startsWith('claude-'), () => this.streamWithClaude(claudePayload));
         addAttempt("Gemini", !!this.client && (this.currentModelId === GEMINI_FLASH_MODEL || this.currentModelId === GEMINI_PRO_MODEL), () => this.streamWithGeminiModel(geminiPayload));
         addAttempt("Gemini", !!this.client, () => this.streamWithGeminiModel(geminiPayload));
-        addAttempt("OpenAI", !!this.openaiClient, () => this.streamWithOpenai(openaiPayload));
-        addAttempt("Claude", !!this.claudeClient, () => this.streamWithClaude(claudePayload));
+        addAttempt("OpenAI", !!this.openaiClient, () => this.streamWithOpenai(openaiPayload, OPENAI_MODEL));
+        addAttempt("Claude", !!this.claudeClient, () => this.streamWithClaude(claudePayload, CLAUDE_MODEL));
         addAttempt("Ollama", !this.useOllama, () => this.streamWithOllama(geminiPayload));
       } else {
-        addAttempt("Claude", !!this.claudeClient && this.currentModelId === CLAUDE_MODEL, () => this.streamWithClaude(claudePayload));
-        addAttempt("OpenAI", !!this.openaiClient && this.currentModelId === OPENAI_MODEL, () => this.streamWithOpenai(openaiPayload));
+        addAttempt("Claude", !!this.claudeClient && this.currentModelId.startsWith('claude-'), () => this.streamWithClaude(claudePayload));
+        addAttempt("OpenAI", !!this.openaiClient && this.currentModelId.startsWith('gpt-'), () => this.streamWithOpenai(openaiPayload));
         addAttempt("Groq", !!this.groqClient && this.currentModelId === GROQ_MODEL, () => this.streamWithGroq(groqPayload));
         addAttempt("NVIDIA", !!this.nvidiaClient && this.currentModelId === NVIDIA_MODEL, () => this.streamWithNvidia(openaiPayload));
         addAttempt("DeepSeek", !!this.deepseekClient && this.currentModelId === DEEPSEEK_MODEL, () => this.streamWithDeepseek(openaiPayload));
-        addAttempt("OpenRouter", !!this.openrouterApiKey && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-')), () => this.streamWithOpenai(openaiPayload));
+        addAttempt("OpenRouter", !!this.openrouterClient && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-')), () => this.streamWithOpenrouter(openaiPayload));
         addAttempt("Gemini", !!this.client && (this.currentModelId === GEMINI_FLASH_MODEL || this.currentModelId === GEMINI_PRO_MODEL), () => this.streamWithGeminiModel(geminiPayload));
-        addAttempt("Claude", !!this.claudeClient, () => this.streamWithClaude(claudePayload));
+        addAttempt("Claude", !!this.claudeClient, () => this.streamWithClaude(claudePayload, CLAUDE_MODEL));
         addAttempt("Gemini", !!this.client, () => this.streamWithGeminiModel(geminiPayload));
         addAttempt("NVIDIA", !!this.nvidiaClient, () => this.streamWithNvidia(openaiPayload));
         addAttempt("DeepSeek", !!this.deepseekClient, () => this.streamWithDeepseek(openaiPayload));
         addAttempt("Groq", !!this.groqClient, () => this.streamWithGroq(groqPayload));
-        addAttempt("OpenAI", !!this.openaiClient, () => this.streamWithOpenai(openaiPayload));
+        addAttempt("OpenAI", !!this.openaiClient, () => this.streamWithOpenai(openaiPayload, OPENAI_MODEL));
         addAttempt("Ollama", !this.useOllama, () => this.streamWithOllama(geminiPayload));
       }
 

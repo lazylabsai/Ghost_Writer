@@ -32,6 +32,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { dracula } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { ModelSelector } from './ui/ModelSelector';
+import { SttProviderSelector } from './ui/SttProviderSelector';
 import TopPill from './ui/TopPill';
 import RollingTranscript from './ui/RollingTranscript';
 import ReactMarkdown from 'react-markdown';
@@ -40,7 +41,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { analytics, detectProviderType } from '../lib/analytics/analytics.service';
-import { WhisperDownloadProgress } from './WhisperDownloadProgress';
+import type { MeetingAudioHealth, SpeakerRole } from '../../shared/meetingTypes';
 
 // ============================================
 // UI Helpers for Intelligence Transparency
@@ -141,6 +142,7 @@ interface Message {
     isCode?: boolean;
     intent?: string;
     model?: string;
+    requestId?: string;
 }
 
 interface GhostWriterInterfaceProps {
@@ -170,6 +172,8 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const [isMeetingMode, setIsMeetingMode] = useState(false);
     const [isUserTalking, setIsUserTalking] = useState(false);
     const talkingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const activeAnswerRequestIdRef = useRef<string | null>(null);
+    const [audioHealth, setAudioHealth] = useState<MeetingAudioHealth | null>(null);
 
     // Sync transcript setting and meeting mode
     useEffect(() => {
@@ -201,7 +205,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const textInputRef = useRef<HTMLInputElement>(null); // Ref for input focus
 
     // Split-screen transcript history (left panel)
-    const [transcriptHistory, setTranscriptHistory] = useState<Array<{ id: string; speaker: 'interviewer' | 'user'; text: string; timestamp: number }>>([]);
+    const [transcriptHistory, setTranscriptHistory] = useState<Array<{ id: string; speaker: SpeakerRole; text: string; timestamp: number; speakerConfidence?: number | null }>>([]);
     const transcriptEndRef = useRef<HTMLDivElement>(null);
 
     const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -451,6 +455,12 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
             setIsConnected(false);
             setIsConnected(false);
         }));
+        if (window.electronAPI.onMeetingAudioHealth) {
+            cleanups.push(window.electronAPI.onMeetingAudioHealth((health) => {
+                setAudioHealth(health);
+                setIsConnected(health.status === 'ready' || health.status === 'degraded' || health.status === 'reconnecting');
+            }));
+        }
 
         // Real-time Transcripts
         cleanups.push(window.electronAPI.onNativeAudioTranscript((transcript) => {
@@ -479,12 +489,12 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
             // Add FINAL transcripts to split-screen transcript history (left panel)
             if (transcript.final && transcript.text.trim()) {
-                const speaker = transcript.speaker === 'user' ? 'user' as const : 'interviewer' as const;
                 setTranscriptHistory(prev => [...prev, {
-                    id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
-                    speaker,
+                    id: transcript.segmentId,
+                    speaker: transcript.speaker,
                     text: transcript.text,
-                    timestamp: Date.now()
+                    timestamp: transcript.timestamp,
+                    speakerConfidence: transcript.speakerConfidence,
                 }]);
             }
 
@@ -551,33 +561,26 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
 
         cleanups.push(window.electronAPI.onIntelligenceSuggestedAnswerToken((data) => {
+            if (!data.requestId || data.requestId !== activeAnswerRequestIdRef.current || !data.token) {
+                return;
+            }
+            const token = data.token;
             // Progressive update for 'what_to_answer' mode
             setMessages(prev => {
-                const lastMsg = prev[prev.length - 1];
-
-                // If we already have a streaming message for this intent, append
-                if (lastMsg && lastMsg.isStreaming && lastMsg.intent === 'what_to_answer') {
+                const existingIndex = prev.findIndex((message) => message.requestId === data.requestId);
+                if (existingIndex >= 0) {
                     const updated = [...prev];
-                    updated[prev.length - 1] = {
-                        ...lastMsg,
-                        text: lastMsg.text + data.token
+                    updated[existingIndex] = {
+                        ...updated[existingIndex],
+                        text: updated[existingIndex].text + token,
                     };
                     return updated;
                 }
-
-                // Otherwise, start a new one (First token)
-                let token = data.token;
-                let reasoning = '';
-                if (token.startsWith('__THOUGHT__')) {
-                    reasoning = token.replace('__THOUGHT__', '');
-                    token = '';
-                }
-
                 return [...prev, {
-                    id: Date.now().toString(),
+                    id: data.requestId,
+                    requestId: data.requestId,
                     role: 'system',
                     text: token,
-                    reasoning: reasoning,
                     intent: 'what_to_answer',
                     isStreaming: true,
                     model: currentModel
@@ -586,27 +589,54 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
         }));
 
         cleanups.push(window.electronAPI.onIntelligenceSuggestedAnswer((data) => {
+            if (!data.requestId || data.requestId !== activeAnswerRequestIdRef.current) {
+                return;
+            }
+            activeAnswerRequestIdRef.current = null;
             setIsProcessing(false);
             setMessages(prev => {
-                const lastMsg = prev[prev.length - 1];
-                const parsed = extractResponseSources(data.answer);
+                const existingIndex = prev.findIndex((message) => message.requestId === data.requestId);
+                if (data.status !== 'completed' || !data.answer) {
+                    const statusText = data.status === 'no-clear-question'
+                        ? 'No clear interviewer question yet. Wait for a confidently identified question, then press Ctrl+J again.'
+                        : data.status === 'cancelled'
+                            ? ''
+                            : `Answer unavailable: ${data.error || 'The selected model did not produce a usable answer.'}`;
+                    if (!statusText) {
+                        return existingIndex >= 0
+                            ? prev.filter((_, index) => index !== existingIndex)
+                            : prev;
+                    }
+                    const statusMessage: Message = {
+                        id: data.requestId,
+                        requestId: data.requestId,
+                        role: 'system',
+                        text: statusText,
+                        intent: 'what_to_answer',
+                        isStreaming: false,
+                    };
+                    if (existingIndex >= 0) {
+                        const updated = [...prev];
+                        updated[existingIndex] = statusMessage;
+                        return updated;
+                    }
+                    return [...prev, statusMessage];
+                }
 
-                // If we were streaming, finalize it
-                if (lastMsg && lastMsg.isStreaming && lastMsg.intent === 'what_to_answer') {
-                    // Start new array to avoid mutation
+                const parsed = extractResponseSources(data.answer);
+                if (existingIndex >= 0) {
                     const updated = [...prev];
-                    updated[prev.length - 1] = {
-                        ...lastMsg,
+                    updated[existingIndex] = {
+                        ...updated[existingIndex],
                         text: parsed.text,
                         sources: parsed.sources,
                         isStreaming: false
                     };
                     return updated;
                 }
-
-                // If we missed the stream (or not streaming), append fresh
                 return [...prev, {
-                    id: Date.now().toString(),
+                    id: data.requestId,
+                    requestId: data.requestId,
                     role: 'system',
                     text: parsed.text,
                     sources: parsed.sources,
@@ -843,6 +873,8 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     };
 
     const handleWhatToSay = async () => {
+        const requestId = globalThis.crypto.randomUUID();
+        activeAnswerRequestIdRef.current = requestId;
         setIsExpanded(true);
         setIsProcessing(true);
         analytics.trackCommandExecuted('what_to_say');
@@ -866,17 +898,66 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
         }
 
         try {
-            // Pass all attached image paths for this action
             const imagePaths = currentAttachments.map(a => a.path);
-            await window.electronAPI.generateWhatToSay(undefined, imagePaths);
+            const result = await window.electronAPI.generateWhatToSay({
+                requestId,
+                imagePaths,
+                contextCutoffTimestamp: Date.now(),
+            });
+            // Completion normally arrives through the event listener. This covers
+            // a renderer reload or missed event without merging a stale request.
+            if (
+                activeAnswerRequestIdRef.current === requestId
+                && result.status !== 'streaming'
+                && result.status !== 'accepted'
+            ) {
+                activeAnswerRequestIdRef.current = null;
+                setIsProcessing(false);
+                if (result.status === 'completed' && result.answer) {
+                    const parsed = extractResponseSources(result.answer);
+                    setMessages(prev => {
+                        const existingIndex = prev.findIndex((message) => message.requestId === requestId);
+                        const completedMessage: Message = {
+                            id: requestId,
+                            requestId,
+                            role: 'system',
+                            text: parsed.text,
+                            sources: parsed.sources,
+                            intent: 'what_to_answer',
+                            isStreaming: false,
+                        };
+                        if (existingIndex < 0) return [...prev, completedMessage];
+                        const updated = [...prev];
+                        updated[existingIndex] = completedMessage;
+                        return updated;
+                    });
+                } else if (result.status !== 'cancelled') {
+                    setMessages(prev => [...prev, {
+                        id: requestId,
+                        requestId,
+                        role: 'system',
+                        text: result.status === 'no-clear-question'
+                            ? 'No clear interviewer question yet. Wait for a confidently identified question, then press Ctrl+J again.'
+                            : `Answer unavailable: ${result.error || 'The model did not return a usable answer.'}`,
+                        intent: 'what_to_answer',
+                    }]);
+                }
+            }
         } catch (err) {
-            setMessages(prev => [...prev, {
-                id: Date.now().toString(),
-                role: 'system',
-                text: `Error: ${err}`
-            }]);
+            if (activeAnswerRequestIdRef.current === requestId) {
+                activeAnswerRequestIdRef.current = null;
+                setMessages(prev => [...prev, {
+                    id: requestId,
+                    requestId,
+                    role: 'system',
+                    text: `Answer unavailable: ${err}`,
+                    intent: 'what_to_answer',
+                }]);
+            }
         } finally {
-            setIsProcessing(false);
+            if (activeAnswerRequestIdRef.current === requestId) {
+                setIsProcessing(false);
+            }
         }
     };
 
@@ -1588,6 +1669,22 @@ Provide only the answer, nothing else.`;
                 onQuit={() => onEndMeeting ? onEndMeeting() : window.electronAPI.quitApp()}
             />
 
+            {isExpanded && audioHealth && (
+                <div className="flex w-[1000px] max-w-full items-center gap-3 rounded-xl border border-white/10 bg-black/40 px-3 py-1.5 text-[10px] text-slate-400 backdrop-blur-xl">
+                    <span className={audioHealth.microphoneStatus === 'ready' ? 'text-emerald-300' : 'text-orange-300'}>
+                        Mic {audioHealth.microphoneStatus}
+                    </span>
+                    <span>STT {audioHealth.sttStatus}</span>
+                    <span>{audioHealth.diarizationMode === 'cloud' ? 'Cloud' : 'Local'} diarization {audioHealth.diarizationStatus}</span>
+                    {audioHealth.transcriptionDelayMs !== null && (
+                        <span>{(audioHealth.transcriptionDelayMs / 1000).toFixed(1)}s delay</span>
+                    )}
+                    {audioHealth.message && (
+                        <span className="ml-auto truncate text-orange-300" title={audioHealth.message}>{audioHealth.message}</span>
+                    )}
+                </div>
+            )}
+
             <AnimatePresence>
                 {isExpanded && (
                     <motion.div
@@ -1629,11 +1726,22 @@ Provide only the answer, nothing else.`;
                                         {transcriptHistory.map((entry) => (
                                             <div key={entry.id} className={`text-[12px] leading-relaxed px-2 py-1.5 rounded-lg ${entry.speaker === 'interviewer'
                                                 ? 'bg-purple-500/8 border-l-2 border-purple-400/40 text-slate-300'
-                                                : 'bg-blue-500/8 border-l-2 border-blue-400/40 text-blue-200'
+                                                : entry.speaker === 'user'
+                                                    ? 'bg-blue-500/8 border-l-2 border-blue-400/40 text-blue-200'
+                                                    : 'bg-orange-500/8 border-l-2 border-orange-400/40 text-orange-100'
                                                 }`}>
-                                                <span className={`text-[9px] font-bold uppercase tracking-wider block mb-0.5 ${entry.speaker === 'interviewer' ? 'text-purple-400/70' : 'text-blue-400/70'
+                                                <span className={`text-[9px] font-bold uppercase tracking-wider block mb-0.5 ${entry.speaker === 'interviewer' ? 'text-purple-400/70' : entry.speaker === 'user' ? 'text-blue-400/70' : 'text-orange-400/70'
                                                     }`}>
-                                                    {entry.speaker === 'interviewer' ? (isMeetingMode ? '🎙️ Person 1' : '🎙️ Interviewer 1') : '👤 You'}
+                                                    {entry.speaker === 'interviewer'
+                                                        ? (isMeetingMode ? 'Person' : 'Interviewer')
+                                                        : entry.speaker === 'user'
+                                                            ? 'You'
+                                                            : 'Unknown speaker'}
+                                                    {entry.speakerConfidence !== null && entry.speakerConfidence !== undefined && (
+                                                        <span className="ml-1 normal-case font-normal opacity-70">
+                                                            {Math.round(entry.speakerConfidence * 100)}%
+                                                        </span>
+                                                    )}
                                                 </span>
                                                 {entry.text}
                                             </div>
@@ -1927,6 +2035,8 @@ Provide only the answer, nothing else.`;
                                             currentModel={currentModel}
                                             onSelectModel={handleModelSelect}
                                         />
+
+                                        <SttProviderSelector />
 
                                         <div className="w-px h-3 bg-white/10 mx-1" />
 

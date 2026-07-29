@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react"
-import { QueryClient, QueryClientProvider } from "react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ToastProvider, ToastViewport } from "./components/ui/toast"
 import StartupSequence from "./components/StartupSequence"
 import { AnimatePresence, motion } from "framer-motion"
@@ -9,8 +9,10 @@ import TrialBanner from "./components/ui/TrialBanner"
 import Maintenance from "./components/Maintenance"
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
-import { WhisperDownloadProgress } from "./components/WhisperDownloadProgress"
 import ScreenshotFeedback from "./components/ScreenshotFeedback"
+import { isProfileComplete, markOnboardingComplete, reconcileOnboardingFlag, shouldShowSetupWizard } from "./lib/onboardingSetup"
+import { WebAudioFallback } from "./lib/audio/WebAudioFallback"
+import type { DiarizationMode, MeetingAudioMode } from "../shared/meetingTypes"
 
 const queryClient = new QueryClient()
 const GhostWriterInterface = lazy(() => import("./components/GhostWriterInterface"))
@@ -42,6 +44,12 @@ const App: React.FC = () => {
     let mounted = true;
 
     const loadTelemetry = async () => {
+      if (!window.electronAPI) {
+        if (mounted) {
+          setTelemetryEnabled(false);
+        }
+        return;
+      }
       try {
         const settings = await window.electronAPI.getTelemetrySettings();
         if (mounted) {
@@ -54,7 +62,7 @@ const App: React.FC = () => {
 
     loadTelemetry();
 
-    if (window.electronAPI.onTelemetrySettingsChanged) {
+    if (window.electronAPI?.onTelemetrySettingsChanged) {
       unsubscribe = window.electronAPI.onTelemetrySettingsChanged(({ enabled }) => {
         setTelemetryEnabled(enabled);
       });
@@ -105,6 +113,31 @@ const App: React.FC = () => {
   const [showSetupWizard, setShowSetupWizard] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [showModeSelection, setShowModeSelection] = useState(false);
+  const [meetingStartError, setMeetingStartError] = useState('');
+
+  useEffect(() => {
+    if (!window.electronAPI?.onAudioCaptureFallback) return;
+    const fallback = WebAudioFallback.getInstance();
+    const unsubscribeStart = window.electronAPI.onAudioCaptureFallback(async ({ source, mode }) => {
+      try {
+        const roomMicrophoneOnly = mode === 'room-mic';
+        if (!roomMicrophoneOnly && (source === 'system' || source === 'both')) {
+          await fallback.startSystemCapture();
+        }
+        if (roomMicrophoneOnly || source === 'microphone' || source === 'both') {
+          await fallback.startMicCapture();
+        }
+      } catch (error) {
+        console.error('[App] Web Audio fallback failed:', error);
+      }
+    });
+    const unsubscribeStop = window.electronAPI.onStopAudioCaptureFallback?.(() => fallback.stop());
+    return () => {
+      unsubscribeStart();
+      unsubscribeStop?.();
+      fallback.stop();
+    };
+  }, []);
 
   // License state
   const [licenseStatus, setLicenseStatus] = useState<'beta' | 'trial' | 'paid' | 'expired' | 'loading'>('loading');
@@ -117,6 +150,14 @@ const App: React.FC = () => {
     if (!isLauncherWindow && !isDefault) return;
     const checkLicense = async () => {
       try {
+        const profile = await window.electronAPI.getUserProfile();
+        const setupComplete = localStorage.getItem('setupComplete');
+        if (shouldShowSetupWizard(profile, setupComplete)) {
+          setShowSetupWizard(true);
+          reconcileOnboardingFlag(profile);
+          return;
+        }
+
         const state = await window.electronAPI.invoke('get-license-status');
         setLicenseStatus(state.status);
         setTrialDaysRemaining(state.remainingDays || 0);
@@ -165,24 +206,37 @@ const App: React.FC = () => {
     }
   };
 
+  const handleSetupComplete = async () => {
+    setShowSetupWizard(false);
+    try {
+      const state = await window.electronAPI.invoke('get-license-status');
+      if (state.status) {
+        setLicenseStatus(state.status);
+        setTrialDaysRemaining(state.remainingDays || 0);
+        setIsServiceActive(state.isServiceActive ?? true);
+        setMaintenanceMessage(state.maintenanceMessage || '');
+      }
+    } catch (err) {
+      console.error('[App] onboarding license sync failed:', err);
+    }
+  };
+
   // Check for first run setup
   useEffect(() => {
     const launcherSurface = isLauncherWindow || isDefault;
     if (!showStartup && launcherSurface) {
       const evaluateOnboarding = async () => {
-        const setupComplete = localStorage.getItem('setupComplete');
-        if (!setupComplete) {
-          setShowSetupWizard(true);
-          return;
-        }
-
         try {
           const profile = await window.electronAPI.getUserProfile();
-          if (!profile?.fullName?.trim()) {
+          const setupComplete = localStorage.getItem('setupComplete');
+          if (shouldShowSetupWizard(profile, setupComplete)) {
             setShowSetupWizard(true);
+            reconcileOnboardingFlag(profile);
+            return;
           }
         } catch (error) {
           console.error('[App] Failed to load user profile for onboarding check:', error);
+          setShowSetupWizard(true);
         }
       };
 
@@ -208,23 +262,34 @@ const App: React.FC = () => {
 
   // Handlers
   const handleStartMeetingTrigger = () => {
+    setMeetingStartError('');
     setShowModeSelection(true);
   };
 
-  const handleStartMeeting = async () => {
-    setShowModeSelection(false);
+  const handleStartMeeting = async (
+    _sessionMode: 'interview' | 'meeting',
+    audioMode: MeetingAudioMode,
+    diarizationMode: DiarizationMode,
+  ) => {
+    setMeetingStartError('');
     try {
       const inputDeviceId = localStorage.getItem('preferredInputDeviceId');
-      let outputDeviceId = localStorage.getItem('preferredOutputDeviceId');
-      const useLegacyAudio = localStorage.getItem('useLegacyAudioBackend') === 'true';
-
-      // Default to standard system audio
-      outputDeviceId = "default";
+      const outputDeviceId = localStorage.getItem('preferredOutputDeviceId') || 'default';
+      const voiceProfile = audioMode === 'room-mic'
+        ? await window.electronAPI.getVoiceEnrollmentProfile()
+        : null;
 
       const result = await window.electronAPI.startMeeting({
-        audio: { inputDeviceId, outputDeviceId }
+        audio: {
+          mode: audioMode,
+          diarizationMode,
+          inputDeviceId: inputDeviceId || undefined,
+          outputDeviceId: audioMode === 'same-device-dual-stream' ? outputDeviceId : undefined,
+          enrolledProfileId: voiceProfile?.id,
+        }
       });
       if (result.success) {
+        setShowModeSelection(false);
         analytics.trackMeetingStarted();
         // Switch to Overlay Mode via IPC
         // The main process handles window switching, but we can reinforce it or just trust main.
@@ -234,9 +299,13 @@ const App: React.FC = () => {
         await window.electronAPI.setWindowMode('overlay');
       } else {
         console.error("Failed to start meeting:", result.error);
+        setMeetingStartError(result.error || 'Meeting preflight failed.');
+        setShowModeSelection(true);
       }
     } catch (err) {
       console.error("Failed to start meeting:", err);
+      setMeetingStartError(err instanceof Error ? err.message : String(err));
+      setShowModeSelection(true);
     }
   };
 
@@ -278,7 +347,7 @@ const App: React.FC = () => {
   // --- MAINTENANCE / KILL SWITCH ---
   if (!isServiceActive) {
     return (
-      <ErrorBoundary>
+      <ErrorBoundary label="Maintenance view">
         <Maintenance message={maintenanceMessage} />
       </ErrorBoundary>
     );
@@ -287,7 +356,7 @@ const App: React.FC = () => {
   // Render Logic
   if (isSettingsWindow) {
     return (
-      <ErrorBoundary>
+      <ErrorBoundary label="Settings">
         <div className="h-full min-h-0 w-full">
           <QueryClientProvider client={queryClient}>
             <ToastProvider>
@@ -305,8 +374,8 @@ const App: React.FC = () => {
   // --- OVERLAY WINDOW (Meeting Interface) ---
   if (isOverlayWindow) {
     return (
-      <ErrorBoundary>
-        <div className="w-full relative bg-transparent">
+      <ErrorBoundary label="Meeting overlay">
+        <div className="ghost-overlay-window stable-cursor w-full relative bg-transparent">
           <QueryClientProvider client={queryClient}>
             <ToastProvider>
               <Suspense fallback={<LazyFallback label="Loading meeting overlay..." />}>
@@ -326,16 +395,16 @@ const App: React.FC = () => {
   // Renders if window=launcher OR no param
 
   // Show paywall if trial expired
-  if (licenseStatus === 'expired') {
+  if (licenseStatus === 'expired' && !showSetupWizard) {
     return (
-      <ErrorBoundary>
+      <ErrorBoundary label="Paywall">
         <Paywall onUnlocked={handlePaywallUnlocked} />
       </ErrorBoundary>
     );
   }
 
   return (
-    <ErrorBoundary>
+    <ErrorBoundary label="Launcher">
       <div className="h-full min-h-0 w-full relative">
         {licenseStatus === 'trial' && (
           <TrialBanner
@@ -354,7 +423,7 @@ const App: React.FC = () => {
             </motion.div>
           ) : showSetupWizard ? (
             <Suspense fallback={<LazyFallback />}>
-              <SetupWizard onComplete={() => setShowSetupWizard(false)} />
+              <SetupWizard onComplete={handleSetupComplete} />
             </Suspense>
           ) : (
             <motion.div
@@ -380,6 +449,7 @@ const App: React.FC = () => {
                       isOpen={showModeSelection}
                       onClose={() => setShowModeSelection(false)}
                       onConfirm={handleStartMeeting}
+                      errorMessage={meetingStartError}
                     />
                     <SettingsOverlay
                       isOpen={isSettingsOpen}
@@ -393,7 +463,6 @@ const App: React.FC = () => {
           )}
         </AnimatePresence>
         <UpdateBanner />
-        <WhisperDownloadProgress />
         <ScreenshotFeedback />
       </div>
     </ErrorBoundary>

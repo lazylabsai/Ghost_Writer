@@ -8,6 +8,11 @@ import fs from "fs";
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { GPUHelper, GPUInfo } from '../../utils/GPUHelper';
+import {
+    buildOllamaModelCatalog,
+    isOllamaCloudModel,
+    type OllamaModelCatalogEntry
+} from '../ollamaModelCatalog';
 import { UNIVERSAL_SYSTEM_PROMPT } from "../prompts";
 import { DEFAULT_MAX_OUTPUT_TOKENS, ILLMProvider, ChatPayload, estimateTokens } from "./ILLMProvider";
 
@@ -160,11 +165,11 @@ export class OllamaProvider implements ILLMProvider {
                 // Filter out pure embedding/vision models for the main chat responder role
                 let chatModels = detailedModels.filter(m => {
                     const lower = m.name.toLowerCase();
-                    return !lower.includes('embed') && !lower.includes('nomic');
+                    return !lower.includes('embed') && !lower.includes('nomic') && !isOllamaCloudModel(m);
                 });
 
                 if (chatModels.length === 0) {
-                    if (detailedModels.length > 0) this.ollamaModel = detailedModels[0].name;
+                    console.warn('[OllamaProvider] No local chat model is installed. Cloud models require explicit selection.');
                     return;
                 } else {
                     // Dynamic Hardware-Aware Selection
@@ -185,7 +190,9 @@ export class OllamaProvider implements ILLMProvider {
 
                 // Final fallback
                 if (!this.ollamaModel) {
-                    const backups = await this.getModels();
+                    const backups = (await this.getModelCatalog())
+                        .filter(model => model.runtime === "local")
+                        .map(model => model.name);
                     if (backups.length > 0) {
                         this.ollamaModel = backups[0];
                     } else {
@@ -201,9 +208,9 @@ export class OllamaProvider implements ILLMProvider {
                 }
             } catch (error: any) {
                 try {
-                    const models = await this.getModels();
+                    const models = (await this.getModelCatalog()).filter(model => model.runtime === "local");
                     if (models.length > 0) {
-                        this.ollamaModel = models[0];
+                        this.ollamaModel = models[0].name;
                     }
                 } catch (fallbackError: any) { }
             } finally {
@@ -221,16 +228,6 @@ export class OllamaProvider implements ILLMProvider {
 
     public supportsMultimodal(): boolean {
         return true;
-    }
-
-    private isCloudModel(model: any): boolean {
-        const name = typeof model === "string"
-            ? model.toLowerCase()
-            : String(model?.name || model?.model || "").toLowerCase();
-        if (typeof model === "string") {
-            return name.includes(":cloud") || name.includes("-cloud");
-        }
-        return name.includes(":cloud") || name.includes("-cloud") || !!model?.remote_host || model?.size === 0;
     }
 
     private normalizeCapabilities(value: unknown): string[] {
@@ -268,7 +265,7 @@ export class OllamaProvider implements ILLMProvider {
                     const capabilities = this.normalizeCapabilities(data.capabilities);
                     return {
                         name: normalizedName,
-                        isCloud: this.isCloudModel(tagInfo ?? normalizedName),
+                        isCloud: isOllamaCloudModel(tagInfo ?? normalizedName),
                         capabilities,
                         size: typeof tagInfo?.size === "number" ? tagInfo.size : undefined
                     };
@@ -361,7 +358,7 @@ export class OllamaProvider implements ILLMProvider {
 
                 return {
                     name: modelName,
-                    isCloud: this.isCloudModel(m),
+                    isCloud: isOllamaCloudModel(m),
                     capabilities: [] as string[],
                     size: typeof m.size === "number" ? m.size : undefined
                 };
@@ -712,22 +709,33 @@ export class OllamaProvider implements ILLMProvider {
         }
     }
 
-    public async getModels(): Promise<string[]> {
+    public async getModelCatalog(): Promise<OllamaModelCatalogEntry[]> {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 5000);
 
         try {
-            const response = await fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal });
+            const [tagsResponse, psResponse] = await Promise.all([
+                fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal }),
+                fetch(`${this.ollamaUrl}/api/ps`, { signal: controller.signal }).catch((): null => null)
+            ]);
             clearTimeout(timeoutId);
-            if (!response.ok) throw new Error('Failed to fetch models');
+            if (!tagsResponse.ok) throw new Error('Failed to fetch models');
 
-            const data = await response.json();
-            return data.models?.map((model: any) => model.name) || [];
+            const tagsData = await tagsResponse.json();
+            const psData = psResponse?.ok
+                ? await psResponse.json().catch((): { models: any[] } => ({ models: [] }))
+                : { models: [] as any[] };
+            return buildOllamaModelCatalog(tagsData.models || [], psData.models || []);
         } catch (error) {
             clearTimeout(timeoutId);
-            console.warn("[OllamaProvider] Error fetching Ollama models:", error);
+            console.warn("[OllamaProvider] Error fetching Ollama model catalog:", error);
             return [];
         }
+    }
+
+    public async getModels(): Promise<string[]> {
+        const catalog = await this.getModelCatalog();
+        return catalog.map(model => model.name);
     }
 
     public async forceRestart(): Promise<boolean> {

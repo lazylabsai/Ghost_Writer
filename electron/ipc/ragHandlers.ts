@@ -3,6 +3,8 @@
 
 import { ipcMain } from "electron";
 import type { AppState } from "../main";
+import { DatabaseManager } from "../db/DatabaseManager";
+import { buildGlobalMemoryAnswer } from "../rag/GlobalMemoryAnswerer";
 
 // Store active query abort controllers for cancellation
 const activeRAGQueries = new Map<string, AbortController>();
@@ -55,6 +57,31 @@ export function registerRAGHandlers(appState: AppState): void {
 
   // Query global (cross-meeting search)
   ipcMain.handle("rag:query-global", async (event, { query }: { query: string }) => {
+    if (appState.getIsMeetingActive()) {
+      try {
+        const answer = await appState.getIntelligenceManager().runActiveSessionQuestion(query);
+        event.sender.send("rag:stream-chunk", { global: true, activeSession: true, chunk: answer });
+        event.sender.send("rag:stream-complete", { global: true, activeSession: true });
+        return { success: true, activeSession: true };
+      } catch (error: any) {
+        const message = error?.message || "Active session query failed";
+        event.sender.send("rag:stream-chunk", {
+          global: true,
+          activeSession: true,
+          chunk: `I couldn't answer from the active session yet. ${message.includes('memory') ? 'The selected local model ran out of memory; try a smaller model or ask a narrower question.' : 'Try again with a narrower question.'}`
+        });
+        event.sender.send("rag:stream-complete", { global: true, activeSession: true });
+        return { success: true, activeSession: true, fallback: true };
+      }
+    }
+
+    const memoryAnswer = buildGlobalMemoryAnswer(query, DatabaseManager.getInstance().getRecentMeetings(100));
+    if (memoryAnswer) {
+      event.sender.send("rag:stream-chunk", { global: true, chunk: memoryAnswer.answer });
+      event.sender.send("rag:stream-complete", { global: true });
+      return { success: true, deterministic: true };
+    }
+
     const ragManager = appState.getRAGManager();
 
     if (!ragManager || !ragManager.isReady()) {
@@ -78,7 +105,16 @@ export function registerRAGHandlers(appState: AppState): void {
 
     } catch (error: any) {
       if (error.name !== 'AbortError') {
-        event.sender.send("rag:stream-error", { global: true, error: error.message });
+        const msg = error.message || "";
+        if (/memory layout|out of memory|allocation|cannot be allocated/i.test(msg)) {
+          event.sender.send("rag:stream-chunk", {
+            global: true,
+            chunk: "I couldn't complete that memory search because the selected local model ran out of memory. Try a smaller local model, reduce context, or switch to a cloud model for this query."
+          });
+          event.sender.send("rag:stream-complete", { global: true, fallback: true });
+          return { success: true, fallback: true };
+        }
+        event.sender.send("rag:stream-error", { global: true, error: msg });
       }
       return { success: false, error: error.message };
     } finally {

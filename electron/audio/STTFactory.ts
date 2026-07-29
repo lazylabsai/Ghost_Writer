@@ -1,9 +1,8 @@
 import { EventEmitter } from 'events';
-import { LocalWhisperSTT } from './LocalWhisperSTT';
-import { GoogleSTT } from './GoogleSTT';
 import { DeepgramStreamingSTT } from './DeepgramStreamingSTT';
 import { RestSTT, RestSttProvider } from './RestSTT';
-import { WhisperModelManager } from './WhisperModelManager';
+import { LocalNativeSTT } from './LocalNativeSTT';
+import { LocalSttModelManager } from './LocalSttModelManager';
 import { CredentialsManager } from '../services/CredentialsManager';
 
 export interface ISTT extends EventEmitter {
@@ -24,32 +23,34 @@ export class STTFactory {
     public static async createSTT(speakerType: 'user' | 'interviewer'): Promise<ISTT> {
         const creds = CredentialsManager.getInstance();
         const fullPrivacyMode = creds.getAirGapMode();
-        const sttProvider = fullPrivacyMode ? 'local-whisper' : creds.getSttProvider();
+        let sttProvider = creds.getSttProvider();
+
+        if (fullPrivacyMode && sttProvider !== 'local-native') {
+            sttProvider = 'local-native';
+        }
 
         console.log(`[STTFactory] Creating STT for ${speakerType} (Requested Provider: ${sttProvider})`);
 
-        // 1. Explicitly requested Local Whisper (or Air Gap Mode)
-        if (sttProvider === 'local-whisper') {
-            const modelManager = WhisperModelManager.getInstance();
-            const ready = await modelManager.ensureReady();
-            if (ready) {
-                const paths = modelManager.getPaths();
-                const whisper = new LocalWhisperSTT(paths.binaryPath, paths.modelPath);
-                const health = await whisper.checkHealth();
+        // Native in-process local STT is the only supported local STT path.
+        if (sttProvider === 'local-native') {
+            const modelManager = LocalSttModelManager.getInstance();
+            if (modelManager.isReady()) {
+                const nativeStt = new LocalNativeSTT();
+                const health = await nativeStt.checkHealth();
                 if (health.success) {
-                    return whisper as ISTT;
+                    return nativeStt as ISTT;
                 }
                 if (fullPrivacyMode) {
-                    throw new Error(`Full Privacy Mode is enabled, but Local Whisper failed its health check: ${health.error}`);
+                    throw new Error(`Full Privacy Mode is enabled, but Local Native STT failed its health check: ${health.error}`);
                 }
-                console.warn(`[STTFactory] Local Whisper health check failed: ${health.error}. Falling back to Google...`);
+                console.warn(`[STTFactory] Local Native STT health check failed: ${health.error}.`);
             } else {
                 if (fullPrivacyMode) {
-                    throw new Error("Full Privacy Mode is enabled, but Local Whisper is not operational. Configure the Local Whisper runtime and model before continuing.");
+                    throw new Error("Full Privacy Mode is enabled, but Local Native STT is not operational. Download and select a local model before continuing.");
                 }
-                console.warn(`[STTFactory] Local Whisper is not operational after setup/repair. Falling back to Google...`);
+                console.warn("[STTFactory] Local Native STT is not operational.");
             }
-            return new GoogleSTT() as ISTT;
+            throw new Error("Local Native STT is unavailable. Download a local STT model or select a configured cloud provider.");
         }
 
         // 2. Deepgram (High Priority for cloud)
@@ -58,9 +59,7 @@ export class STTFactory {
             if (apiKey) {
                 return new DeepgramStreamingSTT(apiKey) as ISTT;
             }
-            console.warn(`[STTFactory] Deepgram API key missing. Trying Local Whisper fallback...`);
-            // Deepgram Fallback -> Local Whisper
-            return this.createLocalWhisperWithFallback();
+            throw new Error("Deepgram is selected, but no Deepgram API key is configured.");
         }
 
         // 3. REST Providers (Groq, OpenAI, etc.)
@@ -88,30 +87,12 @@ export class STTFactory {
             if (apiKey) {
                 return new RestSTT(restProvider, apiKey, modelOverride, region) as ISTT;
             }
-            console.warn(`[STTFactory] ${sttProvider} API key missing. Falling back to Google...`);
+            throw new Error(`${sttProvider} is selected, but its API key is not configured.`);
         }
 
-        // 4. Default Fallback (Google Web Speech / GoogleSTT)
         if (fullPrivacyMode) {
-            throw new Error("Full Privacy Mode is enabled, so cloud STT providers are blocked. Configure Local Whisper before continuing.");
+            throw new Error("Full Privacy Mode is enabled, so cloud STT providers are blocked. Configure Local Native STT before continuing.");
         }
-        return new GoogleSTT() as ISTT;
-    }
-
-    /**
-     * Helper to create Local Whisper with its own fallback to Google
-     */
-    private static async createLocalWhisperWithFallback(): Promise<ISTT> {
-        const modelManager = WhisperModelManager.getInstance();
-        const ready = await modelManager.ensureReady();
-        if (ready) {
-            const paths = modelManager.getPaths();
-            const whisper = new LocalWhisperSTT(paths.binaryPath, paths.modelPath);
-            const health = await whisper.checkHealth();
-            if (health.success) {
-                return whisper as ISTT;
-            }
-        }
-        return new GoogleSTT() as ISTT;
+        throw new Error(`Unsupported STT provider: ${sttProvider}`);
     }
 }

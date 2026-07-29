@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Check, Cloud, Terminal, Monitor, Server, Plus, RefreshCw, AlertCircle } from 'lucide-react';
+import type { OllamaModelCatalogEntry } from '../../types/electron';
 
 interface ModelSelectorProps {
     currentModel: string;
@@ -15,7 +16,7 @@ interface CustomProvider {
 export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSelectModel }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [activeTab, setActiveTab] = useState<'cloud' | 'custom' | 'local'>('cloud');
-    const [ollamaModels, setOllamaModels] = useState<string[]>([]);
+    const [ollamaModels, setOllamaModels] = useState<OllamaModelCatalogEntry[]>([]);
     const [customProviders, setCustomProviders] = useState<CustomProvider[]>([]);
     const [openrouterModels, setOpenrouterModels] = useState<any[]>([]);
     const [credentials, setCredentials] = useState<any>(null);
@@ -75,7 +76,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
                 if (custom) setCustomProviders(custom);
 
                 // Load Ollama
-                const local = await window.electronAPI?.invoke('get-available-ollama-models') as string[];
+                const local = await window.electronAPI?.getOllamaModelCatalog?.();
                 if (local) setOllamaModels(local);
 
                 // Load Credentials Status
@@ -83,7 +84,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
                 if (creds) {
                     setCredentials(creds);
                     if (creds.hasOpenrouterKey) {
-                        const orModels = await window.electronAPI?.invoke('get-available-openrouter-models');
+                        const orModels = await (window.electronAPI?.getAvailableOpenrouterModels?.() ?? window.electronAPI?.invoke('get-available-openrouter-models'));
                         if (orModels) setOpenrouterModels(orModels);
                     }
                 }
@@ -359,7 +360,26 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
                                     </div>
                                 )}
 
-                                {credentials && !credentials.hasGeminiKey && !credentials.hasOpenaiKey && !credentials.hasClaudeKey && !credentials.hasGroqKey && (
+                                {ollamaModels.some(model => model.runtime === 'cloud') && (
+                                    <>
+                                        <div className="h-px bg-white/5 my-2" />
+                                        <div className="px-2 py-1 text-[8px] font-black uppercase tracking-[0.2em] text-sky-300/60">Ollama Cloud</div>
+                                        {ollamaModels.filter(model => model.runtime === 'cloud').map(model => (
+                                            <ModelOption
+                                                key={model.name}
+                                                id={`ollama-${model.name}`}
+                                                name={model.name}
+                                                desc="Cloud via Ollama"
+                                                icon={<Cloud size={14} />}
+                                                selected={currentModel === `ollama-${model.name}`}
+                                                loading={loadingStatus?.model === model.name ? loadingStatus.status : undefined}
+                                                onSelect={() => handleSelect(`ollama-${model.name}`)}
+                                            />
+                                        ))}
+                                    </>
+                                )}
+
+                                {credentials && !credentials.hasGeminiKey && !credentials.hasOpenaiKey && !credentials.hasClaudeKey && !credentials.hasGroqKey && !ollamaModels.some(model => model.runtime === 'cloud') && (
                                     <div className="text-center py-5 text-white/50">
                                         <p className="text-sm mb-1.5 font-medium text-white/70">No cloud API keys set.</p>
                                         <p className="text-xs opacity-70 mb-3 px-4 leading-relaxed">
@@ -403,22 +423,26 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
                         {/* Local Models (Ollama) */}
                         {activeTab === 'local' && (
                             <div className="space-y-1">
-                                {ollamaModels.length === 0 ? (
+                                {ollamaModels.filter(model => model.runtime === 'local').length === 0 ? (
                                     <div className="text-center py-6 text-white/50">
                                         <p className="text-sm">No Ollama models found.</p>
-                                        <p className="text-xs mt-1 opacity-70">Ensure Ollama is running.</p>
+                                        <p className="text-xs mt-1 opacity-70">No local model is installed. Cloud-only Ollama entries appear under Cloud.</p>
                                     </div>
                                 ) : (
-                                    ollamaModels.map(model => (
+                                    ollamaModels.filter(model => model.runtime === 'local').map(model => (
                                         <ModelOption
-                                            key={model}
-                                            id={`ollama-${model}`}
-                                            name={model}
-                                            desc="Local"
+                                            key={model.name}
+                                            id={`ollama-${model.name}`}
+                                            name={model.name}
+                                            desc={[
+                                                'Local',
+                                                model.parameterSize,
+                                                model.quantizationLevel
+                                            ].filter(Boolean).join(' • ')}
                                             icon={<Server size={14} />}
-                                            selected={currentModel === `ollama-${model}`}
-                                            loading={loadingStatus?.model === model ? loadingStatus.status : undefined}
-                                            onSelect={() => handleSelect(`ollama-${model}`)}
+                                            selected={currentModel === `ollama-${model.name}`}
+                                            loading={loadingStatus?.model === model.name ? loadingStatus.status : undefined}
+                                            onSelect={() => handleSelect(`ollama-${model.name}`)}
                                         />
                                     ))
                                 )}
@@ -459,7 +483,7 @@ const ModelOption: React.FC<ModelOptionProps> = ({ name, desc, icon, selected, l
                     )}
                 </div>
                 <div className="text-[10px] text-white/50 font-medium">
-                    {loading === 'loading' ? 'Mapping VRAM...' : loading === 'ready' ? 'Active' : loading === 'error' ? 'Load failed' : desc}
+                    {loading === 'loading' ? 'Loading model...' : loading === 'ready' ? 'Active' : loading === 'error' ? 'Load failed' : desc}
                 </div>
             </div>
         </div>

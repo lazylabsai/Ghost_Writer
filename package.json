@@ -19,9 +19,11 @@
     "start": "npm run app:dev",
     "dist": "npm run app:build",
     "build:native": "cd electron/native && napi build --platform --release",
-    "lint": "eslint . --max-warnings 1000",
+    "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --ext .ts,.tsx,.js,.jsx --fix",
-    "test": "npm run test:accuracy && npm run test:interview-naturalness && npm run test:audio-echo-suppression && npm run test:e2e && npm run test:system-audio && npm run test:smoke && npm run test:meeting-summary-routing && npm run test:meeting-screenshot-persistence && npm run test:fallback",
+    "test": "npm run test:unit && npm run test:acceptance-tooling && npm run test:accuracy && npm run test:interview-naturalness && npm run test:audio-echo-suppression && npm run test:e2e && npm run test:system-audio && npm run test:smoke && npm run test:meeting-summary-routing && npm run test:meeting-screenshot-persistence && npm run test:fallback",
+    "test:unit": "vitest run",
+    "test:acceptance-tooling": "node --test tests/acceptance_evidence_tooling.test.js",
     "test:accuracy": "node tests/test_accuracy.js",
     "test:interview-naturalness": "node tests/test_interview_naturalness.js",
     "test:audio-echo-suppression": "node tests/test_audio_echo_suppression.js",
@@ -34,16 +36,35 @@
     "diag:electron": "node tests/test-electron.js",
     "test:fallback": "node tests/test_audio_fallback.js",
     "test:benchmark": "node tests/benchmark_audio.js",
-    "test:eval": "node tests/eval/run_eval.js"
+    "test:eval": "node tests/eval/run_eval.js",
+    "audit:production": "npm audit --omit=dev --audit-level=high",
+    "aggregate:acceptance": "node scripts/aggregate_acceptance_evidence.js",
+    "verify:acceptance": "node scripts/verify_acceptance_evidence.js",
+    "verify:release": "npm run lint && npm run test && npm run build:desktop && npm run audit:production"
   },
   "build": {
-    "appId": "com.electron.ghost-writer",
+    "appId": "com.lazylabs.ghost-writer",
     "productName": "Ghost Writer",
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
       "package.json",
-      "node_modules/**/*",
+      "!node_modules/ghost-writer-audio/.cargo/**",
+      "!node_modules/ghost-writer-audio/node_modules/**",
+      "!node_modules/ghost-writer-audio/src/**",
+      "!node_modules/ghost-writer-audio/target/**",
+      "!node_modules/ghost-writer-audio/Cargo.lock",
+      "!node_modules/ghost-writer-audio/Cargo.toml",
+      "!node_modules/ghost-writer-audio/errors.txt",
+      "!node_modules/ghost-writer-audio/package-lock.json",
+      "!native/.cargo/**",
+      "!native/node_modules/**",
+      "!native/src/**",
+      "!native/target/**",
+      "!native/Cargo.lock",
+      "!native/Cargo.toml",
+      "!native/errors.txt",
+      "!native/package-lock.json",
       "!**/electron/native/target/**",
       "!**/electron/native/src/**",
       "!**/electron/native/.cargo/**"
@@ -51,6 +72,9 @@
     "asarUnpack": [
       "**/*.node",
       "node_modules/better-sqlite3/**/*",
+      "node_modules/ghost-writer-audio/*.node",
+      "node_modules/sherpa-onnx-node/**/*",
+      "node_modules/sherpa-onnx-win-x64/**/*",
       "node_modules/tesseract.js-core/**/*"
     ],
     "directories": {
@@ -65,12 +89,14 @@
         "to": "assets/",
         "filter": [
           "**/*",
-          "!whisper-bin/**"
+          "!whisper-bin/**",
+          "!**/*.part",
+          "!**/*.partial"
         ]
       },
       {
-        "from": "electron/services/mobile_view/",
-        "to": "mobile_view/",
+        "from": "electron/services/remote-display/",
+        "to": "remote-display/",
         "filter": [
           "index.html"
         ]
@@ -85,33 +111,10 @@
           ]
         }
       ],
-      "artifactName": "Ghost.Writer.Setup.${ext}",
+      "artifactName": "Ghost.Writer.Setup.${version}.${ext}",
       "icon": "assets/icons/win/icon.ico",
-      "requestedExecutionLevel": "asInvoker"
-    },
-    "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64"
-          ]
-        }
-      ],
-      "artifactName": "Ghost.Writer.${arch}.${ext}",
-      "icon": "assets/icons/mac/icon.icns",
-      "category": "public.app-category.productivity",
-      "hardenedRuntime": true,
-      "gatekeeperAssess": false,
-      "type": "distribution",
-      "entitlements": "assets/entitlements.mac.plist",
-      "entitlementsInherit": "assets/entitlements.mac.plist"
+      "requestedExecutionLevel": "asInvoker",
+      "signAndEditExecutable": true
     },
     "nsis": {
       "oneClick": false,
@@ -146,7 +149,6 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@types/react-syntax-highlighter": "^15.5.13",
-    "@types/screenshot-desktop": "^1.12.3",
     "@types/three": "^0.182.0",
     "@types/uuid": "^9.0.8",
     "@types/ws": "^8.18.1",
@@ -167,30 +169,28 @@
     "vite": "^5.4.11",
     "vite-plugin-electron": "^0.28.8",
     "vite-plugin-electron-renderer": "^0.14.6",
+    "vitest": "^3.2.4",
     "wait-on": "^8.0.1"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.74.0",
     "@bany/curl-to-json": "^1.2.10",
-    "@google-cloud/speech": "^7.2.1",
     "@google/genai": "^0.12.0",
-    "@grpc/grpc-js": "^1.14.3",
-    "@grpc/proto-loader": "^0.8.0",
+    "@tanstack/react-query": "^5.101.4",
     "@radix-ui/react-dialog": "^1.1.2",
     "@radix-ui/react-toast": "^1.2.2",
     "@supabase/supabase-js": "^2.98.0",
-    "@xenova/transformers": "^2.17.2",
-    "axios": "^1.7.7",
+    "axios": "^1.18.1",
     "better-sqlite3": "12.6.2",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
-    "diff": "^7.0.0",
+    "diff": "^9.0.0",
     "dotenv": "^17.2.3",
-    "electron-updater": "^6.7.3",
+    "electron-updater": "^6.8.9",
     "form-data": "^4.0.1",
     "framer-motion": "^12.29.2",
     "groq-sdk": "^0.37.0",
-    "jspdf": "^4.0.0",
+    "jspdf": "^4.2.1",
     "katex": "^0.16.27",
     "lucide-react": "^0.460.0",
     "mammoth": "^1.11.0",
@@ -198,24 +198,23 @@
     "openai": "^6.19.0",
     "pdf-parse": "^2.4.5",
     "react": "^18.3.1",
-    "react-code-blocks": "^0.1.6",
     "react-dom": "^18.3.1",
     "react-icons": "^5.3.0",
     "react-markdown": "^10.1.0",
-    "react-query": "^3.39.3",
     "react-syntax-highlighter": "^15.6.1",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "screenshot-desktop": "^1.15.0",
-    "sharp": "^0.33.5",
+    "sharp": "^0.35.3",
     "tailwind-merge": "^2.5.4",
     "tesseract.js": "^5.0.5",
     "three": "^0.182.0",
     "uuid": "^11.0.3",
-    "ws": "^8.19.0"
+    "ws": "^8.21.1",
+    "zustand": "^5.0.14"
   },
   "optionalDependencies": {
-    "ghost-writer-audio": "file:./electron/native"
+    "ghost-writer-audio": "file:./electron/native",
+    "sherpa-onnx-node": "1.13.4"
   }
 }

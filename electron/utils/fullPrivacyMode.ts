@@ -1,18 +1,23 @@
-import { WhisperModelManager } from "../audio/WhisperModelManager";
+import { LocalSttModelManager } from "../audio/LocalSttModelManager";
 import { OllamaProvider, isLikelyVisionModelName } from "../llm/providers/OllamaProvider";
+import type { OllamaModelCatalogEntry } from "../llm/ollamaModelCatalog";
 import { CredentialsManager } from "../services/CredentialsManager";
 
 export type FullPrivacyStatusError =
-  | "missing_whisper_runtime"
-  | "missing_whisper_model"
+  | "missing_local_stt_runtime"
+  | "missing_local_stt_model"
   | "ollama_unreachable"
   | "missing_local_text_model"
   | "missing_local_vision_model";
 
 export interface FullPrivacyStatus {
   enabled: boolean;
-  localWhisperReady: boolean;
-  localWhisperModelReady: boolean;
+  activeSttProvider: string;
+  localNativeReady: boolean;
+  localNativeModelReady: boolean;
+  localSttReady: boolean;
+  localSttModelReady: boolean;
+  localSttDownloading: boolean;
   ollamaReachable: boolean;
   localTextModelReady: boolean;
   localVisionModelReady: boolean;
@@ -24,6 +29,10 @@ export function hasLocalTextModel(models: string[]): boolean {
   return models.some((model) => !isLikelyVisionModelName(model));
 }
 
+function localCatalogModels(models: OllamaModelCatalogEntry[]): OllamaModelCatalogEntry[] {
+  return models.filter(model => model.runtime === "local");
+}
+
 export function hasLocalVisionModel(models: string[]): boolean {
   return models.some((model) => isLikelyVisionModelName(model));
 }
@@ -32,12 +41,14 @@ export function buildFullPrivacyBlockingMessage(
   status: FullPrivacyStatus,
   options: { requiresVision?: boolean; requiresWhisper?: boolean } = {}
 ): string | null {
-  if (options.requiresWhisper && !status.localWhisperReady) {
-    return "Full Privacy Mode is enabled, but the Local Whisper runtime is not ready. Install or repair the Local Whisper bundle before continuing.";
+  const requiresLocalStt = options.requiresWhisper ?? true;
+
+  if (requiresLocalStt && !status.localSttReady) {
+    return "Full Privacy Mode is enabled, but Local Native STT is not ready. Download and select a local model before continuing.";
   }
 
-  if (options.requiresWhisper && !status.localWhisperModelReady) {
-    return "Full Privacy Mode is enabled, but the selected Local Whisper model is missing. Download or point Ghost Writer to a local Whisper model before continuing.";
+  if (requiresLocalStt && !status.localSttModelReady) {
+    return "Full Privacy Mode is enabled, but the selected Local Native STT model is missing. Download a local model before continuing.";
   }
 
   if (!status.ollamaReachable) {
@@ -58,15 +69,14 @@ export function buildFullPrivacyBlockingMessage(
 export async function getFullPrivacyStatus(): Promise<FullPrivacyStatus> {
   const creds = CredentialsManager.getInstance();
   const ollamaUrl = process.env.OLLAMA_URL || "http://localhost:11434";
-  const whisperManager = WhisperModelManager.getInstance();
-  const whisperStatus = whisperManager.getStatus();
-  const whisperValidation = whisperStatus.hasBinary
-    ? whisperManager.validateBinaryBundle(false)
-    : { ok: false };
+  const localNativeManager = LocalSttModelManager.getInstance();
+  const localNativeStatus = localNativeManager.getStatus();
 
   const ollamaProvider = new OllamaProvider(ollamaUrl, creds.getOllamaModel() || "");
   const ollamaReachable = await ollamaProvider.checkAvailable();
-  const installedOllamaModels = ollamaReachable ? await ollamaProvider.getModels() : [];
+  const ollamaCatalog = ollamaReachable ? await ollamaProvider.getModelCatalog() : [];
+  const installedLocalModels = localCatalogModels(ollamaCatalog);
+  const installedOllamaModels = installedLocalModels.map(model => model.name);
   const textModels = installedOllamaModels.filter((model) => !isLikelyVisionModelName(model));
   const visionModels = installedOllamaModels.filter((model) => isLikelyVisionModelName(model));
 
@@ -77,10 +87,17 @@ export async function getFullPrivacyStatus(): Promise<FullPrivacyStatus> {
     installedOllamaModels[0] ||
     "";
 
+  const localNativeReady = localNativeManager.isReady();
+  const localNativeModelReady = !!localNativeStatus.selectedModel?.isDownloaded;
+
   const status: FullPrivacyStatus = {
     enabled: creds.getAirGapMode(),
-    localWhisperReady: whisperStatus.hasBinary && whisperValidation.ok,
-    localWhisperModelReady: whisperStatus.hasModel,
+    activeSttProvider: "local-native",
+    localNativeReady,
+    localNativeModelReady,
+    localSttReady: localNativeReady,
+    localSttModelReady: localNativeModelReady,
+    localSttDownloading: localNativeStatus.isDownloading,
     ollamaReachable,
     localTextModelReady: textModels.length > 0,
     localVisionModelReady: visionModels.length > 0,
@@ -88,11 +105,11 @@ export async function getFullPrivacyStatus(): Promise<FullPrivacyStatus> {
     errors: [],
   };
 
-  if (!status.localWhisperReady) {
-    status.errors.push("missing_whisper_runtime");
+  if (!status.localSttReady) {
+    status.errors.push("missing_local_stt_runtime");
   }
-  if (!status.localWhisperModelReady) {
-    status.errors.push("missing_whisper_model");
+  if (!status.localSttModelReady) {
+    status.errors.push("missing_local_stt_model");
   }
   if (!status.ollamaReachable) {
     status.errors.push("ollama_unreachable");

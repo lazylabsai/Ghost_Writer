@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import {
-    X, Mic, Speaker, Monitor, Keyboard, User, LifeBuoy, LogOut, Upload,
+    X, Mic, Speaker, Monitor, Keyboard, User, LifeBuoy, LogOut,
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
     Camera, RotateCcw, Eye, Layout, MessageSquare, Crop,
     ChevronDown, Check, BadgeCheck, Power, Palette, Calendar, Ghost, Sun, Moon, RefreshCw, Info, Globe, FlaskConical, Terminal, Settings, Activity, ExternalLink, FileText, Cpu, Loader2, Download, Briefcase, ClipboardList, Minus
@@ -13,9 +13,10 @@ import { AIModelsSettings } from './settings/AIModelsSettings';
 import { GeneralSettings } from './settings/GeneralSettings';
 import { SessionSettings } from './settings/SessionSettings';
 import { RemoteSyncSection } from './settings/RemoteSyncSection';
+import { LocalNativeSttPanel } from './settings/LocalNativeSttPanel';
 import { motion, AnimatePresence } from 'framer-motion';
-import { WebAudioFallback } from '../lib/audio/WebAudioFallback';
 import { APP_VERSION } from '../lib/appVersion';
+import type { VoiceEnrollmentProfile } from '../../shared/meetingTypes';
 
 interface CustomSelectProps {
     label: string;
@@ -403,56 +404,18 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     const [selectedOutput, setSelectedOutput] = useState('');
     const [micLevel, setMicLevel] = useState(0);
     const [useLegacyAudio, setUseLegacyAudio] = useState(false);
+    const [diarizationModelStatus, setDiarizationModelStatus] = useState<any>(null);
+    const [voiceProfile, setVoiceProfile] = useState<VoiceEnrollmentProfile | null>(null);
+    const [voiceSampleCount, setVoiceSampleCount] = useState(0);
+    const [voiceSetupBusy, setVoiceSetupBusy] = useState(false);
+    const [voiceSetupError, setVoiceSetupError] = useState('');
 
     // STT Provider settings
-    const [sttProvider, setSttProvider] = useState<'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper'>('google');
+    const [sttProvider, setSttProvider] = useState<'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-native'>('deepgram');
     const [groqSttModel, setGroqSttModel] = useState('whisper-large-v3-turbo');
-    const [whisperStatus, setWhisperStatus] = useState<{ hasBinary: boolean; hasModel: boolean; hasOperationalServer?: boolean; hasCUDASupport?: boolean; isMacOS?: boolean; platform?: string; isDownloading: boolean; selectedModel: string; progress?: number; installedModels?: Record<string, boolean>; downloadingModel?: string | null; customBinaryPath?: string; customModelPath?: string } | null>(null);
-    const [pendingWhisperModel, setPendingWhisperModel] = useState<string | null>(null);
-    const [whisperApplied, setWhisperApplied] = useState(false);
-
-    // Poll Whisper Status
-    useEffect(() => {
-        let interval: NodeJS.Timeout;
-        const checkStatus = async () => {
-            if (window.electronAPI?.getWhisperStatus) {
-                const status = await window.electronAPI.getWhisperStatus();
-                setWhisperStatus(status);
-            }
-        };
-
-        if (sttProvider === 'local-whisper' || (whisperStatus && whisperStatus.isDownloading)) {
-            checkStatus(); // Initial check
-            interval = setInterval(checkStatus, 1000); // Poll every second
-        }
-
-        return () => {
-            if (interval) clearInterval(interval);
-        };
-    }, [sttProvider, whisperStatus?.isDownloading]);
-
-    // Listen for real-time download progress events
-    useEffect(() => {
-        // @ts-ignore
-        const removeListener = window.electronAPI?.onWhisperDownloadProgress?.((data: { model: string; progress: number }) => {
-            setWhisperStatus(prev => prev ? {
-                ...prev,
-                isDownloading: data.progress < 100,
-                downloadingModel: data.progress < 100 ? data.model : null,
-                progress: data.progress,
-            } : null);
-
-            // Refresh full status when download completes
-            if (data.progress >= 100) {
-                setTimeout(async () => {
-                    // @ts-ignore
-                    const status = await window.electronAPI?.getWhisperStatus?.();
-                    if (status) setWhisperStatus(status);
-                }, 500);
-            }
-        });
-        return () => removeListener?.();
-    }, []);
+    const [localSttChunkIntervalMs, setLocalSttChunkIntervalMs] = useState(1500);
+    const [localSttChunkBounds, setLocalSttChunkBounds] = useState({ minMs: 800, maxMs: 3000, defaultMs: 1500 });
+    const [savingChunkInterval, setSavingChunkInterval] = useState(false);
 
     const [sttGroqKey, setSttGroqKey] = useState('');
     const [sttOpenaiKey, setSttOpenaiKey] = useState('');
@@ -465,7 +428,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     const [sttTestError, setSttTestError] = useState('');
     const [sttSaving, setSttSaving] = useState(false);
     const [sttSaved, setSttSaved] = useState(false);
-    const [googleServiceAccountPath, setGoogleServiceAccountPath] = useState<string | null>(null);
     const [hasStoredSttGroqKey, setHasStoredSttGroqKey] = useState(false);
     const [hasStoredSttOpenaiKey, setHasStoredSttOpenaiKey] = useState(false);
     const [hasStoredDeepgramKey, setHasStoredDeepgramKey] = useState(false);
@@ -495,9 +457,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                 // @ts-ignore
                 const creds = await window.electronAPI?.getStoredCredentials?.();
                 if (creds) {
-                    setSttProvider((creds.sttProvider || 'google') as typeof sttProvider);
+                    setSttProvider((creds.sttProvider || 'deepgram') as typeof sttProvider);
                     if ((creds as any).groqSttModel) setGroqSttModel((creds as any).groqSttModel);
-                    setGoogleServiceAccountPath(creds.googleServiceAccountPath);
                     setHasStoredSttGroqKey(creds.hasSttGroqKey);
                     setHasStoredSttOpenaiKey(creds.hasSttOpenaiKey);
                     setHasStoredDeepgramKey(creds.hasDeepgramKey);
@@ -513,7 +474,109 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
         if (isOpen) loadSttSettings();
     }, [isOpen]);
 
-    const handleSttProviderChange = async (provider: 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson') => {
+    useEffect(() => {
+        if (!isOpen || activeTab !== 'audio') return;
+        Promise.all([
+            window.electronAPI.getDiarizationModelStatus(),
+            window.electronAPI.getVoiceEnrollmentProfile(),
+        ]).then(([modelStatus, profile]) => {
+            setDiarizationModelStatus(modelStatus);
+            setVoiceProfile(profile);
+        }).catch((error) => {
+            setVoiceSetupError(error instanceof Error ? error.message : String(error));
+        });
+    }, [isOpen, activeTab]);
+
+    const downloadSpeakerModels = async () => {
+        setVoiceSetupBusy(true);
+        setVoiceSetupError('');
+        try {
+            const result = await window.electronAPI.downloadDiarizationModel();
+            if (!result.success) throw new Error(result.error || 'Model download failed.');
+            setDiarizationModelStatus(result.status);
+        } catch (error) {
+            setVoiceSetupError(error instanceof Error ? error.message : String(error));
+        } finally {
+            setVoiceSetupBusy(false);
+        }
+    };
+
+    const recordVoiceSample = async () => {
+        setVoiceSetupBusy(true);
+        setVoiceSetupError('');
+        try {
+            const result = await window.electronAPI.captureVoiceEnrollmentSample(selectedInput || undefined, 8_000);
+            if (!result.success) throw new Error(result.error || 'Voice sample failed.');
+            setVoiceSampleCount(result.sampleCount || 0);
+        } catch (error) {
+            setVoiceSetupError(error instanceof Error ? error.message : String(error));
+        } finally {
+            setVoiceSetupBusy(false);
+        }
+    };
+
+    const completeVoiceEnrollment = async () => {
+        setVoiceSetupBusy(true);
+        setVoiceSetupError('');
+        try {
+            const result = await window.electronAPI.completeVoiceEnrollment('My voice');
+            if (!result.success || !result.profile) throw new Error(result.error || 'Voice enrollment failed.');
+            setVoiceProfile(result.profile);
+            setVoiceSampleCount(0);
+        } catch (error) {
+            setVoiceSetupError(error instanceof Error ? error.message : String(error));
+        } finally {
+            setVoiceSetupBusy(false);
+        }
+    };
+
+    const resetVoiceEnrollment = async () => {
+        await window.electronAPI.resetVoiceEnrollment();
+        setVoiceProfile(null);
+        setVoiceSampleCount(0);
+        setVoiceSetupError('');
+    };
+
+    useEffect(() => {
+        const loadChunkInterval = async () => {
+            try {
+                const config = await window.electronAPI?.getLocalSttChunkInterval?.();
+                if (config) {
+                    setLocalSttChunkIntervalMs(config.intervalMs);
+                    setLocalSttChunkBounds({
+                        minMs: config.minMs,
+                        maxMs: config.maxMs,
+                        defaultMs: config.defaultMs,
+                    });
+                }
+            } catch (e) {
+                console.error('Failed to load local STT chunk interval:', e);
+            }
+        };
+        if (isOpen && sttProvider === 'local-native') {
+            loadChunkInterval();
+        }
+    }, [isOpen, sttProvider]);
+
+    const handleLocalSttChunkIntervalChange = async (nextValue: number) => {
+        setLocalSttChunkIntervalMs(nextValue);
+    };
+
+    const commitLocalSttChunkInterval = async () => {
+        setSavingChunkInterval(true);
+        try {
+            const result = await window.electronAPI?.setLocalSttChunkInterval?.(localSttChunkIntervalMs);
+            if (result?.intervalMs) {
+                setLocalSttChunkIntervalMs(result.intervalMs);
+            }
+        } catch (e) {
+            console.error('Failed to save local STT chunk interval:', e);
+        } finally {
+            setSavingChunkInterval(false);
+        }
+    };
+
+    const handleSttProviderChange = async (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-native') => {
         setSttProvider(provider);
         setIsSttDropdownOpen(false);
         setSttTestStatus('idle');
@@ -566,7 +629,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     };
 
     const handleTestSttConnection = async () => {
-        if (sttProvider === 'google') return;
+        if (sttProvider === 'local-native') return;
         const keyMap: Record<string, string> = {
             groq: sttGroqKey, openai: sttOpenaiKey, deepgram: sttDeepgramKey,
             elevenlabs: sttElevenLabsKey, azure: sttAzureKey, ibmwatson: sttIbmKey,
@@ -600,7 +663,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
         }
     };
 
-
     const [calendarStatus, setCalendarStatus] = useState<{ connected: boolean; email?: string }>({ connected: false });
     const [isCalendarsLoading, setIsCalendarsLoading] = useState(false);
 
@@ -611,9 +673,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     const streamRef = React.useRef<MediaStream | null>(null);
 
     // Load stored credentials on mount
-
-
-
 
     const handleCheckForUpdates = async () => {
         if (updateStatus === 'checking') return;
@@ -750,8 +809,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                 window.electronAPI?.stopAudioTest?.();
                 setMicLevel(0);
             };
-        } else {
-            setMicLevel(0);
         }
     }, [isOpen, activeTab, selectedInput]);
 
@@ -1238,7 +1295,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
 
                                 {activeTab === 'audio' && (
                                     <div className="space-y-6 animated fadeIn">
-                                        {/* ── Native Module Status ── */}
+                                        {/* Native Module Status */}
                                         <div className="bg-bg-card rounded-xl border border-border-subtle p-4 space-y-3">
                                             <div className="flex items-center justify-between">
                                                 <div className="flex items-center gap-3">
@@ -1253,25 +1310,14 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                     </div>
                                                 </div>
                                                 {audioFallbackActive && (
-                                                    <button
-                                                        onClick={async () => {
-                                                            try {
-                                                                await WebAudioFallback.getInstance().startSystemCapture();
-                                                                // Also start mic just in case
-                                                                await WebAudioFallback.getInstance().startMicCapture();
-                                                            } catch (e) {
-                                                                console.error('[Settings] Fallback activation failed:', e);
-                                                            }
-                                                        }}
-                                                        className="px-3 py-1.5 bg-accent-primary hover:bg-accent-secondary text-bg-primary text-[11px] font-bold rounded-lg transition-all"
-                                                    >
-                                                        Activate Fallback UI
-                                                    </button>
+                                                    <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-500 text-[10px] font-bold uppercase tracking-wide">
+                                                        Automatic
+                                                    </span>
                                                 )}
                                             </div>
                                         </div>
 
-                                        {/* ── GPU Information ── */}
+                                        {/* GPU Information */}
                                         <div className="bg-bg-card rounded-xl border border-border-subtle p-4 space-y-3">
                                             <div className="flex items-center gap-3">
                                                 <div className={`p-2 rounded-lg ${gpuInfo?.isNvidia ? 'bg-emerald-500/10 text-emerald-500' : 'bg-amber-500/10 text-amber-500'}`}>
@@ -1293,7 +1339,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                             </div>
                                         </div>
 
-                                        {/* ── Speech Provider Section ── */}
+                                        {/* Speech Provider Section */}
                                         <div>
                                             <h3 className="text-lg font-bold text-text-primary mb-1">Speech Provider</h3>
                                             <p className="text-xs text-text-secondary mb-5">Choose the engine that transcribes audio to text.</p>
@@ -1306,8 +1352,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                             value={sttProvider}
                                                             onChange={(val) => handleSttProviderChange(val as any)}
                                                             options={[
-                                                                { id: 'local-whisper', label: 'Local Whisper', badge: 'Private', desc: 'Runs locally on your device (Free)', color: 'emerald', icon: <Cpu size={14} /> },
-                                                                { id: 'google', label: 'Google Cloud', badge: 'Default', desc: 'gRPC streaming via Service Account', color: 'blue', icon: <Mic size={14} /> },
+                                                                { id: 'local-native', label: 'Local Native', badge: 'Private', desc: 'Unified native local models (Free)', color: 'emerald', icon: <Cpu size={14} /> },
                                                                 { id: 'groq', label: 'Groq Whisper', badge: 'Fast', desc: 'Ultra-fast REST transcription', color: 'orange', icon: <Mic size={14} /> },
                                                                 { id: 'openai', label: 'OpenAI Whisper', badge: null, desc: 'OpenAI-compatible Whisper API', color: 'green', icon: <Mic size={14} /> },
                                                                 { id: 'deepgram', label: 'Deepgram Nova-3', badge: 'Accurate', desc: 'High-accuracy streaming transcription', color: 'purple', icon: <Mic size={14} /> },
@@ -1319,338 +1364,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                     </div>
                                                 </div>
 
-                                                {/* Local Whisper Settings */}
-                                                {sttProvider === 'local-whisper' && (
-                                                    <div className="bg-[var(--bg-card-alpha)] backdrop-blur-xl rounded-xl border border-border-subtle p-4 relative" style={{ zIndex: 80 }}>
-                                                        {/* GPU Hardware Detection Card */}
-                                                        <div className={`rounded-lg p-3 mb-4 border ${gpuInfo?.isNvidia ? 'bg-emerald-500/5 border-emerald-500/20' : 'bg-orange-500/5 border-orange-500/20'}`}>
-                                                            <div className="flex items-center gap-3 mb-2">
-                                                                <div className={`p-2 rounded-lg ${gpuInfo?.isNvidia || whisperStatus?.isMacOS ? 'bg-emerald-500/10 text-emerald-400' : 'bg-orange-500/10 text-orange-400'}`}>
-                                                                    <Monitor size={16} />
-                                                                </div>
-                                                                <div className="flex-1">
-                                                                    <h4 className="text-sm font-semibold text-text-primary">{gpuInfo?.name || (whisperStatus?.isMacOS ? 'Apple Silicon' : 'Detecting GPU...')}</h4>
-                                                                    <p className="text-[10px] text-text-tertiary">
-                                                                        {whisperStatus?.isMacOS
-                                                                            ? 'Apple Silicon \u2022 Metal GPU Acceleration'
-                                                                            : gpuInfo?.isNvidia
-                                                                                ? `${gpuInfo.vramGB}GB VRAM \u2022 NVIDIA CUDA Capable`
-                                                                                : 'CPU Mode \u2014 No NVIDIA GPU detected'}
-                                                                    </p>
-                                                                </div>
-                                                                {(gpuInfo?.isNvidia || whisperStatus?.isMacOS) && (
-                                                                    <div className={`px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider border ${whisperStatus?.hasCUDASupport
-                                                                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                                                        : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                                                                        }`}>
-                                                                        {whisperStatus?.hasCUDASupport ? (whisperStatus?.isMacOS ? 'Metal Active' : 'GPU Active') : 'GPU Ready'}
-                                                                    </div>
-                                                                )}
-                                                            </div>
-
-                                                            {/* Dependency Checklist */}
-                                                            <div className="grid grid-cols-3 gap-2 mt-2">
-                                                                <div className="flex items-center gap-1.5">
-                                                                    {(whisperStatus?.hasOperationalServer ?? whisperStatus?.hasBinary)
-                                                                        ? <Check size={10} className="text-emerald-400" strokeWidth={3} />
-                                                                        : <X size={10} className="text-red-400" strokeWidth={3} />}
-                                                                    <span className="text-[10px] text-text-secondary">Engine</span>
-                                                                </div>
-                                                                {(gpuInfo?.isNvidia || whisperStatus?.isMacOS) && (
-                                                                    <div className="flex items-center gap-1.5">
-                                                                        {whisperStatus?.hasCUDASupport
-                                                                            ? <Check size={10} className="text-emerald-400" strokeWidth={3} />
-                                                                            : <X size={10} className="text-amber-400" strokeWidth={3} />}
-                                                                        <span className="text-[10px] text-text-secondary">{whisperStatus?.isMacOS ? 'Metal' : 'CUDA'}</span>
-                                                                    </div>
-                                                                )}
-                                                                <div className="flex items-center gap-1.5">
-                                                                    {whisperStatus?.hasModel
-                                                                        ? <Check size={10} className="text-emerald-400" strokeWidth={3} />
-                                                                        : <X size={10} className="text-red-400" strokeWidth={3} />}
-                                                                    <span className="text-[10px] text-text-secondary">Model</span>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* Status Header */}
-                                                        <div className="flex items-start justify-between mb-4">
-                                                            <div>
-                                                                <label className="text-xs font-medium text-text-secondary block mb-1">Local Whisper Status</label>
-                                                                <div className="flex items-center gap-2">
-                                                                    <div className={`w-2 h-2 rounded-full ${(whisperStatus?.hasOperationalServer ?? whisperStatus?.hasBinary) && whisperStatus?.hasModel ? 'bg-green-500' : 'bg-amber-500'}`} />
-                                                                    <span className="text-sm font-medium text-text-primary">
-                                                                        {whisperStatus?.isDownloading
-                                                                            ? (whisperStatus.downloadingModel === 'binary' || whisperStatus.downloadingModel === 'binary-cuda'
-                                                                                ? (whisperStatus?.isMacOS ? 'Building Metal Engine...' : `Downloading ${gpuInfo?.isNvidia ? 'CUDA' : 'CPU'} Engine...`)
-                                                                                : `Downloading ${whisperStatus.downloadingModel || 'model'}...`)
-                                                                            : (whisperStatus?.hasOperationalServer ?? whisperStatus?.hasBinary) && whisperStatus?.hasModel
-                                                                                ? (whisperStatus?.hasCUDASupport ? (whisperStatus?.isMacOS ? '\u2705 Ready (Metal Accelerated)' : '\u2705 Ready (GPU Accelerated)') : '\u2705 Ready')
-                                                                                : 'Setup required'}
-                                                                    </span>
-                                                                </div>
-                                                            </div>
-                                                            {whisperStatus?.isDownloading && (
-                                                                <div className="flex items-center gap-2">
-                                                                    <span className="text-[10px] font-bold text-accent-primary animate-pulse">
-                                                                        {whisperStatus.progress && whisperStatus.progress > 0
-                                                                            ? `${whisperStatus.progress}%`
-                                                                            : 'Initializing...'}
-                                                                    </span>
-                                                                    <Loader2 size={16} className="animate-spin text-accent-primary" />
-                                                                </div>
-                                                            )}
-                                                        </div>
-
-                                                        {/* One-Click Setup Banner */}
-                                                        {!whisperStatus?.isDownloading && (!(whisperStatus?.hasOperationalServer ?? whisperStatus?.hasBinary) || !whisperStatus?.hasModel || ((gpuInfo?.isNvidia || whisperStatus?.isMacOS) && !whisperStatus?.hasCUDASupport)) && (
-                                                            <div className={`rounded-lg p-3 mb-4 border ${'bg-accent-primary/5 border-accent-primary/20'}`}>
-                                                                <div className="flex items-start gap-3">
-                                                                    <div className="p-2 rounded-lg bg-accent-primary/10 text-accent-primary">
-                                                                        <Download size={16} />
-                                                                    </div>
-                                                                    <div className="flex-1">
-                                                                        <h4 className="text-sm font-medium text-text-primary mb-1">
-                                                                            {whisperStatus?.isMacOS
-                                                                                ? 'Setup for macOS'
-                                                                                : gpuInfo?.isNvidia && (whisperStatus?.hasOperationalServer ?? whisperStatus?.hasBinary) && !whisperStatus?.hasCUDASupport
-                                                                                    ? 'GPU Acceleration Available'
-                                                                                    : 'Setup Required'}
-                                                                        </h4>
-                                                                        <p className="text-xs text-text-secondary mb-3">
-                                                                            {whisperStatus?.isMacOS
-                                                                                ? `Will download and compile whisper.cpp with Metal GPU acceleration for Apple Silicon. This takes 1-2 minutes (requires Xcode Command Line Tools).`
-                                                                                : gpuInfo?.isNvidia && (whisperStatus?.hasOperationalServer ?? whisperStatus?.hasBinary) && !whisperStatus?.hasCUDASupport
-                                                                                    ? `Your ${gpuInfo.name} (${gpuInfo.vramGB}GB) is ready! Download CUDA-enabled engine (~460MB) for 10x faster transcription.`
-                                                                                    : gpuInfo?.isNvidia
-                                                                                        ? `Will download CUDA-enabled engine (~460MB) + ${whisperStatus?.selectedModel || 'small'} model for your ${gpuInfo.name}.`
-                                                                                        : `Will download the Whisper engine (~4MB) and ${whisperStatus?.selectedModel || 'small'} model to run locally on CPU.`}
-                                                                        </p>
-                                                                        <button
-                                                                            // @ts-ignore
-                                                                            onClick={() => window.electronAPI?.setupWhisper?.(whisperStatus?.selectedModel)}
-                                                                            className="px-4 py-2 bg-accent-primary hover:bg-accent-secondary text-bg-primary text-xs font-bold rounded-lg transition-all flex items-center gap-2 shadow-lg shadow-accent-primary/20 active:scale-95"
-                                                                        >
-                                                                            <Download size={14} />
-                                                                            {whisperStatus?.isMacOS
-                                                                                ? 'Build & Setup Everything'
-                                                                                : gpuInfo?.isNvidia && (whisperStatus?.hasOperationalServer ?? whisperStatus?.hasBinary) && !whisperStatus?.hasCUDASupport
-                                                                                    ? 'Download CUDA Engine'
-                                                                                    : 'Download & Setup Everything'}
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        )}
-
-                                                        {/* Model Selection */}
-                                                        <div className="mb-4">
-                                                            <label className="text-xs font-medium text-text-secondary mb-2 block">Whisper Model</label>
-                                                            <div className="grid grid-cols-2 gap-2">
-                                                                {[
-                                                                    { id: 'tiny', label: 'Tiny', size: '~75MB', desc: 'Fastest' },
-                                                                    { id: 'base', label: 'Base', size: '~142MB', desc: 'Fast' },
-                                                                    { id: 'small', label: 'Small', size: '~466MB', desc: 'Balanced' },
-                                                                    { id: 'medium', label: 'Medium', size: '~1.5GB', desc: 'Accurate' },
-                                                                    { id: 'large-v3-turbo', label: 'Large v3 Turbo', size: '~1.6GB', desc: 'Pro Performance' },
-                                                                ].map((m) => {
-                                                                    const isSelected = (pendingWhisperModel || whisperStatus?.selectedModel) === m.id;
-                                                                    const isInstalled = whisperStatus?.installedModels?.[m.id] ?? false;
-                                                                    const isDownloading = whisperStatus?.downloadingModel === m.id;
-                                                                    const downloadProgress = isDownloading ? (whisperStatus?.progress || 0) : 0;
-
-                                                                    return (
-                                                                        <button
-                                                                            key={m.id}
-                                                                            onClick={() => {
-                                                                                if (isDownloading) return;
-                                                                                if (isInstalled) {
-                                                                                    setPendingWhisperModel(m.id);
-                                                                                }
-                                                                            }}
-                                                                            className={`relative rounded-lg p-2 text-left border transition-all overflow-hidden ${isSelected
-                                                                                ? 'bg-emerald-500/10 border-emerald-500/50'
-                                                                                : isInstalled
-                                                                                    ? 'bg-bg-input border-transparent hover:bg-bg-elevated'
-                                                                                    : 'bg-bg-input border-transparent opacity-80 hover:opacity-100'
-                                                                                }`}
-                                                                        >
-                                                                            {/* Download progress bar overlay */}
-                                                                            {isDownloading && (
-                                                                                <div
-                                                                                    className="absolute bottom-0 left-0 h-1 bg-accent-primary transition-all duration-300 ease-out"
-                                                                                    style={{ width: `${downloadProgress}%` }}
-                                                                                />
-                                                                            )}
-                                                                            <div className="flex items-center justify-between mb-0.5">
-                                                                                <span className={`text-xs font-semibold ${isSelected ? 'text-emerald-400' : 'text-text-primary'}`}>{m.label}</span>
-                                                                                <div className="flex items-center gap-1">
-                                                                                    {isDownloading && (
-                                                                                        <span className="text-[9px] font-bold text-accent-primary animate-pulse">{downloadProgress}%</span>
-                                                                                    )}
-                                                                                    {isInstalled ? (
-                                                                                        isSelected ? <Check size={12} className="text-emerald-400" /> : <Check size={10} className="text-green-500/60" />
-                                                                                    ) : isDownloading ? (
-                                                                                        <Loader2 size={12} className="animate-spin text-accent-primary" />
-                                                                                    ) : (
-                                                                                        <Download
-                                                                                            size={12}
-                                                                                            className="text-text-tertiary hover:text-accent-primary cursor-pointer transition-colors"
-                                                                                            onClick={(e) => {
-                                                                                                e.stopPropagation();
-                                                                                                // @ts-ignore
-                                                                                                window.electronAPI?.downloadWhisperModel?.(m.id).then((res: any) => {
-                                                                                                    if (res?.status) setWhisperStatus(res.status);
-                                                                                                });
-                                                                                            }}
-                                                                                        />
-                                                                                    )}
-                                                                                </div>
-                                                                            </div>
-                                                                            <div className="flex items-center justify-between text-[10px]">
-                                                                                <span className="text-text-tertiary">
-                                                                                    {isDownloading ? 'Downloading...' : isInstalled ? m.desc : 'Not installed'}
-                                                                                </span>
-                                                                                <span className="text-text-tertiary opacity-70">{m.size}</span>
-                                                                            </div>
-                                                                        </button>
-                                                                    );
-                                                                })}
-                                                            </div>
-
-                                                            {/* Pending changes / Apply button */}
-                                                            {pendingWhisperModel && pendingWhisperModel !== whisperStatus?.selectedModel && (
-                                                                <div className="mt-4 flex items-center justify-between bg-bg-input/50 p-3 rounded-lg border border-emerald-500/20 animated slideInUp">
-                                                                    <div className="flex items-center gap-2">
-                                                                        <Info size={14} className="text-emerald-400" />
-                                                                        <span className="text-xs text-text-secondary">
-                                                                            {whisperStatus?.installedModels?.[pendingWhisperModel] ? 'Changes pending...' : 'Model not downloaded'}
-                                                                        </span>
-                                                                    </div>
-                                                                    <button
-                                                                        onClick={async () => {
-                                                                            if (!pendingWhisperModel) return;
-                                                                            const isModelInstalled = whisperStatus?.installedModels?.[pendingWhisperModel];
-
-                                                                            if (!isModelInstalled) {
-                                                                                // @ts-ignore
-                                                                                const dlRes = await window.electronAPI?.downloadWhisperModel?.(pendingWhisperModel);
-                                                                                if (dlRes?.status) setWhisperStatus(dlRes.status);
-                                                                                if (!dlRes?.success) return;
-                                                                            }
-
-                                                                            setWhisperStatus(prev => prev ? { ...prev, selectedModel: pendingWhisperModel } : null);
-                                                                            // @ts-ignore
-                                                                            const res = await window.electronAPI?.setLocalWhisperModel(pendingWhisperModel);
-                                                                            if (res?.status) {
-                                                                                setWhisperStatus(res.status);
-                                                                                if (res.status.hasBinary && res.status.hasModel) {
-                                                                                    setPendingWhisperModel(null);
-                                                                                    setWhisperApplied(true);
-                                                                                    setTimeout(() => setWhisperApplied(false), 3000);
-                                                                                }
-                                                                            } else {
-                                                                                setPendingWhisperModel(null);
-                                                                                setWhisperApplied(true);
-                                                                                setTimeout(() => setWhisperApplied(false), 3000);
-                                                                            }
-                                                                        }}
-                                                                        disabled={whisperStatus?.isDownloading}
-                                                                        className={`px-4 py-1.5 text-bg-primary text-xs font-bold rounded-lg transition-all shadow-lg active:scale-95 flex items-center gap-2 ${whisperStatus?.installedModels?.[pendingWhisperModel]
-                                                                            ? 'bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/20'
-                                                                            : 'bg-accent-primary hover:bg-accent-secondary shadow-accent-primary/20'
-                                                                            } ${whisperStatus?.isDownloading ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                                                    >
-                                                                        {whisperStatus?.installedModels?.[pendingWhisperModel] ? (
-                                                                            'Apply Changes'
-                                                                        ) : (
-                                                                            <><Download size={12} /> Download & Apply</>
-                                                                        )}
-                                                                    </button>
-                                                                </div>
-                                                            )}
-
-                                                            {whisperApplied && (
-                                                                <div className="mt-3 flex items-center gap-2 px-1 text-emerald-400 animated fadeIn">
-                                                                    <Check size={14} strokeWidth={3} />
-                                                                    <span className="text-xs font-bold">Whisper model applied successfully!</span>
-                                                                </div>
-                                                            )}
-                                                        </div>
-
-                                                        <div className="grid grid-cols-2 gap-2 mt-2">
-                                                            <div className="bg-bg-input rounded-lg p-2.5 border border-border-subtle">
-                                                                <span className="text-[10px] text-text-tertiary uppercase tracking-wider font-bold block mb-0.5">Engine</span>
-                                                                <div className="flex items-center justify-between">
-                                                                    <span className="text-xs font-medium text-text-primary">
-                                                                        {gpuInfo?.isNvidia && whisperStatus?.hasCUDASupport ? 'whisper.cpp (CUDA)' : 'whisper.cpp'}
-                                                                    </span>
-                                                                    {whisperStatus?.hasBinary ? <Check size={12} className="text-green-500" /> : <X size={12} className="text-red-400" />}
-                                                                </div>
-                                                            </div>
-                                                            <div className="bg-bg-input rounded-lg p-2.5 border border-border-subtle">
-                                                                <span className="text-[10px] text-text-tertiary uppercase tracking-wider font-bold block mb-0.5">Model</span>
-                                                                <div className="flex items-center justify-between">
-                                                                    <span className="text-xs font-medium text-text-primary">{whisperStatus?.selectedModel || 'Unknown'}</span>
-                                                                    {whisperStatus?.hasModel ? <Check size={12} className="text-green-500" /> : <X size={12} className="text-red-400" />}
-                                                                </div>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* Manual Path Overrides */}
-                                                        <div className="mt-4 pt-4 border-t border-border-subtle space-y-3">
-                                                            <h4 className="text-xs font-bold text-text-primary">Advanced: Manual Paths</h4>
-                                                            <div className="space-y-2">
-                                                                {/* Binary Path */}
-                                                                <div>
-                                                                    <label className="text-[10px] text-text-secondary uppercase tracking-wider font-bold block mb-1">Whisper Binary (main.exe / main)</label>
-                                                                    <div className="flex gap-2">
-                                                                        <div className="flex-1 bg-bg-input border border-border-subtle rounded-lg px-2 py-1.5 text-xs text-text-secondary font-mono truncate">
-                                                                            {whisperStatus?.customBinaryPath || "Default (Managed)"}
-                                                                        </div>
-                                                                        <button
-                                                                            onClick={async () => {
-                                                                                // @ts-ignore
-                                                                                const path = await window.electronAPI?.selectLocalFile("Select Whisper Binary", [{ name: 'Executables', extensions: ['exe', ''] }]);
-                                                                                if (path) {
-                                                                                    // @ts-ignore
-                                                                                    const res = await window.electronAPI?.setLocalWhisperPaths(path, undefined);
-                                                                                    if (res?.status) setWhisperStatus(res.status);
-                                                                                }
-                                                                            }}
-                                                                            className="px-2 py-1 bg-bg-input hover:bg-bg-elevated border border-border-subtle rounded-lg text-xs font-medium text-text-primary transition-colors"
-                                                                        >
-                                                                            Change
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-
-                                                                {/* Model Path */}
-                                                                <div>
-                                                                    <label className="text-[10px] text-text-secondary uppercase tracking-wider font-bold block mb-1">Model File (.bin)</label>
-                                                                    <div className="flex gap-2">
-                                                                        <div className="flex-1 bg-bg-input border border-border-subtle rounded-lg px-2 py-1.5 text-xs text-text-secondary font-mono truncate">
-                                                                            {whisperStatus?.customModelPath || "Default (Managed)"}
-                                                                        </div>
-                                                                        <button
-                                                                            onClick={async () => {
-                                                                                // @ts-ignore
-                                                                                const path = await window.electronAPI?.selectLocalFile("Select Whisper Model", [{ name: 'Bin Files', extensions: ['bin'] }]);
-                                                                                if (path) {
-                                                                                    // @ts-ignore
-                                                                                    const res = await window.electronAPI?.setLocalWhisperPaths(undefined, path);
-                                                                                    if (res?.status) setWhisperStatus(res.status);
-                                                                                }
-                                                                            }}
-                                                                            className="px-2 py-1 bg-bg-input hover:bg-bg-elevated border border-border-subtle rounded-lg text-xs font-medium text-text-primary transition-colors"
-                                                                        >
-                                                                            Change
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    </div>
+                                                {sttProvider === 'local-native' && (
+                                                    <LocalNativeSttPanel />
                                                 )}
 
                                                 {/* Groq Model Selector */}
@@ -1687,37 +1402,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                     </div>
                                                 )}
 
-                                                {/* Google Cloud Service Account */}
-                                                {sttProvider === 'google' && (
-                                                    <div className="bg-bg-card rounded-xl border border-border-subtle p-4 relative" style={{ zIndex: 70 }}>
-                                                        <label className="text-xs font-medium text-text-secondary mb-2 block">Service Account JSON</label>
-                                                        <div className="flex gap-2">
-                                                            <div className="flex-1 bg-bg-input border border-border-subtle rounded-lg px-3 py-2 text-xs text-text-secondary font-mono truncate">
-                                                                {googleServiceAccountPath
-                                                                    ? <span className="text-text-primary">{googleServiceAccountPath.split('/').pop()}</span>
-                                                                    : <span className="text-text-tertiary italic">No file selected</span>}
-                                                            </div>
-                                                            <button
-                                                                onClick={async () => {
-                                                                    // @ts-ignore
-                                                                    const result = await window.electronAPI?.selectServiceAccount?.();
-                                                                    if (result?.success && result.path) {
-                                                                        setGoogleServiceAccountPath(result.path);
-                                                                    }
-                                                                }}
-                                                                className="px-3 py-2 bg-bg-input hover:bg-bg-elevated border border-border-subtle rounded-lg text-xs font-medium text-text-primary transition-colors flex items-center gap-2"
-                                                            >
-                                                                <Upload size={14} /> Select File
-                                                            </button>
-                                                        </div>
-                                                        <p className="text-[10px] text-text-tertiary mt-2">
-                                                            Required for Google Cloud Speech-to-Text.
-                                                        </p>
-                                                    </div>
-                                                )}
-
-                                                {/* API Key Input (non-Google providers) */}
-                                                {sttProvider !== 'google' && sttProvider !== 'local-whisper' && (
+                                                {/* API Key Input (cloud providers) */}
+                                                {sttProvider !== 'local-native' && (
                                                     <div className="bg-bg-card rounded-xl border border-border-subtle p-4 space-y-3 relative" style={{ zIndex: 70 }}>
                                                         <label className="text-xs font-medium text-text-secondary block">
                                                             {sttProvider === 'groq' ? 'Groq' : sttProvider === 'openai' ? 'OpenAI' : sttProvider === 'elevenlabs' ? 'ElevenLabs' : sttProvider === 'azure' ? 'Azure' : sttProvider === 'ibmwatson' ? 'IBM Watson' : 'Deepgram'} API Key
@@ -1873,7 +1559,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
 
                                         <div className="h-px bg-border-subtle" />
 
-                                        {/* ── Audio Configuration Section ── */}
+                                        {/* Audio Configuration Section */}
                                         <div>
                                             <h3 className="text-lg font-bold text-text-primary mb-1">Audio Configuration</h3>
                                             <p className="text-xs text-text-secondary mb-5">Manage input and output devices.</p>
@@ -1901,6 +1587,80 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                             style={{ width: `${micLevel}%` }}
                                                         />
                                                     </div>
+                                                </div>
+
+                                                <div className="rounded-2xl border border-border-subtle bg-[var(--bg-card-alpha)] p-4 space-y-3">
+                                                    <div className="flex items-start justify-between gap-3">
+                                                        <div>
+                                                            <h4 className="text-sm font-bold text-text-primary">Another-device room microphone</h4>
+                                                            <p className="mt-1 text-[11px] leading-relaxed text-text-tertiary">
+                                                                Enroll your voice so mixed room audio can label you conservatively. Three clean 8-second samples are required; overlapping or ambiguous speech remains unknown.
+                                                            </p>
+                                                        </div>
+                                                        <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold ${voiceProfile ? 'bg-emerald-500/15 text-emerald-300' : 'bg-orange-500/15 text-orange-300'}`}>
+                                                            {voiceProfile ? 'Enrolled' : 'Not enrolled'}
+                                                        </span>
+                                                    </div>
+
+                                                    {diarizationModelStatus?.state !== 'ready' ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={downloadSpeakerModels}
+                                                            disabled={voiceSetupBusy}
+                                                            className="flex w-full items-center justify-center gap-2 rounded-xl bg-bg-input px-3 py-2 text-xs font-bold text-text-primary hover:bg-bg-elevated disabled:opacity-50"
+                                                        >
+                                                            {voiceSetupBusy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                                                            Download verified speaker models (~47 MB)
+                                                        </button>
+                                                    ) : (
+                                                        <div className="space-y-2">
+                                                            <div className="flex items-center justify-between text-[10px] text-text-tertiary">
+                                                                <span>Verified Sherpa/Pyannote model pack</span>
+                                                                <span className="text-emerald-300">Ready</span>
+                                                            </div>
+                                                            {!voiceProfile && (
+                                                                <div className="grid grid-cols-[1fr_auto] gap-2">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={recordVoiceSample}
+                                                                        disabled={voiceSetupBusy || voiceSampleCount >= 3}
+                                                                        className="flex items-center justify-center gap-2 rounded-xl bg-bg-input px-3 py-2 text-xs font-bold text-text-primary hover:bg-bg-elevated disabled:opacity-50"
+                                                                    >
+                                                                        {voiceSetupBusy ? <Loader2 size={14} className="animate-spin" /> : <Mic size={14} />}
+                                                                        Record sample {Math.min(voiceSampleCount + 1, 3)} of 3
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={completeVoiceEnrollment}
+                                                                        disabled={voiceSetupBusy || voiceSampleCount !== 3}
+                                                                        className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                                                                    >
+                                                                        Enroll
+                                                                    </button>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+
+                                                    {voiceProfile && (
+                                                        <div className="flex items-center justify-between rounded-xl bg-bg-input px-3 py-2">
+                                                            <div>
+                                                                <span className="block text-xs font-bold text-text-primary">{voiceProfile.name}</span>
+                                                                <span className="text-[10px] text-text-tertiary">{Math.round(voiceProfile.sampleDurationMs / 1000)} seconds · encrypted locally</span>
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={resetVoiceEnrollment}
+                                                                className="text-[10px] font-bold text-red-300 hover:text-red-200"
+                                                            >
+                                                                Delete profile
+                                                            </button>
+                                                        </div>
+                                                    )}
+
+                                                    {voiceSetupError && (
+                                                        <p className="rounded-lg bg-red-500/10 px-3 py-2 text-[10px] text-red-300">{voiceSetupError}</p>
+                                                    )}
                                                 </div>
 
                                                 <div className="h-px bg-border-subtle my-2" />
@@ -2048,10 +1808,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                     <h4 className="text-[10px] font-black text-text-tertiary uppercase tracking-[0.2em] mb-3 px-1">Window Management</h4>
                                                     <div className="space-y-2.5">
                                                         {[
-                                                            { label: 'Move Up', key: 'Ctrl/Cmd + ↑', desc: 'Shift the active window upwards' },
-                                                            { label: 'Move Down', key: 'Ctrl/Cmd + ↓', desc: 'Shift the active window downwards' },
-                                                            { label: 'Move Left', key: 'Ctrl/Cmd + ←', desc: 'Shift the active window to the left' },
-                                                            { label: 'Move Right', key: 'Ctrl/Cmd + →', desc: 'Shift the active window to the right' },
+                                                            { label: 'Move Up', key: 'Ctrl/Cmd + Up', desc: 'Shift the active window upwards' },
+                                                            { label: 'Move Down', key: 'Ctrl/Cmd + Down', desc: 'Shift the active window downwards' },
+                                                            { label: 'Move Left', key: 'Ctrl/Cmd + Left', desc: 'Shift the active window to the left' },
+                                                            { label: 'Move Right', key: 'Ctrl/Cmd + Right', desc: 'Shift the active window to the right' },
                                                         ].map((kb, idx) => (
                                                             <div key={idx} className="bg-[var(--bg-card-alpha)] border border-border-subtle rounded-2xl p-4 flex items-center justify-between group hover:bg-bg-elevated transition-all duration-300">
                                                                 <div>

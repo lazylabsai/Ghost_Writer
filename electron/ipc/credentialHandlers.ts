@@ -5,6 +5,10 @@ import { ipcMain, dialog } from "electron";
 import type { AppState } from "../main";
 import { getFullPrivacyStatus } from "../utils/fullPrivacyMode";
 
+function resolveLocalSttProviderForFullPrivacy(_previousSttProvider: string): "local-native" {
+  return "local-native";
+}
+
 let credentialHandlersInitialized = false;
 
 /**
@@ -79,7 +83,7 @@ function mapCurrentModelToSelectionId(appState: AppState): string | undefined {
     case 'deepseek':
       return 'deepseek';
     case 'openrouter':
-      return 'openrouter';
+      return model;
     default:
       return undefined;
   }
@@ -130,13 +134,37 @@ export function registerCredentialHandlers(appState: AppState): void {
     }
   });
 
+  ipcMain.handle("get-ollama-model-catalog", async () => {
+    try {
+      const llmHelper = appState.processingHelper.getLLMHelper();
+      return await llmHelper.getOllamaModelCatalog();
+    } catch (error: any) {
+      console.error("Error getting Ollama model catalog:", error);
+      return [];
+    }
+  });
+
+  ipcMain.handle("get-available-openrouter-models", async () => {
+    try {
+      const llmHelper = appState.processingHelper.getLLMHelper();
+      return await llmHelper.getOpenRouterModels();
+    } catch (error: any) {
+      console.error("Error getting OpenRouter models:", error);
+      return [];
+    }
+  });
+
   ipcMain.handle("switch-to-ollama", async (_, model?: string, url?: string) => {
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
+      const { CredentialsManager } = require('../services/CredentialsManager');
+      if (model && CredentialsManager.getInstance().getAirGapMode() && await llmHelper.isOllamaCloudModel(model)) {
+        return { success: false, error: "Full Privacy Mode blocks Ollama Cloud models. Choose a model marked Local or disable Full Privacy Mode." };
+      }
+
       await llmHelper.switchToOllama(model, url);
       appState.getIntelligenceManager().initializeLLMs();
 
-      const { CredentialsManager } = require('../services/CredentialsManager');
       const resolvedModel = llmHelper.getCurrentModel();
       if (resolvedModel) {
         CredentialsManager.getInstance().setOllamaModel(resolvedModel);
@@ -272,7 +300,8 @@ export function registerCredentialHandlers(appState: AppState): void {
   ipcMain.handle("get-stored-credentials", async () => {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
-      const creds = CredentialsManager.getInstance().getAllCredentials();
+      const manager = CredentialsManager.getInstance();
+      const creds = manager.getAllCredentials();
 
       return {
         hasGeminiKey: !!creds.geminiApiKey,
@@ -283,29 +312,29 @@ export function registerCredentialHandlers(appState: AppState): void {
         hasDeepseekKey: !!creds.deepseekApiKey,
         hasOpenrouterKey: !!creds.openrouterApiKey,
         googleServiceAccountPath: creds.googleServiceAccountPath || null,
-        sttProvider: creds.sttProvider || 'google',
-        groqSttModel: creds.groqSttModel || 'whisper-large-v3-turbo',
-        hasSttGroqKey: !!creds.groqSttApiKey,
-        hasSttOpenaiKey: !!creds.openAiSttApiKey,
-        hasDeepgramKey: !!creds.deepgramApiKey,
-        hasElevenLabsKey: !!creds.elevenLabsApiKey,
-        hasAzureKey: !!creds.azureApiKey,
-        azureRegion: creds.azureRegion || 'eastus',
-        hasIbmWatsonKey: !!creds.ibmWatsonApiKey,
-        ibmWatsonRegion: creds.ibmWatsonRegion || 'us-south',
+        sttProvider: manager.getSttProvider(),
+        groqSttModel: manager.getGroqSttModel(),
+        hasSttGroqKey: !!manager.getGroqSttApiKey(),
+        hasSttOpenaiKey: !!manager.getOpenAiSttApiKey(),
+        hasDeepgramKey: !!manager.getDeepgramApiKey(),
+        hasElevenLabsKey: !!manager.getElevenLabsApiKey(),
+        hasAzureKey: !!manager.getAzureApiKey(),
+        azureRegion: manager.getAzureRegion(),
+        hasIbmWatsonKey: !!manager.getIbmWatsonApiKey(),
+        ibmWatsonRegion: manager.getIbmWatsonRegion(),
         hasResume: !!creds.resumePath,
         hasJobDescription: !!creds.jobDescriptionText,
         airGapMode: !!creds.airGapMode,
         telemetryEnabled: creds.telemetryEnabled ?? false,
       };
     } catch (error: any) {
-      return { 
-        hasGeminiKey: false, hasGroqKey: false, hasOpenaiKey: false, hasClaudeKey: false, 
+      return {
+        hasGeminiKey: false, hasGroqKey: false, hasOpenaiKey: false, hasClaudeKey: false,
         hasNvidiaKey: false, hasDeepseekKey: false, hasOpenrouterKey: false,
-        googleServiceAccountPath: null, sttProvider: 'google', groqSttModel: 'whisper-large-v3-turbo', 
-        hasSttGroqKey: false, hasSttOpenaiKey: false, hasDeepgramKey: false, hasElevenLabsKey: false, 
-        hasAzureKey: false, azureRegion: 'eastus', hasIbmWatsonKey: false, ibmWatsonRegion: 'us-south', 
-        hasResume: false, hasJobDescription: false, airGapMode: false, telemetryEnabled: false 
+        googleServiceAccountPath: null, sttProvider: 'deepgram', groqSttModel: 'whisper-large-v3-turbo',
+        hasSttGroqKey: false, hasSttOpenaiKey: false, hasDeepgramKey: false, hasElevenLabsKey: false,
+        hasAzureKey: false, azureRegion: 'eastus', hasIbmWatsonKey: false, ibmWatsonRegion: 'us-south',
+        hasResume: false, hasJobDescription: false, airGapMode: false, telemetryEnabled: false
       };
     }
   });
@@ -339,16 +368,24 @@ export function registerCredentialHandlers(appState: AppState): void {
       const llmHelper = appState.processingHelper.getLLMHelper();
       const { CredentialsManager } = require('../services/CredentialsManager');
       const creds = CredentialsManager.getInstance();
-      const isLocalOllama = modelId.startsWith('ollama-');
+      const isOllama = modelId.startsWith('ollama-');
+      const ollamaModelName = isOllama ? modelId.replace('ollama-', '') : '';
+      const isOllamaCloud = isOllama && await llmHelper.isOllamaCloudModel(ollamaModelName);
+      const isLocalOllama = isOllama && !isOllamaCloud;
 
       if (creds.getAirGapMode() && !isLocalOllama) {
-        return { success: false, error: "Full Privacy Mode is enabled. Choose a local Ollama model or disable Full Privacy Mode first." };
+        return {
+          success: false,
+          error: isOllamaCloud
+            ? "Full Privacy Mode blocks Ollama Cloud models. Choose a model marked Local or disable Full Privacy Mode."
+            : "Full Privacy Mode is enabled. Choose a local Ollama model or disable Full Privacy Mode first."
+        };
       }
 
       // Persist model selection to disk
       creds.setModelPreference(modelId);
-      if (isLocalOllama) {
-        creds.setOllamaModel(modelId.replace('ollama-', ''));
+      if (isOllama) {
+        creds.setOllamaModel(ollamaModelName);
       }
 
       const customProviders = creds.getCustomProviders();
@@ -440,9 +477,9 @@ export function registerCredentialHandlers(appState: AppState): void {
   });
   ipcMain.handle("get-default-global-instructions", async () => {
     const { DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS, DEFAULT_GLOBAL_MEETING_INSTRUCTIONS } = require('../llm/promptRegistry');
-    return { 
-      globalInterviewInstructions: DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS, 
-      globalMeetingInstructions: DEFAULT_GLOBAL_MEETING_INSTRUCTIONS 
+    return {
+      globalInterviewInstructions: DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS,
+      globalMeetingInstructions: DEFAULT_GLOBAL_MEETING_INSTRUCTIONS
     };
   });
 
@@ -451,9 +488,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       const { DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS, DEFAULT_GLOBAL_MEETING_INSTRUCTIONS } = require('../llm/promptRegistry');
       const creds = CredentialsManager.getInstance().getAllCredentials();
-      return { 
-        globalInterviewInstructions: creds.globalInterviewInstructions ?? DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS, 
-        globalMeetingInstructions: creds.globalMeetingInstructions ?? DEFAULT_GLOBAL_MEETING_INSTRUCTIONS 
+      return {
+        globalInterviewInstructions: creds.globalInterviewInstructions ?? DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS,
+        globalMeetingInstructions: creds.globalMeetingInstructions ?? DEFAULT_GLOBAL_MEETING_INSTRUCTIONS
       };
     } catch (error: any) {
       console.error("Error getting global instructions:", error);
@@ -593,13 +630,17 @@ export function registerCredentialHandlers(appState: AppState): void {
       console.error("Error getting full privacy status:", error);
       return {
         enabled: false,
-        localWhisperReady: false,
-        localWhisperModelReady: false,
+        activeSttProvider: "local-native",
+        localNativeReady: false,
+        localNativeModelReady: false,
+        localSttReady: false,
+        localSttModelReady: false,
+        localSttDownloading: false,
         ollamaReachable: false,
         localTextModelReady: false,
         localVisionModelReady: false,
         activeOllamaModel: "",
-        errors: ["missing_whisper_runtime", "missing_whisper_model", "ollama_unreachable"]
+        errors: ["missing_local_stt_runtime", "missing_local_stt_model", "ollama_unreachable"]
       };
     }
   });
@@ -617,17 +658,23 @@ export function registerCredentialHandlers(appState: AppState): void {
 
       if (enabled) {
         const previousSttProvider = creds.getSttProvider();
-        if (previousSttProvider !== 'local-whisper') {
+        if (previousSttProvider !== 'local-native') {
           creds.setFullPrivacyPreviousSttProvider(previousSttProvider);
         }
 
         const previousModelId = mapCurrentModelToSelectionId(appState);
-        if (previousModelId && !previousModelId.startsWith('ollama-')) {
-          creds.setFullPrivacyPreviousModel(previousModelId);
+        if (previousModelId) {
+          const previousOllamaName = previousModelId.startsWith('ollama-')
+            ? previousModelId.replace('ollama-', '')
+            : '';
+          const previousWasCloud = !previousOllamaName || await llmHelper.isOllamaCloudModel(previousOllamaName);
+          if (previousWasCloud) {
+            creds.setFullPrivacyPreviousModel(previousModelId);
+          }
         }
 
         creds.setAirGapMode(true);
-        creds.setSttProvider('local-whisper');
+        creds.setSttProvider(resolveLocalSttProviderForFullPrivacy(previousSttProvider));
         llmHelper.setAirGapMode(true);
 
         const privacyStatus = await getFullPrivacyStatus();
@@ -682,6 +729,9 @@ export function registerCredentialHandlers(appState: AppState): void {
 
   ipcMain.handle("set-remote-display-pin", async (_, pin: string) => {
     try {
+      if (!/^\d{6}$/.test(pin)) {
+        return { success: false, error: 'Remote display PIN must be exactly 6 digits.' };
+      }
       const { CredentialsManager } = require("../services/CredentialsManager");
       CredentialsManager.getInstance().setRemoteDisplayPin(pin);
       return { success: true };
@@ -703,12 +753,35 @@ export function registerCredentialHandlers(appState: AppState): void {
 
   ipcMain.handle("set-remote-display-port", async (_, port: number) => {
     try {
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+        return { success: false, error: 'Remote display port must be between 1024 and 65535.' };
+      }
       const { CredentialsManager } = require("../services/CredentialsManager");
       CredentialsManager.getInstance().setRemoteDisplayPort(port);
       return { success: true };
     } catch (error: any) {
       console.error("Error setting remote display port:", error);
       return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle("get-remote-display-enabled", async () => {
+    const { CredentialsManager } = require("../services/CredentialsManager");
+    return CredentialsManager.getInstance().getRemoteDisplayEnabled();
+  });
+
+  ipcMain.handle("set-remote-display-enabled", async (_, enabled: boolean) => {
+    try {
+      const { CredentialsManager } = require("../services/CredentialsManager");
+      CredentialsManager.getInstance().setRemoteDisplayEnabled(Boolean(enabled));
+      if (enabled) {
+        appState.remoteServer.start();
+      } else {
+        appState.remoteServer.stop();
+      }
+      return { success: true, enabled: Boolean(enabled) };
+    } catch (error: any) {
+      return { success: false, error: error.message || String(error) };
     }
   });
 

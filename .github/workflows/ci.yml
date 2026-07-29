@@ -1,70 +1,64 @@
-name: CI/CD Pipeline
+name: Windows Private Beta CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, "codex/**"]
   pull_request:
-    branches: [ main, master ]
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      matrix:
-        os: [windows-latest, macos-latest]
-        node-version: [20.x]
+  verify-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
 
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    - name: Use Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v4
-      with:
-        node-version: ${{ matrix.node-version }}
-        cache: 'npm'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
 
-    - name: Verify package-lock.json sync
-      run: npm ci --dry-run --ignore-scripts
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
 
-    - name: Install dependencies
-      run: npm ci
+      - name: Verify lockfile and install
+        run: |
+          npm ci --dry-run --ignore-scripts
+          npm ci
 
-    - name: Install Rust Toolchain
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        toolchain: stable
-        targets: ${{ matrix.os == 'windows-latest' && 'x86_64-pc-windows-msvc' || 'aarch64-apple-darwin' }}
+      - name: Production dependency gate
+        run: npm run audit:production
 
-    - name: Build Native Audio Module
-      working-directory: electron/native
-      run: npx @napi-rs/cli build --platform --release --target ${{ matrix.os == 'windows-latest' && 'x86_64-pc-windows-msvc' || 'aarch64-apple-darwin' }}
+      - name: Native checks
+        working-directory: electron/native
+        run: |
+          cargo check --locked --target x86_64-pc-windows-msvc
+          npx @napi-rs/cli build --platform --release --target x86_64-pc-windows-msvc
 
-    - name: Run TypeScript check
-      run: npx tsc --noEmit
+      - name: Lint, tests, and desktop build
+        run: |
+          npm run lint
+          npm test
+          npm run build:desktop
+        env:
+          GHOST_WRITER_SKIP_HARDWARE_AUDIO: "1"
 
-    - name: Run linting
-      run: npm run lint
+      - name: Clean packaged app
+        run: npx electron-builder --win --x64 --dir --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
-    - name: Build renderer
-      run: npm run build
+      - name: Packaged-app gate
+        run: node scripts/check_packaged_app.js
 
-    - name: Build desktop application
-      run: npm run build:desktop
-
-    - name: Run prompt settings regression
-      run: npm run test:prompt-settings
-
-    - name: Run meeting summary routing regression
-      run: npm run test:meeting-summary-routing
-
-    - name: Run desktop smoke test
-      run: npm run test:smoke
-
-    - name: Upload build artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: ghost-writer-build-${{ matrix.os }}-${{ matrix.node-version }}
-        path: |
-          dist/
-          dist-electron/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghost-writer-windows-unpacked
+          path: release/win-unpacked/
+          retention-days: 7

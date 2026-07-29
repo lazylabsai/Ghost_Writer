@@ -8,12 +8,28 @@ import fs from 'fs';
 import path from 'path';
 import { logger, ModuleLogger } from './utils/logger';
 import { AnalyticsManager } from './services/AnalyticsManager';
+import type {
+    AnswerRequest,
+    AnswerStreamEvent,
+    AudioSource,
+    SpeakerRole,
+} from '../shared/meetingTypes';
+import { validateSpeakableAnswer } from '../shared/answerValidation';
 
 export interface TranscriptSegment {
     marker?: string;
-    speaker: string;
+    segmentId?: string;
+    speaker: SpeakerRole | 'assistant' | string;
     text: string;
     timestamp: number;
+    startTimestamp?: number;
+    endTimestamp?: number;
+    source?: AudioSource;
+    sttProvider?: string;
+    diarizationProvider?: string | null;
+    speakerId?: string | null;
+    speakerConfidence?: number | null;
+    overlap?: boolean;
     final: boolean;
     confidence?: number;
 }
@@ -32,6 +48,7 @@ import {
     FollowUpLLM,
     RecapLLM,
     FollowUpQuestionsLLM,
+    SessionAnswerOrchestrator,
     prepareTranscriptForWhatToAnswer, 
     GROQ_TITLE_PROMPT, 
     GROQ_SUMMARY_JSON_PROMPT, 
@@ -39,8 +56,12 @@ import {
     buildTemporalContext, 
     AssistantResponse, 
     classifyIntent, 
+    getScreenshotAnswerShapeGuidance,
+    resolveActiveSessionMode,
+    resolveSavedSessionMode,
     postProcessForInterview 
 } from './llm';
+import type { SummarySessionMode, SessionMode } from './llm';
 import { desktopCapturer } from 'electron';
 import { DatabaseManager, Meeting } from './db/DatabaseManager';
 import { ContextDocumentManager } from './services/ContextDocumentManager';
@@ -51,29 +72,6 @@ import { app } from 'electron';
 
 export const GEMINI_FLASH_MODEL = "gemini-3-flash-preview";
 export const GEMINI_PRO_MODEL = "gemini-3-pro-preview";
-
-// Refinement intent detection (refined to avoid false positives)
-function detectRefinementIntent(userText: string): { isRefinement: boolean; intent: string } {
-    const lowercased = userText.toLowerCase().trim();
-    const refinementPatterns = [
-        { pattern: /make it shorter|shorten this|be brief/i, intent: 'shorten' },
-        { pattern: /make it longer|expand on this|elaborate more/i, intent: 'expand' },
-        { pattern: /rephrase that|say it differently|put it another way/i, intent: 'rephrase' },
-        { pattern: /give me an example|provide an instance/i, intent: 'add_example' },
-        { pattern: /make it more confident|be more assertive|sound stronger/i, intent: 'more_confident' },
-        { pattern: /make it casual|be less formal|sound relaxed/i, intent: 'more_casual' },
-        { pattern: /make it formal|be more professional|sound professional/i, intent: 'more_formal' },
-        { pattern: /simplify this|make it simpler|explain specifically/i, intent: 'simplify' },
-    ];
-
-    for (const { pattern, intent } of refinementPatterns) {
-        if (pattern.test(lowercased)) {
-            return { isRefinement: true, intent };
-        }
-    }
-
-    return { isRefinement: false, intent: '' };
-}
 
 // Context item matching Swift ContextManager structure
 export interface ContextItem {
@@ -89,8 +87,8 @@ export type IntelligenceMode = 'idle' | 'assist' | 'what_to_say' | 'follow_up' |
 // Events emitted by IntelligenceManager
 export interface IntelligenceModeEvents {
     'assist_update': (insight: string) => void;
-    'suggested_answer': (answer: string, question: string, confidence: number) => void;
-    'suggested_answer_token': (token: string, question: string, confidence: number) => void;
+    'suggested_answer': (event: AnswerStreamEvent) => void;
+    'suggested_answer_token': (event: AnswerStreamEvent) => void;
     'refined_answer': (answer: string, intent: string) => void;
     'refined_answer_token': (token: string, intent: string) => void;
     'recap': (summary: string) => void;
@@ -101,6 +99,7 @@ export interface IntelligenceModeEvents {
     'manual_answer_result': (answer: string, question: string) => void;
     'mode_changed': (mode: IntelligenceMode) => void;
     'error': (error: Error, mode: IntelligenceMode) => void;
+    'meeting_processed': (meetingId: string) => void;
 }
 
 /**
@@ -135,18 +134,43 @@ export class IntelligenceManager extends EventEmitter {
     private log: ModuleLogger;
 
     private currentScreenshots: string[] = [];
+    private currentMeetingSessionId: string | null = null;
+    private currentScreenshotMetadata: Array<{
+        path: string;
+        capturedAt: number;
+        sessionMode: SessionMode;
+        sessionId: string | null;
+        source: 'shortcut' | 'manual' | 'ipc';
+    }> = [];
     private meetingScreenshotSessionDir: string | null = null;
 
     public setMeetingMetadata(metadata: any = null) {
         this.currentMeetingMetadata = metadata ?? null;
         this.currentScreenshots = [];
+        this.currentScreenshotMetadata = [];
+        this.currentMeetingSessionId = typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
         this.meetingScreenshotSessionDir = null;
     }
 
-    public addMeetingScreenshot(path: string) {
+    public addMeetingScreenshot(path: string, source: 'shortcut' | 'manual' | 'ipc' = 'shortcut') {
         const persistedPath = this.persistMeetingScreenshot(path);
         if (!this.currentScreenshots.includes(persistedPath)) {
             this.currentScreenshots.push(persistedPath);
+        }
+        const existingIndex = this.currentScreenshotMetadata.findIndex(item => item.path === persistedPath);
+        const metadata = {
+            path: persistedPath,
+            capturedAt: Date.now(),
+            sessionMode: resolveActiveSessionMode(),
+            sessionId: this.currentMeetingSessionId,
+            source
+        };
+        if (existingIndex >= 0) {
+            this.currentScreenshotMetadata[existingIndex] = metadata;
+        } else {
+            this.currentScreenshotMetadata.push(metadata);
         }
     }
 
@@ -155,9 +179,10 @@ export class IntelligenceManager extends EventEmitter {
             return this.meetingScreenshotSessionDir;
         }
 
-        const sessionId = typeof crypto.randomUUID === 'function'
+        const sessionId = this.currentMeetingSessionId || (typeof crypto.randomUUID === 'function'
             ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+            : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+        this.currentMeetingSessionId = sessionId;
 
         this.meetingScreenshotSessionDir = path.join(
             app.getPath('userData'),
@@ -196,6 +221,7 @@ export class IntelligenceManager extends EventEmitter {
     // Mode-specific LLMs (new architecture)
     private interviewCopilot: InterviewCopilot;
     private meetingCopilot: MeetingCopilot;
+    private sessionAnswerOrchestrator: SessionAnswerOrchestrator;
     private meetingSummarizer: MeetingSummarizer;
     private assistLLM: AssistLLM | null = null;
     private followUpLLM: FollowUpLLM | null = null;
@@ -210,6 +236,9 @@ export class IntelligenceManager extends EventEmitter {
     private lastTriggerTime: number = 0;
     private readonly triggerCooldown: number = 2000; // 2 seconds
     private currentModel: string = GEMINI_FLASH_MODEL;
+    private activeAnswerRequestId: string | null = null;
+    private answerCancellationToken: AbortController | null = null;
+    private readonly completedAnswerRequests = new Map<string, AnswerStreamEvent>();
 
 
 
@@ -240,6 +269,7 @@ export class IntelligenceManager extends EventEmitter {
         // Initializing mode-specific LLMs
         this.interviewCopilot = new InterviewCopilot(this.llmHelper);
         this.meetingCopilot = new MeetingCopilot(this.llmHelper);
+        this.sessionAnswerOrchestrator = new SessionAnswerOrchestrator(this.interviewCopilot, this.meetingCopilot);
         this.meetingSummarizer = new MeetingSummarizer(this.llmHelper);
         
         this.assistLLM = new AssistLLM(this.llmHelper);
@@ -251,6 +281,8 @@ export class IntelligenceManager extends EventEmitter {
     public setModel(modelName: string): void {
         // Switching model
         this.currentModel = modelName;
+        this.clearImplicitScreenshotMetadata();
+        this.llmHelper.clearSessionContext();
         this.initializeLLMs();
         // switchToGemini is async - must catch the promise, not use sync try/catch
         this.llmHelper.switchToGemini(undefined, modelName).catch((err: unknown) => {
@@ -266,13 +298,23 @@ export class IntelligenceManager extends EventEmitter {
      * Add a transcript segment to context
      * Only stores FINAL transcripts
      */
-    addTranscript(segment: TranscriptSegment, skipRefinementCheck: boolean = false): void {
+    addTranscript(segment: TranscriptSegment): void {
         if (!segment.final) return;
 
         const role = this.mapSpeakerToRole(segment.speaker);
         const text = segment.text.trim();
 
         if (!text) return;
+
+        // Uncertain room-microphone speech is retained for the saved transcript,
+        // but never treated as an interviewer question or as the user's answer.
+        if (role === 'unknown') {
+            this.fullTranscript.push({ ...segment, text, speaker: 'unknown' });
+            if (this.fullTranscript.length > 2000) {
+                this.fullTranscript = this.fullTranscript.slice(-2000);
+            }
+            return;
+        }
 
         // Deduplicate: check if this exact item already exists
         const lastItem = this.contextItems[this.contextItems.length - 1];
@@ -313,13 +355,6 @@ export class IntelligenceManager extends EventEmitter {
             }
         }
 
-        // Check for follow-up intent if user is speaking
-        if (!skipRefinementCheck && role === 'user' && this.lastAssistantMessage) {
-            const { isRefinement, intent } = detectRefinementIntent(text);
-            if (isRefinement) {
-                this.runFollowUp(intent, text);
-            }
-        }
     }
 
     /**
@@ -476,16 +511,19 @@ export class IntelligenceManager extends EventEmitter {
                 label = 'YOU';
             } else if (role === 'interviewer') {
                 label = isMeetingMode ? 'PERSON 1' : 'INTERVIEWER 1';
+            } else if (role === 'unknown') {
+                label = 'UNKNOWN SPEAKER';
             }
             
             return `[${label}]: ${segment.text}`;
         }).join('\n');
     }
 
-    private mapSpeakerToRole(speaker: string): 'interviewer' | 'user' | 'assistant' {
+    private mapSpeakerToRole(speaker: string): 'interviewer' | 'user' | 'assistant' | 'unknown' {
         if (speaker === 'user') return 'user';
         if (speaker === 'assistant') return 'assistant';
-        return 'interviewer'; // system audio = interviewer
+        if (speaker === 'interviewer') return 'interviewer';
+        return 'unknown';
     }
 
     private evictOldEntries(): void {
@@ -557,158 +595,202 @@ export class IntelligenceManager extends EventEmitter {
 
     /**
      * MODE 2: What Should I Say (Primary)
-     * Manual trigger - uses clean transcript pipeline for question inference
-     * NEVER returns null - always provides a usable response
-     * @param question - Optional explicit question
-     * @param confidence - Confidence score (default 0.8)
-     * @param imagePaths - Optional array of paths to screenshots for visual context
+     * One request produces one answer. Tokens and completion are scoped by requestId
+     * so a second Ctrl+J press can cancel the first without mixing streams.
      */
-    async runWhatShouldISay(question?: string, confidence: number = 0.8, imagePaths?: string[]): Promise<string | null> {
-        const now = Date.now();
+    async runWhatShouldISay(request: AnswerRequest, confidence: number = 0.8): Promise<AnswerStreamEvent> {
+        const cached = this.completedAnswerRequests.get(request.requestId);
+        if (cached) return cached;
 
-        // Autowire the latest screenshots captured via Ctrl+H if no explicit image was passed
-        let targetImagePaths = imagePaths;
-        let targetImagePath = imagePaths && imagePaths.length > 0 ? imagePaths[0] : undefined;
-        if (!targetImagePath && this.currentScreenshots.length > 0) {
-            targetImagePath = this.currentScreenshots[this.currentScreenshots.length - 1];
-            targetImagePaths = [...this.currentScreenshots];
-            console.log(`[IntelligenceManager] Picked up implicit screenshots for WhatShouldISay`);
-        }
+        const explicitQuestion = request.question?.trim() || null;
+        const contextCutoffTimestamp = Math.min(
+            request.contextCutoffTimestamp || Date.now(),
+            Date.now(),
+        );
+        const explicitImages = Boolean(request.imagePaths?.length);
+        let targetImagePaths = request.imagePaths;
 
-        // Cooldown check
-        if (now - this.lastTriggerTime < this.triggerCooldown) {
-            return null;
-        }
+        this.answerCancellationToken?.abort();
+        this.assistCancellationToken?.abort();
+        this.assistCancellationToken = null;
 
-        // Cancel assist mode if active
-        if (this.assistCancellationToken) {
-            this.assistCancellationToken.abort();
-            this.assistCancellationToken = null;
-        }
-
+        const cancellationToken = new AbortController();
+        this.answerCancellationToken = cancellationToken;
+        this.activeAnswerRequestId = request.requestId;
         this.setMode('what_to_say');
-        this.lastTriggerTime = now;
+        this.lastTriggerTime = Date.now();
 
         try {
-            // Prepare transcript using the new clean pipeline
-            // Use 600 seconds (10 min) window for broad context
-            const contextItems = this.getContext(600);
+            const contextItems = this.getContext(600)
+                .filter((item) => item.timestamp <= contextCutoffTimestamp);
 
-            // Inject latest interim transcript if available (critical for latency)
-            if (this.lastInterimInterviewer && this.lastInterimInterviewer.text.trim().length > 0) {
-                // Check if it's not already in context (by timestamp proximity or exact text)
+            if (
+                this.lastInterimInterviewer
+                && this.lastInterimInterviewer.timestamp <= contextCutoffTimestamp
+                && this.lastInterimInterviewer.text.trim().length > 0
+            ) {
                 const lastItem = contextItems[contextItems.length - 1];
-                const isDuplicate = lastItem &&
-                    lastItem.role === 'interviewer' &&
-                    (lastItem.text === this.lastInterimInterviewer.text || Math.abs(lastItem.timestamp - this.lastInterimInterviewer.timestamp) < 1000); // 1s buffer
-
+                const isDuplicate = lastItem
+                    && lastItem.role === 'interviewer'
+                    && (
+                        lastItem.text === this.lastInterimInterviewer.text
+                        || Math.abs(lastItem.timestamp - this.lastInterimInterviewer.timestamp) < 1000
+                    );
                 if (!isDuplicate) {
-                    // Interim transcript injection
                     contextItems.push({
                         role: 'interviewer',
                         text: this.lastInterimInterviewer.text,
-                        timestamp: this.lastInterimInterviewer.timestamp
+                        timestamp: this.lastInterimInterviewer.timestamp,
                     });
                 }
             }
 
-            const transcriptTurns = contextItems.map(item => ({
+            const inferredQuestion = explicitQuestion || this.findLatestInterviewerQuestion(contextItems);
+            if (!inferredQuestion && !explicitImages) {
+                const noQuestion: AnswerStreamEvent = {
+                    requestId: request.requestId,
+                    status: 'no-clear-question',
+                    inferredQuestion: null,
+                    contextCutoffTimestamp,
+                    error: 'No confidently identified interviewer question is available yet.',
+                };
+                this.emit('suggested_answer', noQuestion);
+                this.setMode('idle');
+                return noQuestion;
+            }
+
+            const transcriptTurns = contextItems.map((item) => ({
                 role: item.role,
                 text: item.text,
                 timestamp: item.timestamp,
-                speaker: item.speaker
+                speaker: item.speaker,
             }));
+            let preparedTranscript = prepareTranscriptForWhatToAnswer(transcriptTurns, 30);
+            if (
+                inferredQuestion
+                && !preparedTranscript.toLocaleLowerCase().includes(inferredQuestion.toLocaleLowerCase())
+            ) {
+                preparedTranscript = `${preparedTranscript}\n[INTERVIEWER]: ${inferredQuestion}`.trim();
+            }
 
-            // Clean, sparsify, format in one call
-            const preparedTranscript = prepareTranscriptForWhatToAnswer(transcriptTurns, 30);
-
-            // Build temporal context for anti-repetition (Temporal RAG)
             const temporalContext = buildTemporalContext(
                 contextItems,
                 this.assistantResponseHistory,
-                600 // 10 minute window
+                600,
             );
-
-            // Classify intent for answer shaping (lightweight, ~0-5ms)
-            const lastInterviewerTurn = this.getLastInterviewerTurn();
             const intentResult = classifyIntent(
-                lastInterviewerTurn,
+                inferredQuestion,
                 preparedTranscript,
-                this.assistantResponseHistory.length
+                this.assistantResponseHistory.length,
             );
 
-            // If an image was manually provided/captured, let the LLM analyze the screenshot content
-            // to determine whether it's a coding problem, system design diagram, MCQ, or error.
-            // Don't blindly force 'coding' — system design whiteboards need different handling.
-            if (targetImagePath) {
-                intentResult.answerShape = 'Analyze the screenshot carefully. If the screenshot explicitly asks you to design a system "from scratch" or "from ground up", YOU MUST output EXACTLY these 6 markdown headers:\n"### Step 1: Requirements Clarification" -> 3-4 clarifying questions to ask the interviewer.\n"### Step 2: Back-of-Envelope Estimation" -> Quick math estimates for scale (QPS, storage, QPD).\n"### Step 3: High-Level Design" -> Major components and how they connect.\n"### Step 4: Deep Dive" -> Detailed design of 1-2 critical components with data model/schemas and API endpoints.\n"### Step 5: Scaling & Trade-offs" -> How to handle 10x/100x growth (sharding, caching, ACID vs eventual consistency).\n"### Step 6: Bottlenecks & Monitoring" -> Single points of failure and key metrics to monitor.\nIf it does not explicitly specify "from scratch" or "from ground up", skip the 6 steps and answer directly based on what is asked. If it contains a multiple-choice question (MCQ), skip the 7 steps: provide the correct answer immediately with a brief explanation. If it is a NEW coding problem description, YOU MUST output EXACTLY these 7 markdown headers, in this exact order, without skipping any:\n"### Step 1: Restate the Problem" -> 2-3 sentences paraphrasing the problem out loud to the interviewer. Highlight the key insight.\n"### Step 2: Clarifying Questions" -> 2-3 short, relevant clarifying questions to ask the interviewer before coding.\n"### Step 3: Assumptions" -> 1-2 sentences stating your assumptions (e.g. constraints, inputs, edge cases).\n"### Step 4: Brute Force Approach" -> First, write a 1-2 sentence explanation of what you will say to the interviewer BEFORE coding. Then, write clean, commented code in a markdown block. Then, write a brief line-by-line explanation of the code, and state Time and Space Complexity.\n"### Step 5: Optimized Approach" -> First, write a 1-2 sentence explanation of the key optimization insight to tell the interviewer. Then, write clean, commented code. Then, write a brief line-by-line explanation, and state Time and Space Complexity.\n"### Step 6: Dry Run" -> Trace through the sample inputs step-by-step with variable values.\n"### Step 7: Pythonic Solution" -> Provide a short, built-in solution using Python\'s libraries (bonus).\nAll code must include short inline comments explaining the WHY. Write responses exactly as you would speak to the interviewer in a real interview — conversational, using first-person ("I", "my"), and natural. If it is a FOLLOW-UP coding question or error debugging, skip the 7 steps and answer directly.';
-                intentResult.confidence = 1.0;
+            if (!explicitImages) {
+                targetImagePaths = this.selectImplicitScreenshotPaths(inferredQuestion);
+            }
+            if (targetImagePaths?.length) {
+                intentResult.answerShape = getScreenshotAnswerShapeGuidance();
+                intentResult.confidence = 1;
             }
 
-            const isMeetingMode = CredentialsManager.getInstance().getIsMeetingMode();
-            const cancellationToken = new AbortController();
-            this.assistCancellationToken = cancellationToken;
+            const stream = this.sessionAnswerOrchestrator.generateAnswerStream({
+                sessionMode: resolveActiveSessionMode(),
+                cleanedTranscript: preparedTranscript,
+                temporalContext,
+                intentResult,
+                imagePaths: targetImagePaths,
+                signal: cancellationToken.signal,
+            });
 
-            let fullAnswer = "";
-            let stream;
-
-            if (isMeetingMode) {
-                stream = this.meetingCopilot.generateAnswerStream(
-                    preparedTranscript,
-                    temporalContext,
-                    intentResult,
-                    targetImagePaths,
-                    cancellationToken.signal
-                );
-            } else {
-                stream = this.interviewCopilot.generateAnswerStream(
-                    preparedTranscript,
-                    temporalContext,
-                    intentResult,
-                    targetImagePaths,
-                    cancellationToken.signal
-                );
-            }
-
+            let fullAnswer = '';
             for await (const token of stream) {
-                this.emit('suggested_answer_token', token, question || 'inferred', confidence);
+                if (
+                    cancellationToken.signal.aborted
+                    || this.activeAnswerRequestId !== request.requestId
+                ) {
+                    throw new DOMException('Answer request was cancelled.', 'AbortError');
+                }
                 fullAnswer += token;
+                this.emit('suggested_answer_token', {
+                    requestId: request.requestId,
+                    status: 'streaming',
+                    inferredQuestion,
+                    contextCutoffTimestamp,
+                    token,
+                } satisfies AnswerStreamEvent);
             }
 
-            // Post-process: strip meta-commentary, filler, and enforce intent-adaptive length
             fullAnswer = postProcessForInterview(
                 fullAnswer,
                 intentResult.intent,
-                temporalContext.previousResponses
+                temporalContext.previousResponses,
             );
+            const validationError = this.validateGeneratedAnswer(fullAnswer);
+            if (validationError) {
+                throw new Error(validationError);
+            }
 
-            // Store in context (WhatToAnswerLLM never returns empty)
             this.addAssistantMessage(fullAnswer);
-
-            // Log Usage
             this.fullUsage.push({
                 type: 'assist',
                 timestamp: Date.now(),
-                question: question || 'What to Answer',
-                answer: fullAnswer
+                question: inferredQuestion || 'Screenshot question',
+                answer: fullAnswer,
             });
-            // Cap usage history
             if (this.fullUsage.length > 500) {
                 this.fullUsage = this.fullUsage.slice(-500);
             }
 
-            // Emit completion event (legacy consumers + done signal)
-            this.emit('suggested_answer', fullAnswer, question || 'What to Answer', confidence);
-
+            const completed: AnswerStreamEvent = {
+                requestId: request.requestId,
+                status: 'completed',
+                inferredQuestion,
+                contextCutoffTimestamp,
+                answer: fullAnswer,
+            };
+            this.completedAnswerRequests.set(request.requestId, completed);
+            if (this.completedAnswerRequests.size > 50) {
+                const oldestKey = this.completedAnswerRequests.keys().next().value;
+                if (oldestKey) this.completedAnswerRequests.delete(oldestKey);
+            }
+            this.emit('suggested_answer', completed);
             this.setMode('idle');
-            return fullAnswer;
-
+            return completed;
         } catch (error) {
-            this.emit('error', error as Error, 'what_to_say');
+            const cancelled = cancellationToken.signal.aborted
+                || (error instanceof Error && error.name === 'AbortError');
+            const failed: AnswerStreamEvent = {
+                requestId: request.requestId,
+                status: cancelled ? 'cancelled' : 'failed',
+                inferredQuestion: explicitQuestion || this.getLastInterviewerTurn(),
+                contextCutoffTimestamp,
+                error: cancelled
+                    ? 'This answer request was replaced by a newer Ctrl+J request.'
+                    : (error instanceof Error ? error.message : String(error)),
+            };
+            if (!cancelled) this.emit('error', error as Error, 'what_to_say');
+            this.emit('suggested_answer', failed);
             this.setMode('idle');
-            // Never fail silently - return a usable fallback
-            return "Could you repeat that? I want to make sure I address your question properly.";
+            return failed;
+        } finally {
+            if (this.activeAnswerRequestId === request.requestId) {
+                this.activeAnswerRequestId = null;
+                this.answerCancellationToken = null;
+            }
         }
+    }
+
+    private findLatestInterviewerQuestion(contextItems: ContextItem[]): string | null {
+        for (let index = contextItems.length - 1; index >= 0; index -= 1) {
+            const item = contextItems[index];
+            if (item.role === 'interviewer' && item.text.trim()) {
+                return item.text.trim();
+            }
+        }
+        return null;
+    }
+
+    private validateGeneratedAnswer(answer: string): string | null {
+        return validateSpeakableAnswer(answer);
     }
 
     /**
@@ -799,7 +881,8 @@ export class IntelligenceManager extends EventEmitter {
         this.setMode('recap');
 
         try {
-            const result = await this.meetingSummarizer.summarize(this.fullTranscript);
+            const sessionMode = this.getCurrentSummarySessionMode();
+            const result = await this.meetingSummarizer.summarize(this.fullTranscript, { sessionMode });
             if (!result) {
                 this.setMode('idle');
                 return null;
@@ -818,7 +901,7 @@ export class IntelligenceManager extends EventEmitter {
                 this.fullUsage.push({
                     type: 'chat', // Using 'chat' for generic interaction, or add 'recap' type if supported by UI
                     timestamp: Date.now(),
-                    question: 'Recap Meeting',
+                    question: sessionMode === 'interview' ? 'Recap Interview' : 'Recap Meeting',
                     answer: fullSummary
                 });
                 // Cap usage history
@@ -899,15 +982,9 @@ export class IntelligenceManager extends EventEmitter {
         this.setMode('manual');
 
         try {
-            const isMeetingMode = CredentialsManager.getInstance().getIsMeetingMode();
+            const sessionMode = resolveActiveSessionMode();
             const context = this.getFormattedContext(120);
-            let answer = "";
-            
-            if (isMeetingMode) {
-                answer = await this.meetingCopilot.generateManualAnswer(question, context);
-            } else {
-                answer = await this.interviewCopilot.generateManualAnswer(question, context);
-            }
+            const answer = await this.sessionAnswerOrchestrator.generateManualAnswer(sessionMode, question, context);
 
             if (answer) {
                 // Store in context
@@ -934,6 +1011,18 @@ export class IntelligenceManager extends EventEmitter {
             this.setMode('idle');
             return null;
         }
+    }
+
+    async runActiveSessionQuestion(question: string): Promise<string> {
+        const answer = await this.runManualAnswer(question);
+        if (answer && answer.trim()) {
+            return answer.trim();
+        }
+
+        const sessionMode = resolveActiveSessionMode();
+        return sessionMode === 'interview'
+            ? "I do not have enough grounded interview context to answer that yet. Ask the interviewer to repeat or add the missing detail, and I will shape the answer from the live transcript."
+            : "I do not have enough grounded meeting context to answer that yet. I can answer once there is more live transcript, agenda, or project context.";
     }
 
     // ============================================
@@ -968,15 +1057,11 @@ export class IntelligenceManager extends EventEmitter {
 
     /**
      * Handle suggestion trigger from native audio service
-     * This is the primary auto-trigger path
+     * Automatic answer generation is intentionally disabled. Ctrl+J is the
+     * single answer trigger so passive audio never produces unsolicited output.
      */
-    async handleSuggestionTrigger(trigger: SuggestionTrigger): Promise<void> {
-        // Confidence threshold
-        if (trigger.confidence < 0.5) {
-            return;
-        }
-
-        await this.runWhatShouldISay(trigger.lastQuestion, trigger.confidence);
+    async handleSuggestionTrigger(_trigger: SuggestionTrigger): Promise<void> {
+        return;
     }
 
     // ============================================
@@ -1109,15 +1194,14 @@ export class IntelligenceManager extends EventEmitter {
             return null;
         }
 
-        // 1. Prepare context from transcript
-        const isMeetingMode = CredentialsManager.getInstance().getIsMeetingMode();
+        const sessionMode = this.resolveSummarySessionMode(meeting.context_json);
         
         try {
             // 2. Generate summary using the new specialized service
             const result = await this.meetingSummarizer.summarize(meeting.transcript.map(s => ({
                 ...s,
                 final: true
-            })));
+            })), { sessionMode });
 
             if (result) {
                 const summaryData = {
@@ -1133,7 +1217,7 @@ export class IntelligenceManager extends EventEmitter {
                 AnalyticsManager.getInstance().reportMeetingSession({
                     duration_ms: 0, // Regeneration doesn't change duration
                     summary_status: 'regenerated',
-                    metadata: { meetingId, source: 'manual_regeneration' }
+                    metadata: { meetingId, source: 'manual_regeneration', sessionMode }
                 }).catch(() => {});
                 
                 // Fetch updated meeting to return
@@ -1144,6 +1228,72 @@ export class IntelligenceManager extends EventEmitter {
         }
 
         return null;
+    }
+
+    private clearImplicitScreenshotMetadata(): void {
+        this.currentScreenshotMetadata = this.currentScreenshotMetadata.filter(item => item.source === 'manual');
+    }
+
+    private selectImplicitScreenshotPaths(latestQuestion?: string | null): string[] | undefined {
+        const now = Date.now();
+        const currentMode = resolveActiveSessionMode();
+        const recentMs = 4 * 60 * 1000;
+        const question = latestQuestion || '';
+        const looksVisual = /\b(screenshot|screen|image|diagram|code|error|question|problem|options?|this|that|above|shown|visible)\b/i.test(question);
+
+        const candidates = this.currentScreenshotMetadata
+            .filter(item => item.sessionMode === currentMode)
+            .filter(item => item.source === 'manual' || (looksVisual && now - item.capturedAt <= recentMs))
+            .sort((a, b) => a.capturedAt - b.capturedAt)
+            .map(item => item.path);
+
+        return candidates.length > 0 ? candidates.slice(-5) : undefined;
+    }
+
+    private getCurrentSummarySessionMode(): SummarySessionMode {
+        return resolveActiveSessionMode();
+    }
+
+    private resolveSummarySessionMode(contextJson?: string | null): SummarySessionMode {
+        return resolveSavedSessionMode(contextJson, 'meeting');
+    }
+
+    private buildFallbackMeetingTitle(transcript: TranscriptSegment[], startTime: number): string {
+        const firstUsefulLine = (transcript || [])
+            .map(segment => segment.text?.trim())
+            .find(text => text && text.length >= 8);
+
+        if (firstUsefulLine) {
+            const cleaned = firstUsefulLine
+                .replace(/\s+/g, ' ')
+                .replace(/[^\w\s.,!?-]/g, '')
+                .trim();
+            const words = cleaned.split(' ').slice(0, 6).join(' ');
+            if (words) {
+                return words.length > 48 ? `${words.slice(0, 45).trim()}...` : words;
+            }
+        }
+
+        return `Recovered Meeting ${new Date(startTime).toLocaleDateString()}`;
+    }
+
+    private buildFallbackMeetingSummary(
+        transcript: TranscriptSegment[],
+        recoveryMode: boolean,
+        sessionMode: SummarySessionMode
+    ): { overview?: string, actionItems: string[], keyPoints: string[] } {
+        const keyPoints = (transcript || [])
+            .map(segment => segment.text?.replace(/\s+/g, ' ').trim())
+            .filter((text): text is string => Boolean(text && text.length >= 20))
+            .slice(0, 5);
+
+        return {
+            overview: recoveryMode
+                ? `Recovered ${sessionMode} from the local transcript. AI summary generation was skipped during startup recovery so Ghost Writer can start even when the selected LLM is unavailable.`
+                : `${sessionMode === 'interview' ? 'Interview' : 'Meeting'} saved from the local transcript.`,
+            actionItems: [],
+            keyPoints
+        };
     }
 
     private async processAndSaveMeeting(data: {
@@ -1159,7 +1309,7 @@ export class IntelligenceManager extends EventEmitter {
             source?: 'manual' | 'calendar';
         } | null;
         context_json?: string;
-    }, meetingId: string): Promise<void> {
+    }, meetingId: string, options: { skipLlm?: boolean; recoveryMode?: boolean } = {}): Promise<void> {
         let title = "Untitled Session";
         let summaryData: { overview?: string, actionItems: string[], keyPoints: string[] } = { actionItems: [], keyPoints: [] };
         let calendarEventId: string | undefined;
@@ -1171,29 +1321,39 @@ export class IntelligenceManager extends EventEmitter {
             if (data.meetingMetadata.source) source = data.meetingMetadata.source;
         }
 
+        const sessionMode = this.resolveSummarySessionMode(data.context_json);
+
         try {
-            // Generate Title (only if not set by calendar)
-            if (!data.meetingMetadata || !data.meetingMetadata.title) {
-                const generatedTitle = await this.meetingSummarizer.generateTitle(data.transcript);
-                if (generatedTitle) title = generatedTitle;
-            }
-
-            // Generate structured summary (robust strategy)
-            if (data.transcript.length > 2) {
-                const result = await this.meetingSummarizer.summarize(data.transcript);
-
-                if (result) {
-                    summaryData = {
-                        overview: result.context || '',
-                        keyPoints: result.decisions || [],
-                        actionItems: result.actionItems || []
-                    };
-                    console.log(`[IntelligenceManager] Summary generated via MeetingSummarizer`);
-                } else {
-                    console.warn('[IntelligenceManager] MeetingSummarizer returned empty summary');
+            if (options.skipLlm) {
+                if (title === "Untitled Session") {
+                    title = this.buildFallbackMeetingTitle(data.transcript, data.startTime);
                 }
+                summaryData = this.buildFallbackMeetingSummary(data.transcript, Boolean(options.recoveryMode), sessionMode);
+                console.log(`[IntelligenceManager] Skipped AI meeting metadata generation for ${meetingId}`);
             } else {
-                console.log("Transcript too short for summary generation.");
+                // Generate Title (only if not set by calendar)
+                if (!data.meetingMetadata || !data.meetingMetadata.title) {
+                    const generatedTitle = await this.meetingSummarizer.generateTitle(data.transcript, { sessionMode });
+                    if (generatedTitle) title = generatedTitle;
+                }
+
+                // Generate structured summary (robust strategy)
+                if (data.transcript.length > 2) {
+                    const result = await this.meetingSummarizer.summarize(data.transcript, { sessionMode });
+
+                    if (result) {
+                        summaryData = {
+                            overview: result.context || '',
+                            keyPoints: result.decisions || [],
+                            actionItems: result.actionItems || []
+                        };
+                        console.log(`[IntelligenceManager] Summary generated via MeetingSummarizer`);
+                    } else {
+                        console.warn('[IntelligenceManager] MeetingSummarizer returned empty summary');
+                    }
+                } else {
+                    console.log("Transcript too short for summary generation.");
+                }
             }
         } catch (e) {
             console.error("Error generating meeting metadata", e);
@@ -1232,13 +1392,15 @@ export class IntelligenceManager extends EventEmitter {
                 summary_status: 'complete',
                 metadata: {
                     model: this.currentModel,
-                    title: title
+                    title: title,
+                    sessionMode
                 }
             }).catch(() => {});
 
             // Notify Frontend to refresh list
             const wins = require('electron').BrowserWindow.getAllWindows();
             wins.forEach((w: any) => w.webContents.send('meetings-updated'));
+            this.emit('meeting_processed', meetingId);
 
         } catch (error) {
             console.error('[IntelligenceManager] Failed to save meeting:', error);
@@ -1273,13 +1435,13 @@ export class IntelligenceManager extends EventEmitter {
 
                 // Reconstruct context from transcript
                 // Format: [SPEAKER]: text
-                const isMeetingMode = CredentialsManager.getInstance().getIsMeetingMode();
+                const sessionMode = this.resolveSummarySessionMode(details.context_json);
                 const context = details.transcript?.map(t => {
                     let label = 'ASSISTANT';
                     if (t.speaker === 'user') {
                         label = 'YOU';
                     } else if (t.speaker === 'interviewer') {
-                        label = isMeetingMode ? 'PERSON 1' : 'INTERVIEWER 1';
+                        label = sessionMode === 'meeting' ? 'PERSON 1' : 'INTERVIEWER 1';
                     }
                     return `[${label}]: ${t.text}`;
                 }).join('\n') || "";
@@ -1289,7 +1451,7 @@ export class IntelligenceManager extends EventEmitter {
                 const startTime = new Date(details.date).getTime();
 
                 const snapshot = {
-                    transcript: details.transcript as TranscriptSegment[],
+                    transcript: (details.transcript || []) as TranscriptSegment[],
                     usage: details.usage,
                     startTime: startTime,
                     durationMs: durationMs,
@@ -1299,10 +1461,11 @@ export class IntelligenceManager extends EventEmitter {
                         title: details.title && details.title !== 'Processing...' ? details.title : undefined,
                         calendarEventId: details.calendarEventId,
                         source: details.source
-                    }
+                    },
+                    context_json: details.context_json
                 };
 
-                await this.processAndSaveMeeting(snapshot, m.id);
+                await this.processAndSaveMeeting(snapshot, m.id, { skipLlm: true, recoveryMode: true });
                 console.log(`[IntelligenceManager] Recovered meeting ${m.id}`);
 
             } catch (e) {
@@ -1322,12 +1485,18 @@ export class IntelligenceManager extends EventEmitter {
         this.assistantResponseHistory = []; // Reset temporal RAG history
         this.currentMeetingMetadata = null;
         this.currentScreenshots = [];
+        this.currentScreenshotMetadata = [];
+        this.currentMeetingSessionId = null;
         this.meetingScreenshotSessionDir = null;
         this.activeMode = 'idle';
         if (this.assistCancellationToken) {
             this.assistCancellationToken.abort();
             this.assistCancellationToken = null;
         }
+        this.answerCancellationToken?.abort();
+        this.answerCancellationToken = null;
+        this.activeAnswerRequestId = null;
+        this.completedAnswerRequests.clear();
     }
 
     /**

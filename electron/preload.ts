@@ -1,4 +1,11 @@
 import { contextBridge, ipcRenderer } from "electron"
+import type {
+  AnswerRequest,
+  AnswerStreamEvent,
+  MeetingAudioHealth,
+  RawAudioFrame,
+  TranscriptEvent,
+} from "../shared/meetingTypes"
 
 // Types for the exposed Electron API
 interface ElectronAPI {
@@ -82,19 +89,24 @@ interface ElectronAPI {
   }>
 
   // Security
-  setAirGapMode: (enabled: boolean) => Promise<{ success: boolean; error?: string; status?: { enabled: boolean; localWhisperReady: boolean; localWhisperModelReady: boolean; ollamaReachable: boolean; localTextModelReady: boolean; localVisionModelReady: boolean; activeOllamaModel: string; errors: string[] } }>
+  setAirGapMode: (enabled: boolean) => Promise<{ success: boolean; error?: string; status?: { enabled: boolean; activeSttProvider: string; localNativeReady: boolean; localNativeModelReady: boolean; localSttReady: boolean; localSttModelReady: boolean; localSttDownloading: boolean; ollamaReachable: boolean; localTextModelReady: boolean; localVisionModelReady: boolean; activeOllamaModel: string; errors: string[] } }>
   getAirGapMode: () => Promise<boolean>
-  getFullPrivacyStatus: () => Promise<{ enabled: boolean; localWhisperReady: boolean; localWhisperModelReady: boolean; ollamaReachable: boolean; localTextModelReady: boolean; localVisionModelReady: boolean; activeOllamaModel: string; errors: string[] }>
+  getFullPrivacyStatus: () => Promise<{ enabled: boolean; activeSttProvider: string; localNativeReady: boolean; localNativeModelReady: boolean; localSttReady: boolean; localSttModelReady: boolean; localSttDownloading: boolean; ollamaReachable: boolean; localTextModelReady: boolean; localVisionModelReady: boolean; activeOllamaModel: string; errors: string[] }>
 
   // STT Provider Management
-  setSttProvider: (provider: 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper') => Promise<{ success: boolean; error?: string }>
+  setSttProvider: (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-native') => Promise<{ success: boolean; error?: string }>
   getSttProvider: () => Promise<string>
-  getWhisperStatus: () => Promise<{ hasBinary: boolean; hasModel: boolean; isDownloading: boolean; selectedModel: string; customBinaryPath?: string; customModelPath?: string }>
-  setupWhisper: (model?: string) => Promise<boolean>
-  setLocalWhisperModel: (model: string) => Promise<{ success: boolean; status: any }>
-  setLocalWhisperPaths: (binaryPath?: string, modelPath?: string) => Promise<{ success: boolean; status: any }>
-  selectLocalFile: (prompt: string, filters: any[]) => Promise<string | null>
+  listLocalSttModels: () => Promise<any[]>
+  downloadLocalSttModel: (modelId: string, source?: { url?: string; mirrorBaseUrl?: string }) => Promise<{ success: boolean; status?: any; error?: string }>
+  cancelLocalSttModelDownload: (modelId: string) => Promise<{ success: boolean; status?: any; error?: string }>
+  deleteLocalSttModel: (modelId: string) => Promise<{ success: boolean; status?: any; error?: string }>
+  getLocalSttModelStatus: () => Promise<any>
+  setLocalSttModel: (modelId: string) => Promise<{ success: boolean; status?: any; error?: string }>
+  getAvailableSttAccelerators: () => Promise<any>
+  setSttAccelerator: (settings: { whisper?: string; ort?: string; gpuDevice?: number }) => Promise<{ success: boolean; error?: string }>
+  benchmarkLocalSttModels: (modelIds?: string[]) => Promise<{ success: boolean; results?: Record<string, any>; error?: string }>
   setGroqSttApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string }>
+  onLocalSttModelStatus: (callback: (status: any) => void) => () => void
 
   // Customizable Prompts
   getCustomPrompts: () => Promise<{ interviewPrompt: string | null; meetingPrompt: string | null }>
@@ -110,10 +122,16 @@ interface ElectronAPI {
   setAzureRegion: (region: string) => Promise<{ success: boolean; error?: string }>
   setIbmWatsonApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string }>
   setGroqSttModel: (model: string) => Promise<{ success: boolean; error?: string }>
+  getLocalSttChunkInterval: () => Promise<{ intervalMs: number; minMs: number; maxMs: number; defaultMs: number }>
+  setLocalSttChunkInterval: (intervalMs: number) => Promise<{ success: boolean; intervalMs: number; error?: string }>
+  getEmailAuthStatus: () => Promise<{ enabled: boolean; verified: boolean; verifiedEmail: string | null; profileEmail: string | null; matchesProfile: boolean; error?: string }>
+  sendEmailVerificationOtp: (email: string) => Promise<{ success: boolean; error?: string }>
+  verifyEmailVerificationOtp: (email: string, token: string) => Promise<{ success: boolean; error?: string; status?: { enabled: boolean; verified: boolean; verifiedEmail: string | null; profileEmail: string | null; matchesProfile: boolean } }>
+  clearEmailAuthSession: () => Promise<{ success: boolean; error?: string }>
   testSttConnection: (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson', apiKey: string, region?: string) => Promise<{ success: boolean; error?: string }>
 
   // Native Audio Service Events
-  onNativeAudioTranscript: (callback: (transcript: { speaker: string; text: string; final: boolean }) => void) => () => void
+  onNativeAudioTranscript: (callback: (transcript: TranscriptEvent) => void) => () => void
   onNativeAudioSuggestion: (callback: (suggestion: { context: string; lastQuestion: string; confidence: number }) => void) => () => void
   onNativeAudioConnected: (callback: () => void) => () => void
   onNativeAudioDisconnected: (callback: () => void) => () => void
@@ -127,9 +145,20 @@ interface ElectronAPI {
   stopAudioTest: () => Promise<{ success: boolean }>
   onAudioLevel: (callback: (level: number) => void) => () => void
   setRecognitionLanguage: (key: string) => Promise<{ success: boolean; error?: string }>
+  getDiarizationModelStatus: () => Promise<any>
+  downloadDiarizationModel: () => Promise<any>
+  cancelDiarizationModelDownload: () => Promise<any>
+  deleteDiarizationModel: () => Promise<any>
+  getVoiceEnrollmentProfile: () => Promise<any>
+  captureVoiceEnrollmentSample: (deviceId?: string, durationMs?: number) => Promise<any>
+  completeVoiceEnrollment: (name?: string) => Promise<any>
+  resetVoiceEnrollment: () => Promise<{ success: boolean; error?: string }>
+  getMeetingAudioHealth: () => Promise<MeetingAudioHealth>
   onSessionReset: (callback: () => void) => () => void
-  onAudioCaptureFallback: (callback: (data: { reason: string }) => void) => () => void
-  sendRawAudio: (data: Buffer) => void
+  onAudioCaptureFallback: (callback: (data: { reason: string; source?: 'microphone' | 'system' | 'both'; mode?: string }) => void) => () => void
+  onStopAudioCaptureFallback: (callback: () => void) => () => void
+  onMeetingAudioHealth: (callback: (health: MeetingAudioHealth) => void) => () => void
+  sendRawAudio: (frame: RawAudioFrame) => void
 
   saveProjectText: (text: string) => Promise<{ success: boolean; error?: string }>
   saveAgendaText: (text: string) => Promise<{ success: boolean; error?: string }>
@@ -140,11 +169,14 @@ interface ElectronAPI {
 
   getContextDocuments: () => Promise<{ resumeText: string; jdText: string; projectText: string; agendaText: string; isMeetingMode: boolean }>
   getUserProfile: () => Promise<any>
-  saveUserProfile: (profile: any) => Promise<boolean>
+  saveUserProfile: (profile: any) => Promise<{ success: boolean; error?: string; profile?: any; cloudSync?: { success: boolean; error?: string } }>
 
   // Intelligence Mode IPC
+
+  getOllamaModelCatalog: () => Promise<any[]>
+  getAvailableOpenrouterModels: () => Promise<any[]>
   generateAssist: () => Promise<{ insight: string | null }>
-  generateWhatToSay: (question?: string, imagePath?: string) => Promise<{ answer: string | null; question?: string; error?: string }>
+  generateWhatToSay: (request: AnswerRequest) => Promise<AnswerStreamEvent>
   generateFollowUp: (intent: string, userRequest?: string, imagePath?: string) => Promise<{ refined: string | null; intent: string }>
   generateFollowUpQuestions: (imagePath?: string) => Promise<{ questions: string | null }>
   generateRecap: () => Promise<{ summary: string | null }>
@@ -167,7 +199,7 @@ interface ElectronAPI {
 
   // Intelligence Mode Events
   onIntelligenceAssistUpdate: (callback: (data: { insight: string }) => void) => () => void
-  onIntelligenceSuggestedAnswer: (callback: (data: { answer: string; question: string; confidence: number }) => void) => () => void
+  onIntelligenceSuggestedAnswer: (callback: (data: AnswerStreamEvent) => void) => () => void
   onIntelligenceRefinedAnswer: (callback: (data: { answer: string; intent: string }) => void) => () => void
   onIntelligenceRecap: (callback: (data: { summary: string }) => void) => () => void
   onIntelligenceManualStarted: (callback: () => void) => () => void
@@ -236,6 +268,8 @@ interface ElectronAPI {
   setRemoteDisplayPin: (pin: string) => Promise<{ success: boolean; error?: string }>
   getRemoteDisplayPort: () => Promise<number>
   setRemoteDisplayPort: (port: number) => Promise<{ success: boolean; error?: string }>
+  getRemoteDisplayEnabled: () => Promise<boolean>
+  setRemoteDisplayEnabled: (enabled: boolean) => Promise<{ success: boolean; enabled?: boolean; error?: string }>
 
   // Telemetry
   getTelemetrySettings: () => Promise<{ enabled: boolean }>
@@ -441,6 +475,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   setNvidiaApiKey: (apiKey: string) => ipcRenderer.invoke("set-nvidia-api-key", apiKey),
   setDeepseekApiKey: (apiKey: string) => ipcRenderer.invoke("set-deepseek-api-key", apiKey),
   getStoredCredentials: () => ipcRenderer.invoke("get-stored-credentials"),
+  getOllamaModelCatalog: () => ipcRenderer.invoke("get-ollama-model-catalog"),
+  getAvailableOpenrouterModels: () => ipcRenderer.invoke("get-available-openrouter-models"),
 
   // Context Management
   saveResumeText: (text: string) => ipcRenderer.invoke('save-resume-text', text),
@@ -454,7 +490,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   saveUserProfile: (profile: any) => ipcRenderer.invoke('save-user-profile', profile),
 
   // STT Provider Management
-  setSttProvider: (provider: 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-whisper') => ipcRenderer.invoke("set-stt-provider", provider),
+  setSttProvider: (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-native') => ipcRenderer.invoke("set-stt-provider", provider),
   getSttProvider: () => ipcRenderer.invoke("get-stt-provider"),
 
   // Security
@@ -462,13 +498,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
   setAirGapMode: (enabled: boolean) => ipcRenderer.invoke("set-air-gap-mode", enabled),
   getFullPrivacyStatus: () => ipcRenderer.invoke("get-full-privacy-status"),
 
-  // Local Whisper Setup
-  getWhisperStatus: () => ipcRenderer.invoke("get-whisper-status"),
-  setupWhisper: (model?: string) => ipcRenderer.invoke("setup-whisper", model),
-  setLocalWhisperModel: (model: string) => ipcRenderer.invoke("set-local-whisper-model", model),
-  setLocalWhisperPaths: (binaryPath?: string, modelPath?: string) => ipcRenderer.invoke("set-local-whisper-paths", binaryPath, modelPath),
-  selectLocalFile: (prompt: string, filters: any[]) => ipcRenderer.invoke("select-local-file", prompt, filters),
+  // Local Native STT setup
+  listLocalSttModels: () => ipcRenderer.invoke("list-local-stt-models"),
+  downloadLocalSttModel: (modelId: string, source?: { url?: string; mirrorBaseUrl?: string }) => ipcRenderer.invoke("download-local-stt-model", modelId, source),
+  cancelLocalSttModelDownload: (modelId: string) => ipcRenderer.invoke("cancel-local-stt-model-download", modelId),
+  deleteLocalSttModel: (modelId: string) => ipcRenderer.invoke("delete-local-stt-model", modelId),
+  getLocalSttModelStatus: () => ipcRenderer.invoke("get-local-stt-model-status"),
+  setLocalSttModel: (modelId: string) => ipcRenderer.invoke("set-local-stt-model", modelId),
+  getAvailableSttAccelerators: () => ipcRenderer.invoke("get-available-stt-accelerators"),
+  setSttAccelerator: (settings: { whisper?: string; ort?: string; gpuDevice?: number }) => ipcRenderer.invoke("set-stt-accelerator", settings),
+  benchmarkLocalSttModels: (modelIds?: string[]) => ipcRenderer.invoke("benchmark-local-stt-models", modelIds),
   setGroqSttApiKey: (apiKey: string) => ipcRenderer.invoke("set-groq-stt-api-key", apiKey),
+  onLocalSttModelStatus: (callback: (status: any) => void) => {
+    const handler = (_event: any, status: any) => callback(status);
+    ipcRenderer.on('local-stt-model-status', handler);
+    return () => { ipcRenderer.removeListener('local-stt-model-status', handler); };
+  },
 
   // Customizable Prompts
   getCustomPrompts: () => ipcRenderer.invoke("get-custom-prompts"),
@@ -491,6 +536,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
   setAzureRegion: (region: string) => ipcRenderer.invoke("set-azure-region", region),
   setIbmWatsonApiKey: (apiKey: string) => ipcRenderer.invoke("set-ibmwatson-api-key", apiKey),
   setGroqSttModel: (model: string) => ipcRenderer.invoke("set-groq-stt-model", model),
+  getLocalSttChunkInterval: () => ipcRenderer.invoke("get-local-stt-chunk-interval"),
+  setLocalSttChunkInterval: (intervalMs: number) => ipcRenderer.invoke("set-local-stt-chunk-interval", intervalMs),
+  getEmailAuthStatus: () => ipcRenderer.invoke("get-email-auth-status"),
+  sendEmailVerificationOtp: (email: string) => ipcRenderer.invoke("send-email-verification-otp", email),
+  verifyEmailVerificationOtp: (email: string, token: string) => ipcRenderer.invoke("verify-email-verification-otp", email, token),
+  clearEmailAuthSession: () => ipcRenderer.invoke("clear-email-auth-session"),
   testSttConnection: (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson', apiKey: string, region?: string) => ipcRenderer.invoke("test-stt-connection", provider, apiKey, region),
 
   // Native Audio Status
@@ -506,21 +557,35 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
 
   // Audio Capture Fallback
-  onAudioCaptureFallback: (callback: (data: { reason: string }) => void) => {
+  onAudioCaptureFallback: (callback: (data: { reason: string; source?: 'microphone' | 'system' | 'both'; mode?: string }) => void) => {
     const subscription = (_: any, data: any) => callback(data)
     ipcRenderer.on("audio-capture-fallback", subscription)
     return () => {
       ipcRenderer.removeListener("audio-capture-fallback", subscription)
     }
   },
+  onStopAudioCaptureFallback: (callback: () => void) => {
+    const subscription = () => callback()
+    ipcRenderer.on("stop-audio-capture-fallback", subscription)
+    return () => {
+      ipcRenderer.removeListener("stop-audio-capture-fallback", subscription)
+    }
+  },
+  onMeetingAudioHealth: (callback: (health: MeetingAudioHealth) => void) => {
+    const subscription = (_: any, health: MeetingAudioHealth) => callback(health)
+    ipcRenderer.on("meeting-audio-health", subscription)
+    return () => {
+      ipcRenderer.removeListener("meeting-audio-health", subscription)
+    }
+  },
 
   // Raw Audio for WebAudio fallback
-  sendRawAudio: (data: Buffer) => {
-    ipcRenderer.send("raw-audio-data", data)
+  sendRawAudio: (frame: RawAudioFrame) => {
+    ipcRenderer.send("raw-audio-frame", frame)
   },
 
   // Intelligence Streaming Token Events
-  onIntelligenceSuggestedAnswerToken: (callback: (data: { token: string; question?: string; confidence?: number }) => void) => {
+  onIntelligenceSuggestedAnswerToken: (callback: (data: AnswerStreamEvent) => void) => {
     const subscription = (_: any, data: any) => callback(data)
     ipcRenderer.on("intelligence-suggested-answer-token", subscription)
     return () => {
@@ -557,7 +622,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
 
   // Native Audio Service Events
-  onNativeAudioTranscript: (callback: (transcript: { speaker: string; text: string; final: boolean }) => void) => {
+  onNativeAudioTranscript: (callback: (transcript: TranscriptEvent) => void) => {
     const subscription = (_: any, data: any) => callback(data)
     ipcRenderer.on("native-audio-transcript", subscription)
     return () => {
@@ -619,10 +684,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => { ipcRenderer.removeListener('audio-level', handler); };
   },
   setRecognitionLanguage: (key: string) => ipcRenderer.invoke("set-recognition-language", key),
+  getDiarizationModelStatus: () => ipcRenderer.invoke("get-diarization-model-status"),
+  downloadDiarizationModel: () => ipcRenderer.invoke("download-diarization-model"),
+  cancelDiarizationModelDownload: () => ipcRenderer.invoke("cancel-diarization-model-download"),
+  deleteDiarizationModel: () => ipcRenderer.invoke("delete-diarization-model"),
+  getVoiceEnrollmentProfile: () => ipcRenderer.invoke("get-voice-enrollment-profile"),
+  captureVoiceEnrollmentSample: (deviceId?: string, durationMs?: number) =>
+    ipcRenderer.invoke("capture-voice-enrollment-sample", deviceId, durationMs),
+  completeVoiceEnrollment: (name?: string) => ipcRenderer.invoke("complete-voice-enrollment", name),
+  resetVoiceEnrollment: () => ipcRenderer.invoke("reset-voice-enrollment"),
+  getMeetingAudioHealth: () => ipcRenderer.invoke("get-meeting-audio-health"),
 
   // Intelligence Mode IPC
   generateAssist: () => ipcRenderer.invoke("generate-assist"),
-  generateWhatToSay: (question?: string, imagePath?: string) => ipcRenderer.invoke("generate-what-to-say", question, imagePath),
+  generateWhatToSay: (request: AnswerRequest) => ipcRenderer.invoke("generate-what-to-say", request),
   generateFollowUp: (intent: string, userRequest?: string, imagePath?: string) => ipcRenderer.invoke("generate-follow-up", intent, userRequest, imagePath),
   generateFollowUpQuestions: (imagePath?: string) => ipcRenderer.invoke("generate-follow-up-questions", imagePath),
   generateRecap: () => ipcRenderer.invoke("generate-recap"),
@@ -657,7 +732,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.removeListener("intelligence-assist-update", subscription)
     }
   },
-  onIntelligenceSuggestedAnswer: (callback: (data: { answer: string; question: string; confidence: number }) => void) => {
+  onIntelligenceSuggestedAnswer: (callback: (data: AnswerStreamEvent) => void) => {
     const subscription = (_: any, data: any) => callback(data)
     ipcRenderer.on("intelligence-suggested-answer", subscription)
     return () => {
@@ -888,6 +963,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   setRemoteDisplayPin: (pin: string) => ipcRenderer.invoke("set-remote-display-pin", pin),
   getRemoteDisplayPort: () => ipcRenderer.invoke("get-remote-display-port"),
   setRemoteDisplayPort: (port: number) => ipcRenderer.invoke("set-remote-display-port", port),
+  getRemoteDisplayEnabled: () => ipcRenderer.invoke("get-remote-display-enabled"),
+  setRemoteDisplayEnabled: (enabled: boolean) => ipcRenderer.invoke("set-remote-display-enabled", enabled),
 
   // Telemetry
   getTelemetrySettings: () => ipcRenderer.invoke("get-telemetry-settings"),

@@ -19,6 +19,7 @@ export const AboutSection: React.FC = () => {
     const [editedProfile, setEditedProfile] = useState<UserProfile | null>(null);
     const [isSaving, setIsSaving] = useState(false);
     const [saveSuccess, setSaveSuccess] = useState(false);
+    const [saveError, setSaveError] = useState('');
 
     useEffect(() => {
         if (window.electronAPI?.getUserProfile) {
@@ -55,28 +56,41 @@ export const AboutSection: React.FC = () => {
         setEditedProfile(profile);
         setIsEditing(true);
         setSaveSuccess(false);
+        setSaveError('');
     };
 
     const handleCancel = () => {
         setIsEditing(false);
         setEditedProfile(null);
+        setSaveError('');
     };
 
     const handleSave = async () => {
         if (!editedProfile || !window.electronAPI?.saveUserProfile) return;
 
         setIsSaving(true);
+        setSaveError('');
         try {
             const result = await window.electronAPI.saveUserProfile(editedProfile);
             if (result.success) {
-                setProfile(editedProfile);
+                const savedProfile = result.profile || editedProfile;
+                setProfile({
+                    fullName: savedProfile.fullName || '',
+                    preferredName: savedProfile.preferredName || '',
+                    email: savedProfile.email || '',
+                    currentRole: savedProfile.currentRole || '',
+                    company: savedProfile.company || '',
+                    targetRole: savedProfile.targetRole || ''
+                });
                 setIsEditing(false);
                 setSaveSuccess(true);
                 setTimeout(() => setSaveSuccess(false), 3000);
             } else {
+                setSaveError(result.error || 'Failed to save profile.');
                 console.error('Failed to save profile:', result.error);
             }
         } catch (error) {
+            setSaveError('Failed to save profile.');
             console.error('Error saving profile:', error);
         } finally {
             setIsSaving(false);
@@ -105,7 +119,7 @@ export const AboutSection: React.FC = () => {
                         Desktop Beta
                     </span>
                     <span className="px-3 py-1 rounded-full bg-white/5 text-text-tertiary text-[9px] font-bold border border-white/5 uppercase tracking-widest">
-                        {`v${APP_VERSION} Public Beta`}
+                        {`v${APP_VERSION} Windows Private Beta`}
                     </span>
                 </div>
                 <p className="text-center text-text-secondary text-sm leading-relaxed max-w-md">
@@ -282,6 +296,9 @@ export const AboutSection: React.FC = () => {
                                 )}
                             </div>
                         </div>
+                        {saveError && (
+                            <p className="mt-4 text-xs text-red-400 font-medium">{saveError}</p>
+                        )}
                     </div>
                 </div>
             )}
@@ -345,7 +362,7 @@ export const AboutSection: React.FC = () => {
                     <div>
                         <h4 className="text-xs font-black text-text-primary uppercase tracking-widest">Launch Platforms</h4>
                         <p className="text-[10px] text-text-tertiary mt-1 max-w-[220px] font-medium">
-                            Supported in v1.0.0 on Windows x64 and macOS arm64.
+                            This private beta supports Windows x64. Other platforms are deferred.
                         </p>
                     </div>
                 </div>

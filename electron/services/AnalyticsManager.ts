@@ -1,23 +1,21 @@
-import { SupabaseClient, createClient } from '@supabase/supabase-js';
+import { SupabaseClient } from '@supabase/supabase-js';
 import { launchConfig } from '../config/launchConfig';
 import { CredentialsManager } from './CredentialsManager';
 import { LicenseManager } from './LicenseManager';
+import { createSupabaseClientForDesktop } from './SupabaseClientFactory';
 
 const HEARTBEAT_INTERVAL_MS = 1000 * 60 * 5; // 5 minutes
 
 export class AnalyticsManager {
     private static instance: AnalyticsManager;
-    private supabase: SupabaseClient;
+    private supabase: SupabaseClient | null;
     private heartbeatInterval: NodeJS.Timeout | null = null;
     private isMeetingInProgress: boolean = false;
     private meetingStartTime: number | null = null;
     private currentMode: 'meeting' | 'interview' = 'meeting';
 
     private constructor() {
-        this.supabase = createClient(
-            launchConfig.remoteServices.supabaseUrl,
-            launchConfig.remoteServices.supabaseAnonKey
-        );
+        this.supabase = createSupabaseClientForDesktop('AnalyticsManager');
     }
 
     public static getInstance(): AnalyticsManager {
@@ -107,7 +105,7 @@ export class AnalyticsManager {
         durationMs: number;
         metadata?: any;
     }): Promise<void> {
-        if (!this.isTelemetryEnabled()) return;
+        if (!this.isTelemetryEnabled() || !this.supabase) return;
         try {
             const license = LicenseManager.getInstance();
             const state = license.getState();
@@ -146,7 +144,7 @@ export class AnalyticsManager {
         summary_status: string;
         metadata?: any;
     }): Promise<void> {
-        if (!this.isTelemetryEnabled()) return;
+        if (!this.isTelemetryEnabled() || !this.supabase) return;
         try {
             const license = LicenseManager.getInstance();
             const state = license.getState();
@@ -175,7 +173,7 @@ export class AnalyticsManager {
      * Report a business event (e.g., checkout_started, checkout_completed)
      */
     public async reportBusinessEvent(eventType: string, metadata?: any): Promise<void> {
-        if (!this.isTelemetryEnabled()) return;
+        if (!this.isTelemetryEnabled() || !this.supabase) return;
         try {
             const license = LicenseManager.getInstance();
             const state = license.getState();
@@ -202,7 +200,7 @@ export class AnalyticsManager {
      * Send heartbeat to Supabase RPC
      */
     private async sendHeartbeat(minutes: number, mode?: string): Promise<void> {
-        if (!this.isTelemetryEnabled()) return;
+        if (!this.isTelemetryEnabled() || !this.supabase) return;
         try {
             const license = LicenseManager.getInstance();
             const state = license.getState();

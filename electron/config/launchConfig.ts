@@ -19,10 +19,7 @@ export interface LaunchConfig {
         checksumsFileName: string;
         notesFileName: string;
         windowsInstallerName: string;
-        macZipName: string;
-        macDmgName: string;
         installScriptWindows: string;
-        installScriptMac: string;
         supportedPlatforms: Array<{
             id: string;
             platform: "windows" | "macos";
@@ -32,9 +29,13 @@ export interface LaunchConfig {
     };
     remoteServices: {
         supabaseUrl: string;
-        supabaseAnonKey: string;
+        supabasePublishableKey?: string;
+        supabaseAnonKey?: string;
         gumroadProductPermalink: string;
         gumroadVerifyUrl: string;
+        auth?: {
+            emailVerificationEnabled?: boolean;
+        };
     };
     support: {
         issuesUrl: string;
@@ -42,6 +43,9 @@ export interface LaunchConfig {
         rawContentBaseUrl: string;
         privacyDocPath: string;
         troubleshootingDocPath: string;
+    };
+    localStt: {
+        defaultChunkIntervalMs?: number;
     };
 }
 

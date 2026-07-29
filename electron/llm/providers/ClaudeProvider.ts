@@ -8,7 +8,7 @@ export class ClaudeProvider implements ILLMProvider {
     readonly name = "Claude";
     readonly isVisionCapable = true;
 
-    constructor(private client: Anthropic) { }
+    constructor(private client: Anthropic, private modelId: string = CLAUDE_MODEL) { }
 
     public isAvailable(): boolean {
         return !!this.client;
@@ -21,7 +21,7 @@ export class ClaudeProvider implements ILLMProvider {
     public async testConnection(): Promise<{ success: boolean; error?: string }> {
         try {
             const response = await this.client.messages.create({
-                model: CLAUDE_MODEL,
+                model: this.modelId,
                 max_tokens: 10,
                 messages: [{ role: "user", content: "Say hello" }]
             });
@@ -60,7 +60,7 @@ export class ClaudeProvider implements ILLMProvider {
         content.push({ type: "text", text: userMessage });
 
         const response = await this.client.messages.create({
-            model: CLAUDE_MODEL,
+            model: this.modelId,
             max_tokens: 8192,
             ...(payload.systemPrompt ? { system: payload.systemPrompt } : {}),
             messages: [{ role: "user", content }],
@@ -88,7 +88,7 @@ export class ClaudeProvider implements ILLMProvider {
 
     private async * streamInternal(userMessage: string, systemPrompt?: string): AsyncGenerator<string, void, unknown> {
         const stream = await this.client.messages.stream({
-            model: CLAUDE_MODEL,
+            model: this.modelId,
             max_tokens: 8192,
             ...(systemPrompt ? { system: systemPrompt } : {}),
             messages: [{ role: "user", content: userMessage }],
@@ -106,7 +106,7 @@ export class ClaudeProvider implements ILLMProvider {
         const base64Image = imageData.toString("base64");
 
         const stream = await this.client.messages.stream({
-            model: CLAUDE_MODEL,
+            model: this.modelId,
             max_tokens: 8192,
             ...(systemPrompt ? { system: systemPrompt } : {}),
             messages: [{
