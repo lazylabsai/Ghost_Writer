@@ -1,4 +1,5 @@
-use napi::bindgen_prelude::Buffer;
+use napi::bindgen_prelude::{AsyncTask, Buffer, Env};
+use napi::Task;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -59,6 +60,7 @@ enum LoadedEngine {
     Cohere(CohereModel),
 }
 
+#[derive(Clone)]
 #[napi(object)]
 pub struct LocalSttLoadOptions {
     pub model_id: String,
@@ -106,6 +108,67 @@ struct EngineState {
     engine_type: Option<EngineType>,
 }
 
+pub struct LoadModelTask {
+    state: Arc<Mutex<EngineState>>,
+    load_guard: Arc<Mutex<bool>>,
+    load_condvar: Arc<Condvar>,
+    options: LocalSttLoadOptions,
+}
+
+impl Task for LoadModelTask {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> napi::Result<Self::Output> {
+        load_model_with_guards(&self.state, &self.load_guard, &self.load_condvar, &self.options)
+    }
+
+    fn resolve(&mut self, _env: Env, _output: Self::Output) -> napi::Result<Self::JsValue> {
+        Ok(())
+    }
+}
+
+fn load_model_with_guards(
+    state: &Arc<Mutex<EngineState>>,
+    load_guard: &Arc<Mutex<bool>>,
+    load_condvar: &Arc<Condvar>,
+    options: &LocalSttLoadOptions,
+) -> napi::Result<()> {
+    {
+        let mut loading = load_guard.lock().unwrap_or_else(|e| e.into_inner());
+        while *loading {
+            loading = load_condvar.wait(loading).unwrap_or_else(|e| e.into_inner());
+        }
+        *loading = true;
+    }
+
+    let result = (|| {
+        let engine_type = EngineType::parse(&options.engine_type)?;
+        let model_path = Path::new(&options.model_path);
+        if !model_path.exists() {
+            return Err(napi::Error::from_reason(format!(
+                "Local STT model path does not exist: {}",
+                options.model_path
+            )));
+        }
+
+        let loaded = load_engine(&engine_type, model_path)?;
+        let mut guard = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.engine = Some(loaded);
+        guard.model_id = Some(options.model_id.clone());
+        guard.engine_type = Some(engine_type);
+        Ok(())
+    })();
+
+    {
+        let mut loading = load_guard.lock().unwrap_or_else(|e| e.into_inner());
+        *loading = false;
+        load_condvar.notify_all();
+    }
+
+    result
+}
+
 /// Native warm local transcription bridge.
 ///
 /// The engine is deliberately single-model. Loading a new model unloads the
@@ -115,6 +178,12 @@ pub struct LocalTranscriptionEngine {
     state: Arc<Mutex<EngineState>>,
     load_guard: Arc<Mutex<bool>>,
     load_condvar: Arc<Condvar>,
+}
+
+impl Default for LocalTranscriptionEngine {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[napi]
@@ -134,23 +203,17 @@ impl LocalTranscriptionEngine {
 
     #[napi]
     pub fn load_model(&self, options: LocalSttLoadOptions) -> napi::Result<()> {
-        {
-            let mut loading = self.load_guard.lock().unwrap_or_else(|e| e.into_inner());
-            while *loading {
-                loading = self.load_condvar.wait(loading).unwrap_or_else(|e| e.into_inner());
-            }
-            *loading = true;
-        }
+        load_model_with_guards(&self.state, &self.load_guard, &self.load_condvar, &options)
+    }
 
-        let result = self.load_model_inner(options);
-
-        {
-            let mut loading = self.load_guard.lock().unwrap_or_else(|e| e.into_inner());
-            *loading = false;
-            self.load_condvar.notify_all();
-        }
-
-        result
+    #[napi]
+    pub fn load_model_async(&self, options: LocalSttLoadOptions) -> AsyncTask<LoadModelTask> {
+        AsyncTask::new(LoadModelTask {
+            state: Arc::clone(&self.state),
+            load_guard: Arc::clone(&self.load_guard),
+            load_condvar: Arc::clone(&self.load_condvar),
+            options,
+        })
     }
 
     #[napi]
@@ -233,24 +296,6 @@ impl LocalTranscriptionEngine {
     #[napi]
     pub fn set_stt_accelerator(&self, settings: LocalSttAcceleratorSettings) -> napi::Result<()> {
         apply_accelerator_settings(settings)
-    }
-
-    fn load_model_inner(&self, options: LocalSttLoadOptions) -> napi::Result<()> {
-        let engine_type = EngineType::parse(&options.engine_type)?;
-        let model_path = Path::new(&options.model_path);
-        if !model_path.exists() {
-            return Err(napi::Error::from_reason(format!(
-                "Local STT model path does not exist: {}",
-                options.model_path
-            )));
-        }
-
-        let loaded = load_engine(&engine_type, model_path)?;
-        let mut state = self.lock_state();
-        state.engine = Some(loaded);
-        state.model_id = Some(options.model_id);
-        state.engine_type = Some(engine_type);
-        Ok(())
     }
 
     fn lock_state(&self) -> MutexGuard<'_, EngineState> {
@@ -377,7 +422,7 @@ fn transcribe_with_engine(
 }
 
 fn pcm16_to_f32(pcm16: &[u8]) -> napi::Result<Vec<f32>> {
-    if pcm16.len() % 2 != 0 {
+    if !pcm16.len().is_multiple_of(2) {
         return Err(napi::Error::from_reason(
             "PCM16 buffer length must be an even number of bytes",
         ));
