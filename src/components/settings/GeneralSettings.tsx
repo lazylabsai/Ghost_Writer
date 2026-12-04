@@ -210,7 +210,6 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         const loadInitialData = async () => {
             // Load Credentials
             try {
-                // @ts-ignore  
                 const creds = await window.electronAPI?.getStoredCredentials?.();
                 if (creds && creds.googleServiceAccountPath) {
                     setServiceAccountPath(creds.googleServiceAccountPath);
@@ -231,7 +230,10 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 
             // Load Languages
             if (window.electronAPI?.getRecognitionLanguages) {
-                const langs = await window.electronAPI.getRecognitionLanguages();
+                const [langs, settings] = await Promise.all([
+                    window.electronAPI.getRecognitionLanguages(),
+                    window.electronAPI.getAppSettings(),
+                ]);
                 setAvailableLanguages(langs);
 
                 const desiredOrder = [
@@ -254,7 +256,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 
                 setLanguageOptions(options);
 
-                const stored = localStorage.getItem('ghost_writer_recognition_language');
+                const stored = settings.recognitionLanguage;
                 if (!stored || stored === 'auto') {
                     setRecognitionLanguage('auto');
                     applyAutoLanguage(langs);
@@ -299,9 +301,9 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         }
     };
 
-    const handleLanguageChange = (key: string) => {
+    const handleLanguageChange = async (key: string) => {
         setRecognitionLanguage(key);
-        localStorage.setItem('ghost_writer_recognition_language', key);
+        await window.electronAPI.updateAppSettings({ recognitionLanguage: key });
 
         if (key === 'auto') {
             applyAutoLanguage(availableLanguages);

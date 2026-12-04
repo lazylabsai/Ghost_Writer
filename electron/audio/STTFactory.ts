@@ -9,6 +9,14 @@ export interface ISTT extends EventEmitter {
     start(): void | Promise<void>;
     stop(): void | Promise<void>;
     write(audioData: Buffer): void;
+    readonly prefersUtteranceInput?: boolean;
+    writeUtterance?(audioData: Buffer, metadata: {
+        segmentId: string;
+        start: number;
+        end: number;
+        capturedAt: number;
+    }): void | Promise<void>;
+    recover?(): void | Promise<void>;
     setRecognitionLanguage?(key: string): void;
     setSampleRate?(rate: number): void;
     setAudioChannelCount?(count: number): void;

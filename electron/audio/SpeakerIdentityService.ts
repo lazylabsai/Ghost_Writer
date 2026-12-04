@@ -3,6 +3,11 @@ import type { SpeakerRole, VoiceEnrollmentProfile } from '../../shared/meetingTy
 import { CredentialsManager } from '../services/CredentialsManager';
 import { DiarizationModelManager } from './DiarizationModelManager';
 import { classifySpeakerSimilarity } from '../../shared/speakerClassification';
+import {
+    analyzeEnrollmentSample,
+    getEnrollmentQualityError,
+    EnrollmentSampleQuality,
+} from './enrollmentQuality';
 
 const SAMPLE_RATE = 16_000;
 const BYTES_PER_SAMPLE = 2;
@@ -21,7 +26,7 @@ interface SherpaModule {
         createStream(): {
             acceptWaveform(input: { sampleRate: number; samples: Float32Array }): void;
         };
-        compute(stream: unknown): number[] | Float32Array;
+        compute(stream: unknown, enableExternalBuffer?: boolean): number[] | Float32Array;
     };
     OfflineSpeakerDiarization: new (config: unknown) => {
         sampleRate: number;
@@ -106,7 +111,7 @@ export class SpeakerIdentityService {
     }
 
     public async enroll(name: string, samples: Buffer[], sampleRate = SAMPLE_RATE): Promise<VoiceEnrollmentProfile> {
-        await this.initialize(false);
+        await this.initialize(true);
         const combinedBytes = samples.reduce((total, sample) => total + sample.length, 0);
         const durationMs = (combinedBytes / (sampleRate * BYTES_PER_SAMPLE)) * 1000;
         if (samples.length < 3) {
@@ -116,10 +121,11 @@ export class SpeakerIdentityService {
             throw new Error('Voice enrollment needs 20–30 seconds of clean speech across three samples.');
         }
 
-        const embeddings = samples.map((sample) => {
-            this.assertAudioQuality(sample);
-            return this.computeEmbedding(sample, sampleRate);
-        });
+        const embeddings: number[][] = [];
+        for (let index = 0; index < samples.length; index += 1) {
+            await this.validateEnrollmentSample(samples[index], index + 1, sampleRate);
+            embeddings.push(this.computeEmbedding(samples[index], sampleRate));
+        }
         const pairwiseSimilarities: number[] = [];
         for (let left = 0; left < embeddings.length; left += 1) {
             for (let right = left + 1; right < embeddings.length; right += 1) {
@@ -127,7 +133,16 @@ export class SpeakerIdentityService {
             }
         }
         if (pairwiseSimilarities.some((similarity) => !Number.isFinite(similarity) || similarity < 0.45)) {
-            throw new Error('Enrollment samples are inconsistent. Record all three samples with one speaker, steady distance, and low background noise.');
+            const averageSimilarity = embeddings.map((_, sampleIndex) => {
+                const peers = embeddings
+                    .map((embedding, peerIndex) => peerIndex === sampleIndex
+                        ? null
+                        : this.cosineSimilarity(embeddings[sampleIndex], embedding))
+                    .filter((value): value is number => value !== null);
+                return peers.reduce((sum, value) => sum + value, 0) / Math.max(1, peers.length);
+            });
+            const weakestSample = averageSimilarity.indexOf(Math.min(...averageSimilarity)) + 1;
+            throw new Error(`Sample ${weakestSample}: the voice does not match the other samples. Rerecord only this sample with one speaker at the same microphone distance.`);
         }
         const embedding = this.normalizedAverage(embeddings);
         const existing = this.getProfile();
@@ -159,6 +174,16 @@ export class SpeakerIdentityService {
         if (durationMs < MIN_CLASSIFICATION_MS) {
             return { role: 'unknown', confidence: 0, similarity: null, reason: 'Utterance is too short' };
         }
+        const quality = analyzeEnrollmentSample(pcm, sampleRate);
+        if (quality.rms < 0.01) {
+            return { role: 'unknown', confidence: 0, similarity: null, reason: 'Speech is too quiet' };
+        }
+        if (quality.clippingRatio > 0.02) {
+            return { role: 'unknown', confidence: 0, similarity: null, reason: 'Speech is clipped' };
+        }
+        if (quality.silencePercentage >= 10 && quality.snrDb < 6) {
+            return { role: 'unknown', confidence: 0, similarity: null, reason: 'Speech is too noisy' };
+        }
 
         const profile = this.getProfile();
         if (!profile) {
@@ -178,6 +203,47 @@ export class SpeakerIdentityService {
                 similarity: null,
                 reason: error instanceof Error ? error.message : String(error),
             };
+        }
+    }
+
+    public async validateEnrollmentSample(
+        pcm: Buffer,
+        sampleNumber: number,
+        sampleRate = SAMPLE_RATE,
+    ): Promise<EnrollmentSampleQuality> {
+        const quality = analyzeEnrollmentSample(pcm, sampleRate);
+        const qualityError = getEnrollmentQualityError(quality);
+        if (qualityError) {
+            throw new Error(`Sample ${sampleNumber}: ${qualityError}. Rerecord only this sample.`);
+        }
+        await this.initialize(true);
+        const diarized = await this.diarize(pcm, sampleRate);
+        const significantSpeakers = new Set(
+            diarized
+                .filter((segment) => segment.endMs - segment.startMs >= 600)
+                .map((segment) => segment.speakerId),
+        );
+        if (diarized.some((segment) => segment.overlap) || significantSpeakers.size > 1) {
+            throw new Error(`Sample ${sampleNumber}: more than one speaker or overlapping speech was detected. Rerecord only this sample while nobody else is speaking.`);
+        }
+        return quality;
+    }
+
+    public async validateEnrollmentConsistency(
+        acceptedSamples: Buffer[],
+        candidate: Buffer,
+        sampleNumber: number,
+        sampleRate = SAMPLE_RATE,
+    ): Promise<void> {
+        if (!acceptedSamples.length) return;
+        await this.initialize(false);
+        const candidateEmbedding = this.computeEmbedding(candidate, sampleRate);
+        const similarities = acceptedSamples.map((sample) => this.cosineSimilarity(
+            this.computeEmbedding(sample, sampleRate),
+            candidateEmbedding,
+        ));
+        if (similarities.some((similarity) => !Number.isFinite(similarity) || similarity < 0.45)) {
+            throw new Error(`Sample ${sampleNumber}: the voice does not match the accepted sample${acceptedSamples.length > 1 ? 's' : ''}. Rerecord only this sample with the same speaker and microphone distance.`);
         }
     }
 
@@ -214,7 +280,10 @@ export class SpeakerIdentityService {
         }
         const stream = this.extractor.createStream();
         stream.acceptWaveform({ sampleRate, samples: this.pcmToFloat32(pcm) });
-        return Array.from(this.extractor.compute(stream));
+        // sherpa-onnx-node defaults to an external native ArrayBuffer for
+        // performance. Electron does not allow that buffer type in this
+        // process, so request a regular V8-owned Float32Array instead.
+        return Array.from(this.extractor.compute(stream, false));
     }
 
     private pcmToFloat32(pcm: Buffer): Float32Array {
@@ -223,23 +292,6 @@ export class SpeakerIdentityService {
             samples[index] = pcm.readInt16LE(index * BYTES_PER_SAMPLE) / 32768;
         }
         return samples;
-    }
-
-    private assertAudioQuality(pcm: Buffer): void {
-        const sampleCount = Math.floor(pcm.length / BYTES_PER_SAMPLE);
-        if (sampleCount === 0) throw new Error('Voice enrollment sample is empty.');
-
-        let sumSquares = 0;
-        let clipped = 0;
-        for (let index = 0; index < sampleCount; index += 1) {
-            const value = pcm.readInt16LE(index * BYTES_PER_SAMPLE);
-            sumSquares += value * value;
-            if (Math.abs(value) >= 32_000) clipped += 1;
-        }
-        const rms = Math.sqrt(sumSquares / sampleCount) / 32768;
-        const clippingRatio = clipped / sampleCount;
-        if (rms < 0.012) throw new Error('Enrollment speech is too quiet. Move closer to the microphone and try again.');
-        if (clippingRatio > 0.01) throw new Error('Enrollment speech is clipping. Lower the microphone gain and try again.');
     }
 
     private normalizedAverage(embeddings: number[][]): number[] {

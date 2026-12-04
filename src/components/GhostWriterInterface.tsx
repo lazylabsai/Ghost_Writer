@@ -29,8 +29,7 @@ import {
     Info
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { dracula } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { CodeBlock } from './ui/CodeBlock';
 import { ModelSelector } from './ui/ModelSelector';
 import { SttProviderSelector } from './ui/SttProviderSelector';
 import TopPill from './ui/TopPill';
@@ -161,10 +160,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const [isManualRecording, setIsManualRecording] = useState(false);
     const isRecordingRef = useRef(false);  // Ref to track recording state (avoids stale closure)
     const [manualTranscript, setManualTranscript] = useState('');
-    const [showTranscript, setShowTranscript] = useState(() => {
-        const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-        return stored !== 'false';
-    });
+    const [showTranscript, setShowTranscript] = useState(true);
     const [activeShortcut, setActiveShortcut] = useState<string>("Ctrl+H");
 
     // Analytics State
@@ -178,8 +174,9 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     // Sync transcript setting and meeting mode
     useEffect(() => {
         if (typeof window !== 'undefined') {
-            const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-            setShowTranscript(stored !== 'false');
+            window.electronAPI.getAppSettings()
+                .then((settings) => setShowTranscript(settings.participantTranscriptVisible))
+                .catch(console.error);
 
             window.electronAPI.getContextDocuments?.().then((docs: any) => {
                 if (docs && docs.isMeetingMode) {
@@ -190,12 +187,10 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     }, []);
 
     useEffect(() => {
-        const handleStorage = () => {
-            const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-            setShowTranscript(stored !== 'false');
-        };
-        window.addEventListener('storage', handleStorage);
-        return () => window.removeEventListener('storage', handleStorage);
+        return window.electronAPI.onAppSettingsChanged((settings) => {
+            setShowTranscript(settings.participantTranscriptVisible);
+            setIsUndetectable(settings.undetectableMode);
+        });
     }, []);
 
     const [rollingTranscript, setRollingTranscript] = useState('');  // For interviewer rolling text bar
@@ -219,10 +214,6 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     // Settings State with Persistence
     const [isClickThrough, setIsClickThrough] = useState(false);
     const [isUndetectable, setIsUndetectable] = useState(false);
-    const [hideChatHidesWidget, setHideChatHidesWidget] = useState(() => {
-        const stored = localStorage.getItem('ghost_writer_hideChatHidesWidget');
-        return stored ? stored === 'true' : true;
-    });
 
     // Model Selection State
     const [currentModel, setCurrentModel] = useState<string>('gemini-3-flash-preview');
@@ -295,12 +286,6 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
         });
         return () => unsubscribe();
     }, []);
-
-    // Persist Settings
-    useEffect(() => {
-        localStorage.setItem('ghost_writer_undetectable', String(isUndetectable));
-        localStorage.setItem('ghost_writer_hideChatHidesWidget', String(hideChatHidesWidget));
-    }, [isUndetectable, hideChatHidesWidget]);
 
     // Auto-resize Window
     useLayoutEffect(() => {
@@ -464,6 +449,10 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
         // Real-time Transcripts
         cleanups.push(window.electronAPI.onNativeAudioTranscript((transcript) => {
+            if (transcript.retracted && transcript.segmentId) {
+                setTranscriptHistory(prev => prev.filter((entry) => entry.id !== transcript.segmentId));
+                return;
+            }
             // When Answer button is active, capture USER transcripts for voice input
             // Use ref to avoid stale closure issue
             if (isRecordingRef.current && transcript.speaker === 'user') {
@@ -489,13 +478,20 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
             // Add FINAL transcripts to split-screen transcript history (left panel)
             if (transcript.final && transcript.text.trim()) {
-                setTranscriptHistory(prev => [...prev, {
-                    id: transcript.segmentId,
-                    speaker: transcript.speaker,
-                    text: transcript.text,
-                    timestamp: transcript.timestamp,
-                    speakerConfidence: transcript.speakerConfidence,
-                }]);
+                setTranscriptHistory(prev => {
+                    const nextEntry = {
+                        id: transcript.segmentId,
+                        speaker: transcript.speaker,
+                        text: transcript.text,
+                        timestamp: transcript.timestamp,
+                        speakerConfidence: transcript.speakerConfidence,
+                    };
+                    const existingIndex = prev.findIndex((entry) => entry.id === transcript.segmentId);
+                    if (existingIndex < 0) return [...prev, nextEntry];
+                    const next = [...prev];
+                    next[existingIndex] = nextEntry;
+                    return next;
+                });
             }
 
             // Ignore user mic transcripts when not recording
@@ -598,7 +594,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
                 const existingIndex = prev.findIndex((message) => message.requestId === data.requestId);
                 if (data.status !== 'completed' || !data.answer) {
                     const statusText = data.status === 'no-clear-question'
-                        ? 'No clear interviewer question yet. Wait for a confidently identified question, then press Ctrl+J again.'
+                        ? 'No clear question from another participant yet. Wait for a confidently identified question, then press Ctrl+J again.'
                         : data.status === 'cancelled'
                             ? ''
                             : `Answer unavailable: ${data.error || 'The selected model did not produce a usable answer.'}`;
@@ -937,7 +933,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
                         requestId,
                         role: 'system',
                         text: result.status === 'no-clear-question'
-                            ? 'No clear interviewer question yet. Wait for a confidently identified question, then press Ctrl+J again.'
+                            ? 'No clear question from another participant yet. Wait for a confidently identified question, then press Ctrl+J again.'
                             : `Answer unavailable: ${result.error || 'The model did not return a usable answer.'}`,
                         intent: 'what_to_answer',
                     }]);
@@ -1158,7 +1154,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
                 setMessages(prev => [...prev, {
                     id: Date.now().toString(),
                     role: 'system',
-                    text: '⚠️ No voice detected from your microphone. (Note: Interviewer transcription is handled separately via "What to answer?").'
+                    text: 'No voice detected from your microphone. Other participants are transcribed separately for "What to answer?".'
                 }]);
                 return;
             }
@@ -1395,26 +1391,12 @@ Provide only the answer, nothing else.`;
                                                     <CopyCodeButton code={code} />
                                                 </div>
                                             </div>
-                                            <SyntaxHighlighter
+                                            <CodeBlock
+                                                code={code}
                                                 language={lang}
-                                                style={dracula}
-                                                customStyle={{
-                                                    margin: 0,
-                                                    borderRadius: 0,
-                                                    fontSize: '12px',
-                                                    background: 'transparent',
-                                                    padding: '12px',
-                                                    fontFamily: 'JetBrains Mono, Menlo, monospace',
-                                                    overflowX: 'auto',
-                                                    maxWidth: '100%',
-                                                    whiteSpace: 'pre'
-                                                }}
-                                                wrapLongLines={false}
-                                                showLineNumbers={true}
-                                                lineNumberStyle={{ minWidth: '2em', paddingRight: '1em', color: '#475569', textAlign: 'right' }}
-                                            >
-                                                {code}
-                                            </SyntaxHighlighter>
+                                                showLineNumbers
+                                                className="py-3"
+                                            />
                                         </div>
                                     );
                                 }
@@ -1566,26 +1548,12 @@ Provide only the answer, nothing else.`;
                                                 </div>
                                             </div>
 
-                                            <SyntaxHighlighter
+                                            <CodeBlock
+                                                code={code}
                                                 language={lang}
-                                                style={dracula}
-                                                customStyle={{
-                                                    margin: 0,
-                                                    borderRadius: 0,
-                                                    fontSize: '12px',
-                                                    background: 'transparent',
-                                                    padding: '12px',
-                                                    fontFamily: 'JetBrains Mono, Menlo, monospace',
-                                                    overflowX: 'auto',
-                                                    maxWidth: '100%',
-                                                    whiteSpace: 'pre'
-                                                }}
-                                                wrapLongLines={false}
-                                                showLineNumbers={true}
-                                                lineNumberStyle={{ minWidth: '2em', paddingRight: '1em', color: '#475569', textAlign: 'right' }}
-                                            >
-                                                {code}
-                                            </SyntaxHighlighter>
+                                                showLineNumbers
+                                                className="py-3"
+                                            />
                                         </div>
                                     );
                                 }
@@ -1672,10 +1640,27 @@ Provide only the answer, nothing else.`;
             {isExpanded && audioHealth && (
                 <div className="flex w-[1000px] max-w-full items-center gap-3 rounded-xl border border-white/10 bg-black/40 px-3 py-1.5 text-[10px] text-slate-400 backdrop-blur-xl">
                     <span className={audioHealth.microphoneStatus === 'ready' ? 'text-emerald-300' : 'text-orange-300'}>
-                        Mic {audioHealth.microphoneStatus}
+                        Mic {audioHealth.microphoneStatus} · {Math.round(audioHealth.microphoneLevel * 100)}%
                     </span>
                     <span>STT {audioHealth.sttStatus}</span>
-                    <span>{audioHealth.diarizationMode === 'cloud' ? 'Cloud' : 'Local'} diarization {audioHealth.diarizationStatus}</span>
+                    {audioHealth.mode === 'same-device-dual-stream' ? (
+                        <span className={audioHealth.systemAudioStatus === 'ready' ? 'text-emerald-300' : 'text-slate-400'}>
+                            Meeting audio {audioHealth.systemAudioStatus === 'starting' ? 'waiting' : audioHealth.systemAudioStatus}
+                        </span>
+                    ) : (
+                        <span>{audioHealth.diarizationMode === 'cloud' ? 'Cloud' : 'Local'} speaker ID {audioHealth.diarizationStatus}</span>
+                    )}
+                    {audioHealth.fallbackActive && (
+                        <span className="text-cyan-300">Fallback {audioHealth.fallbackSources.join(' + ')}</span>
+                    )}
+                    {audioHealth.mode === 'room-mic' && audioHealth.lastSpeakerConfidence !== null && (
+                        <span className={audioHealth.lastSpeakerConfidence >= 0.72 ? 'text-emerald-300' : 'text-orange-300'}>
+                            Speaker {Math.round(audioHealth.lastSpeakerConfidence * 100)}%
+                        </span>
+                    )}
+                    {audioHealth.uncertainSegments > 0 && (
+                        <span className="text-orange-300">{audioHealth.uncertainSegments} uncertain</span>
+                    )}
                     {audioHealth.transcriptionDelayMs !== null && (
                         <span>{(audioHealth.transcriptionDelayMs / 1000).toFixed(1)}s delay</span>
                     )}
@@ -1733,7 +1718,7 @@ Provide only the answer, nothing else.`;
                                                 <span className={`text-[9px] font-bold uppercase tracking-wider block mb-0.5 ${entry.speaker === 'interviewer' ? 'text-purple-400/70' : entry.speaker === 'user' ? 'text-blue-400/70' : 'text-orange-400/70'
                                                     }`}>
                                                     {entry.speaker === 'interviewer'
-                                                        ? (isMeetingMode ? 'Person' : 'Interviewer')
+                                                        ? (isMeetingMode ? 'Participant' : 'Interviewer')
                                                         : entry.speaker === 'user'
                                                             ? 'You'
                                                             : 'Unknown speaker'}
@@ -1774,7 +1759,7 @@ Provide only the answer, nothing else.`;
                         `}>
                                                         {msg.role === 'interviewer' && (
                                                             <div className="flex items-center gap-1.5 mb-1 text-[10px] text-slate-600 font-medium uppercase tracking-wider">
-                                                                {isMeetingMode ? 'Person 1' : 'Interviewer 1'}
+                                                                {isMeetingMode ? 'Participant' : 'Interviewer 1'}
                                                                 {msg.isStreaming && <span className="w-1 h-1 bg-green-500 rounded-full animate-pulse" />}
                                                             </div>
                                                         )}

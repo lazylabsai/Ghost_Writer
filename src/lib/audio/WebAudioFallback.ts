@@ -1,124 +1,205 @@
-/**
- * WebAudioFallback - Renderer-side audio capture fallback
- * 
- * Uses standard Web APIs (getDisplayMedia, getUserMedia) to capture audio
- * when the native Rust module fails to load or initialize.
- */
+import { Pcm16Resampler } from './Pcm16Resampler';
+import type { AudioSource, RawAudioFrame } from '../../../shared/meetingTypes';
 
+interface FallbackCapture {
+    stream: MediaStream;
+    audioContext: AudioContext;
+    node: AudioWorkletNode;
+    source: MediaStreamAudioSourceNode;
+    sink: GainNode;
+    resampler: Pcm16Resampler;
+    captureId: string;
+    sequence: number;
+    queue: RawAudioFrame[];
+    sending: boolean;
+    stopped: boolean;
+}
+
+const MAX_QUEUED_FRAMES = 8;
+
+/**
+ * Renderer audio fallback used only when native Windows capture is unavailable.
+ * AudioWorklet keeps capture off the UI thread, and every frame is resampled to
+ * PCM16 16 kHz mono before crossing IPC.
+ */
 export class WebAudioFallback {
     private static instance: WebAudioFallback;
-    private captures = new Map<'system' | 'microphone', {
-        stream: MediaStream;
-        audioContext: AudioContext;
-        processor: ScriptProcessorNode;
-        source: MediaStreamAudioSourceNode;
-    }>();
+    private captures = new Map<AudioSource, FallbackCapture>();
 
-    private constructor() { }
+    private constructor() {}
 
     public static getInstance(): WebAudioFallback {
-        if (!WebAudioFallback.instance) {
-            WebAudioFallback.instance = new WebAudioFallback();
-        }
+        if (!WebAudioFallback.instance) WebAudioFallback.instance = new WebAudioFallback();
         return WebAudioFallback.instance;
     }
 
-    /**
-     * Start capturing system audio via getDisplayMedia
-     */
     public async startSystemCapture(): Promise<void> {
-        try {
-            console.log('[WebAudioFallback] Requesting display media for system audio...');
-            const stream = await navigator.mediaDevices.getDisplayMedia({
-                video: true, // Required for getDisplayMedia, but we only want audio
-                audio: {
-                    echoCancellation: false,
-                    noiseSuppression: false,
-                    autoGainControl: false
-                }
-            });
-
-            const audioTracks = stream.getAudioTracks();
-            if (audioTracks.length === 0) {
-                stream.getTracks().forEach((track) => track.stop());
-                throw new Error('No audio track found in display media stream');
-            }
-
-            await this.setupProcessor('system', stream);
-            console.log('[WebAudioFallback] System audio capture started.');
-        } catch (err) {
-            console.error('[WebAudioFallback] Failed to start system capture:', err);
-            throw err;
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+            },
+        });
+        if (!stream.getAudioTracks().length) {
+            stream.getTracks().forEach((track) => track.stop());
+            throw new Error('The shared display did not include audio. Enable Share audio and try again.');
         }
+        await this.setupProcessor('system', stream);
     }
 
-    /**
-     * Start capturing microphone audio via getUserMedia
-     */
-    public async startMicCapture(): Promise<void> {
-        try {
-            console.log('[WebAudioFallback] Requesting user media for microphone...');
-            const micStream = await navigator.mediaDevices.getUserMedia({
-                audio: {
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: true
-                }
-            });
-
-            await this.setupProcessor('microphone', micStream);
-            console.log('[WebAudioFallback] Microphone capture started.');
-        } catch (err) {
-            console.error('[WebAudioFallback] Failed to start mic capture:', err);
-            throw err;
-        }
+    public async startMicCapture(deviceId?: string, deviceName?: string): Promise<void> {
+        const browserDeviceId = await this.resolveBrowserMicrophone(deviceId, deviceName);
+        const selectedDevice = browserDeviceId
+            ? { exact: browserDeviceId }
+            : undefined;
+        const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+                ...(selectedDevice ? { deviceId: selectedDevice } : {}),
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+                channelCount: 1,
+            },
+        });
+        await this.setupProcessor('microphone', stream);
     }
 
-    private async setupProcessor(sourceType: 'system' | 'microphone', stream: MediaStream): Promise<void> {
+    private async resolveBrowserMicrophone(deviceId?: string, deviceName?: string): Promise<string | undefined> {
+        if (!deviceId || deviceId === 'default') return undefined;
+        const devices = (await navigator.mediaDevices.enumerateDevices())
+            .filter((device) => device.kind === 'audioinput');
+        const exact = devices.find((device) => device.deviceId === deviceId);
+        if (exact) return exact.deviceId;
+        const normalizedName = String(deviceName || '').trim().toLocaleLowerCase();
+        const labelMatch = normalizedName
+            ? devices.find((device) => {
+                const label = device.label.trim().toLocaleLowerCase();
+                if (!label) return false;
+                return label === normalizedName || label.includes(normalizedName) || normalizedName.includes(label);
+            })
+            : undefined;
+        if (labelMatch) return labelMatch.deviceId;
+        void window.electronAPI?.reportAudioFallbackIssue?.(
+            'microphone',
+            'The selected native microphone could not be mapped to the fallback capture device. Using the Windows default microphone.',
+        );
+        return undefined;
+    }
+
+    private async setupProcessor(sourceType: AudioSource, stream: MediaStream): Promise<void> {
         this.stop(sourceType);
-        const audioContext = new AudioContext({ sampleRate: 16000 });
+        const audioContext = new AudioContext();
+        await audioContext.audioWorklet.addModule('/audio-capture-processor.js');
+        if (audioContext.state === 'suspended') await audioContext.resume();
         const source = audioContext.createMediaStreamSource(stream);
+        const node = new AudioWorkletNode(audioContext, 'ghost-writer-audio-capture', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [1],
+        });
+        const sink = audioContext.createGain();
+        sink.gain.value = 0;
+        source.connect(node);
+        node.connect(sink);
+        sink.connect(audioContext.destination);
 
-        // Use 2 channels input to capture stereo system audio, out 1 channel mono
-        const processor = audioContext.createScriptProcessor(4096, 2, 1);
-
-        processor.onaudioprocess = (e) => {
-            const left = e.inputBuffer.getChannelData(0);
-            const right = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : left;
-
-            // Convert Stereo Float32 to Mono Int16 PCM
-            const pcmData = new Int16Array(left.length);
-            for (let i = 0; i < left.length; i++) {
-                // Sum and average channels for mono
-                const s = Math.max(-1, Math.min(1, (left[i] + right[i]) / 2));
-                pcmData[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-            }
-
-            // Stream to Main process
-            if (window.electronAPI?.sendRawAudio) {
-                window.electronAPI.sendRawAudio({
-                    source: sourceType,
-                    pcm: new Uint8Array(pcmData.buffer),
-                    sampleRate: audioContext.sampleRate,
-                    channels: 1,
-                    capturedAt: Date.now(),
-                });
-            }
+        const capture: FallbackCapture = {
+            stream,
+            audioContext,
+            node,
+            source,
+            sink,
+            resampler: new Pcm16Resampler(audioContext.sampleRate),
+            captureId: crypto.randomUUID(),
+            sequence: 0,
+            queue: [],
+            sending: false,
+            stopped: false,
         };
-
-        source.connect(processor);
-        processor.connect(audioContext.destination);
-        this.captures.set(sourceType, { stream, audioContext, processor, source });
+        const epochMs = Date.now() - (audioContext.currentTime * 1_000);
+        node.port.onmessage = (event: MessageEvent<{
+            samples: Float32Array;
+            currentFrame: number;
+            sampleRate: number;
+        }>) => {
+            const pcm = capture.resampler.process(new Float32Array(event.data.samples));
+            if (!pcm.byteLength || capture.stopped) return;
+            const capturedAt = Math.round(epochMs + (event.data.currentFrame / event.data.sampleRate * 1_000));
+            this.enqueue(sourceType, capture, {
+                source: sourceType,
+                pcm,
+                sampleRate: 16_000,
+                channels: 1,
+                capturedAt,
+                captureId: capture.captureId,
+                sequence: capture.sequence++,
+            });
+        };
+        node.onprocessorerror = () => {
+            void window.electronAPI?.reportAudioFallbackIssue?.(
+                sourceType,
+                'Audio fallback processor stopped. Re-select the audio device.',
+            );
+        };
+        for (const track of stream.getTracks()) {
+            track.addEventListener('ended', () => {
+                if (!capture.stopped) {
+                    void window.electronAPI?.reportAudioFallbackIssue?.(
+                        sourceType,
+                        sourceType === 'microphone'
+                            ? 'Microphone was unplugged or permission was revoked. Reconnect it and restart capture.'
+                            : 'Shared meeting audio ended. Share the meeting window with audio again.',
+                    );
+                }
+            });
+        }
+        this.captures.set(sourceType, capture);
     }
 
-    public stop(sourceType?: 'system' | 'microphone'): void {
+    private enqueue(source: AudioSource, capture: FallbackCapture, frame: RawAudioFrame): void {
+        if (capture.queue.length >= MAX_QUEUED_FRAMES) {
+            capture.queue.shift();
+            void window.electronAPI?.reportAudioFallbackIssue?.(
+                source,
+                'Audio processing fell behind. One fallback frame was dropped.',
+            );
+        }
+        capture.queue.push(frame);
+        void this.drain(capture);
+    }
+
+    private async drain(capture: FallbackCapture): Promise<void> {
+        if (capture.sending) return;
+        capture.sending = true;
+        try {
+            while (capture.queue.length && !capture.stopped) {
+                const frame = capture.queue.shift();
+                if (!frame) continue;
+                const acknowledgement = await window.electronAPI?.sendRawAudio?.(frame);
+                if (acknowledgement && !acknowledgement.accepted) {
+                    capture.queue = [];
+                    break;
+                }
+            }
+        } finally {
+            capture.sending = false;
+        }
+    }
+
+    public stop(sourceType?: AudioSource): void {
         const targets = sourceType
             ? [[sourceType, this.captures.get(sourceType)] as const]
             : Array.from(this.captures.entries());
         for (const [key, capture] of targets) {
             if (!capture) continue;
-            capture.processor.disconnect();
+            capture.stopped = true;
+            capture.queue = [];
+            capture.node.port.onmessage = null;
+            capture.node.disconnect();
             capture.source.disconnect();
+            capture.sink.disconnect();
             capture.stream.getTracks().forEach((track) => track.stop());
             void capture.audioContext.close();
             this.captures.delete(key);

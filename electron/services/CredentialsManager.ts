@@ -16,6 +16,10 @@ import type {
     MeetingAudioMode,
     VoiceEnrollmentProfile,
 } from '../../shared/meetingTypes';
+import {
+    normalizeAppSettings,
+    type AppSettings,
+} from '../../shared/appSettings';
 
 const log = logger.createChild('CredentialsManager');
 
@@ -88,11 +92,14 @@ export interface StoredCredentials {
     authExpiresAt?: number | null;
     modelPreference?: string;
     openrouterApiKey?: string;
+    verifiedAnswerModels?: Record<string, { verifiedAt: number; version: number }>;
     remoteDisplayPin?: string;
     remoteDisplayPort?: number;
     remoteDisplayEnabled?: boolean;
     meetingAudioMode?: MeetingAudioMode;
     diarizationMode?: DiarizationMode;
+    appSettings?: AppSettings;
+    rendererSettingsMigrated?: boolean;
     voiceEnrollmentProfile?: VoiceEnrollmentProfile;
     // Stealth Mode
     isUndetectable?: boolean;
@@ -192,11 +199,11 @@ export class CredentialsManager {
     }
 
     public getMeetingAudioMode(): MeetingAudioMode {
-        return this.credentials.meetingAudioMode || 'same-device-dual-stream';
+        return this.readAppSettingsSnapshot().meetingAudioMode;
     }
 
     public getDiarizationMode(): DiarizationMode {
-        return this.credentials.diarizationMode || 'cloud';
+        return this.readAppSettingsSnapshot().diarizationMode;
     }
 
     public getVoiceEnrollmentProfile(): VoiceEnrollmentProfile | null {
@@ -230,6 +237,33 @@ export class CredentialsManager {
 
     public getCustomProviders(): CustomProvider[] {
         return this.credentials.customProviders || [];
+    }
+
+    public getVerifiedAnswerModels(): Record<string, { verifiedAt: number; version: number }> {
+        return { ...(this.credentials.verifiedAnswerModels || {}) };
+    }
+
+    public setVerifiedAnswerModel(cacheKey: string, record: { verifiedAt: number; version: number }): void {
+        if (!cacheKey) return;
+        this.credentials.verifiedAnswerModels = {
+            ...(this.credentials.verifiedAnswerModels || {}),
+            [cacheKey]: { verifiedAt: record.verifiedAt, version: record.version },
+        };
+        this.saveCredentials();
+    }
+
+    public clearVerifiedAnswerModel(cacheKey?: string): void {
+        if (cacheKey) {
+            if (!this.credentials.verifiedAnswerModels || !(cacheKey in this.credentials.verifiedAnswerModels)) {
+                return;
+            }
+            const next = { ...this.credentials.verifiedAnswerModels };
+            delete next[cacheKey];
+            this.credentials.verifiedAnswerModels = next;
+        } else {
+            delete this.credentials.verifiedAnswerModels;
+        }
+        this.saveCredentials();
     }
 
     public getSttProvider(): SttProvider {
@@ -308,7 +342,7 @@ export class CredentialsManager {
     }
 
     public getIsUndetectable(): boolean {
-        return !!this.credentials.isUndetectable;
+        return this.readAppSettingsSnapshot().undetectableMode;
     }
 
     public getDisguiseMode(): string | undefined {
@@ -413,13 +447,17 @@ export class CredentialsManager {
     }
 
     public setMeetingAudioMode(mode: MeetingAudioMode): void {
-        this.credentials.meetingAudioMode = mode;
-        this.saveCredentials();
+        this.writeAppSettingsSnapshot({
+            ...this.readAppSettingsSnapshot(),
+            meetingAudioMode: mode,
+        });
     }
 
     public setDiarizationMode(mode: DiarizationMode): void {
-        this.credentials.diarizationMode = mode;
-        this.saveCredentials();
+        this.writeAppSettingsSnapshot({
+            ...this.readAppSettingsSnapshot(),
+            diarizationMode: mode,
+        });
     }
 
     public setVoiceEnrollmentProfile(profile: VoiceEnrollmentProfile | null): void {
@@ -574,9 +612,48 @@ export class CredentialsManager {
     }
 
     public setIsUndetectable(enabled: boolean): void {
-        this.credentials.isUndetectable = enabled;
-        this.saveCredentials();
+        this.writeAppSettingsSnapshot({
+            ...this.readAppSettingsSnapshot(),
+            undetectableMode: enabled,
+        });
         console.log(`[CredentialsManager] Undetectable mode set to: ${enabled}`);
+    }
+
+    public readAppSettingsSnapshot(): AppSettings {
+        const settings = normalizeAppSettings(this.credentials.appSettings || {
+            meetingAudioMode: this.credentials.meetingAudioMode,
+            diarizationMode: this.credentials.diarizationMode,
+            undetectableMode: this.credentials.isUndetectable,
+        });
+
+        const needsMigration = !this.credentials.appSettings
+            || this.credentials.meetingAudioMode !== undefined
+            || this.credentials.diarizationMode !== undefined
+            || this.credentials.isUndetectable !== undefined;
+        if (needsMigration) {
+            this.credentials.appSettings = settings;
+            delete this.credentials.meetingAudioMode;
+            delete this.credentials.diarizationMode;
+            delete this.credentials.isUndetectable;
+            this.saveCredentials();
+        }
+
+        return { ...settings };
+    }
+
+    public writeAppSettingsSnapshot(settings: AppSettings, rendererSettingsMigrated?: boolean): void {
+        this.credentials.appSettings = normalizeAppSettings(settings);
+        if (rendererSettingsMigrated) {
+            this.credentials.rendererSettingsMigrated = true;
+        }
+        delete this.credentials.meetingAudioMode;
+        delete this.credentials.diarizationMode;
+        delete this.credentials.isUndetectable;
+        this.saveCredentials();
+    }
+
+    public hasMigratedRendererSettings(): boolean {
+        return this.credentials.rendererSettingsMigrated === true;
     }
 
     public setDisguiseMode(mode: string): void {

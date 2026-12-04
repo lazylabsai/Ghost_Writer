@@ -10,6 +10,7 @@
  */
 
 import { EventEmitter } from 'events';
+import crypto from 'crypto';
 import WebSocket from 'ws';
 import { ENGLISH_VARIANTS } from '../config/languages';
 
@@ -20,6 +21,29 @@ const CONNECT_TIMEOUT_MS = 15000;
 const DEFAULT_LANGUAGE = 'en-US';
 const MAX_RECONNECT_BUFFER_SECONDS = 5;
 
+export function buildDeepgramStreamingUrl(
+    sampleRate: number,
+    channels: number,
+    language: string,
+): string {
+    const query = new URLSearchParams({
+        model: 'nova-3',
+        language,
+        encoding: 'linear16',
+        sample_rate: String(sampleRate),
+        channels: String(channels),
+        smart_format: 'true',
+        interim_results: 'true',
+        endpointing: '300',
+        utterance_end_ms: '1000',
+        vad_events: 'true',
+        // diarize_model both enables diarization and selects the supported
+        // streaming model. Deepgram rejects it when combined with diarize=true.
+        diarize_model: 'latest',
+    });
+    return `wss://api.deepgram.com/v1/listen?${query.toString()}`;
+}
+
 interface DeepgramWord {
     word?: string;
     punctuated_word?: string;
@@ -27,6 +51,12 @@ interface DeepgramWord {
     end?: number;
     confidence?: number;
     speaker?: number;
+}
+
+interface ActiveDeepgramUtterance {
+    segmentId: string;
+    speakerId: string | null;
+    finalizedWords: Map<string, DeepgramWord>;
 }
 
 export class DeepgramStreamingSTT extends EventEmitter {
@@ -46,6 +76,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
     private pendingAudioBytes = 0;
     private totalAudioBytesAccepted = 0;
     private connectionBaseSeconds = 0;
+    private activeUtterances = new Map<string, ActiveDeepgramUtterance>();
 
     constructor(apiKey: string) {
         super();
@@ -109,7 +140,17 @@ export class DeepgramStreamingSTT extends EventEmitter {
         this.pendingAudioBytes = 0;
         this.totalAudioBytesAccepted = 0;
         this.connectionBaseSeconds = 0;
+        this.activeUtterances.clear();
         console.log('[DeepgramStreaming] Stopped');
+    }
+
+    public recover(): void {
+        if (!this.shouldReconnect) return;
+        if (this.ws && this.ws.readyState !== WebSocket.CLOSED) {
+            this.ws.terminate();
+            return;
+        }
+        this.scheduleReconnect();
     }
 
     // =========================================================================
@@ -146,21 +187,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
             return Promise.reject(error);
         }
 
-        const query = new URLSearchParams({
-            model: 'nova-3',
-            language: this.language,
-            encoding: 'linear16',
-            sample_rate: String(this.sampleRate),
-            channels: String(this.numChannels),
-            smart_format: 'true',
-            interim_results: 'true',
-            endpointing: '300',
-            utterance_end_ms: '1000',
-            vad_events: 'true',
-            diarize: 'true',
-            diarize_model: 'latest',
-        });
-        const url = `wss://api.deepgram.com/v1/listen?${query.toString()}`;
+        const url = buildDeepgramStreamingUrl(this.sampleRate, this.numChannels, this.language);
 
         console.log(`[DeepgramStreaming] Connecting (rate=${this.sampleRate}, ch=${this.numChannels})...`);
 
@@ -244,7 +271,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
     // =========================================================================
 
     private scheduleReconnect(): void {
-        if (!this.shouldReconnect) return;
+        if (!this.shouldReconnect || this.reconnectTimer) return;
 
         const delay = Math.min(
             RECONNECT_BASE_DELAY_MS * Math.pow(2, this.reconnectAttempts),
@@ -255,6 +282,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
         console.log(`[DeepgramStreaming] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})...`);
 
         this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
             if (this.shouldReconnect) {
                 void this.connect();
             }
@@ -328,6 +356,10 @@ export class DeepgramStreamingSTT extends EventEmitter {
     }
 
     private handleMessage(msg: any): void {
+        if (msg.type === 'UtteranceEnd') {
+            this.finalizeActiveUtterances();
+            return;
+        }
         if (msg.type !== 'Results') return;
         const alternative = msg.channel?.alternatives?.[0];
         const transcript = String(alternative?.transcript || '').trim();
@@ -336,7 +368,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
         const words = Array.isArray(alternative.words)
             ? alternative.words as DeepgramWord[]
             : [];
-        const isFinal = Boolean(msg.is_final || msg.speech_final);
+        const isFinal = Boolean(msg.speech_final);
         if (!words.length) {
             const start = Number(msg.start || 0) + this.connectionBaseSeconds;
             const duration = Number(msg.duration || 0);
@@ -363,27 +395,91 @@ export class DeepgramStreamingSTT extends EventEmitter {
             }
         }
 
+        const touchedKeys = new Set<string>();
         for (const group of groups) {
             const first = group[0];
-            const last = group[group.length - 1];
-            const start = Number(first.start ?? msg.start ?? 0) + this.connectionBaseSeconds;
-            const end = Number(last.end ?? (Number(msg.start || 0) + Number(msg.duration || 0))) + this.connectionBaseSeconds;
+            const speakerId = first.speaker === undefined ? null : `deepgram-${first.speaker}`;
+            const key = speakerId || 'unknown';
+            touchedKeys.add(key);
+            let active = this.activeUtterances.get(key);
+            if (!active) {
+                active = {
+                    segmentId: crypto.randomUUID(),
+                    speakerId,
+                    finalizedWords: new Map(),
+                };
+                this.activeUtterances.set(key, active);
+            }
+            const normalizedGroup = group.map((word) => ({
+                ...word,
+                start: Number(word.start ?? msg.start ?? 0) + this.connectionBaseSeconds,
+                end: Number(word.end ?? (Number(msg.start || 0) + Number(msg.duration || 0))) + this.connectionBaseSeconds,
+            }));
+            if (msg.is_final) {
+                for (const word of normalizedGroup) {
+                    active.finalizedWords.set(this.wordKey(word), word);
+                }
+            }
+            const combined = [
+                ...active.finalizedWords.values(),
+                ...(msg.is_final ? [] : normalizedGroup),
+            ]
+                .filter((word, index, all) => all.findIndex((candidate) => this.wordKey(candidate) === this.wordKey(word)) === index)
+                .sort((left, right) => Number(left.start || 0) - Number(right.start || 0));
+            const firstCombined = combined[0];
+            const lastCombined = combined[combined.length - 1];
+            const start = Number(firstCombined?.start ?? msg.start ?? 0);
+            const end = Number(lastCombined?.end ?? (Number(msg.start || 0) + Number(msg.duration || 0)));
             const overlap = words.some((word, index) => (
                 index > 0
                 && word.speaker !== words[index - 1].speaker
                 && Number(word.start || 0) < Number(words[index - 1].end || 0)
             ));
             this.emit('transcript', {
-                text: group.map((word) => word.punctuated_word || word.word || '').join(' ').trim(),
+                segmentId: active.segmentId,
+                text: combined.map((word) => word.punctuated_word || word.word || '').join(' ').trim(),
                 isFinal,
-                confidence: group.reduce((sum, word) => sum + Number(word.confidence ?? 1), 0) / group.length,
+                confidence: combined.reduce((sum, word) => sum + Number(word.confidence ?? 1), 0) / Math.max(1, combined.length),
                 provider: 'deepgram',
                 start,
                 end,
-                speakerId: first.speaker === undefined ? null : `deepgram-${first.speaker}`,
+                speakerId,
                 overlap,
             });
         }
+        if (msg.speech_final) {
+            for (const key of [...this.activeUtterances.keys()]) {
+                if (!touchedKeys.has(key)) this.emitFinalizedUtterance(key);
+            }
+            this.activeUtterances.clear();
+        }
+    }
+
+    private finalizeActiveUtterances(): void {
+        for (const key of [...this.activeUtterances.keys()]) this.emitFinalizedUtterance(key);
+        this.activeUtterances.clear();
+    }
+
+    private emitFinalizedUtterance(key: string): void {
+        const active = this.activeUtterances.get(key);
+        if (!active || !active.finalizedWords.size) return;
+        const words = [...active.finalizedWords.values()]
+            .sort((left, right) => Number(left.start || 0) - Number(right.start || 0));
+        this.emit('transcript', {
+            segmentId: active.segmentId,
+            text: words.map((word) => word.punctuated_word || word.word || '').join(' ').trim(),
+            isFinal: true,
+            confidence: words.reduce((sum, word) => sum + Number(word.confidence ?? 1), 0) / words.length,
+            provider: 'deepgram',
+            start: Number(words[0]?.start || 0),
+            end: Number(words[words.length - 1]?.end || words[0]?.start || 0),
+            speakerId: active.speakerId,
+            overlap: false,
+        });
+    }
+
+    private wordKey(word: DeepgramWord): string {
+        return `${Number(word.start || 0).toFixed(3)}:${Number(word.end || 0).toFixed(3)}:${word.word || ''}`;
     }
 
     private bytesToSeconds(bytes: number): number {

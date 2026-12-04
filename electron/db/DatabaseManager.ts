@@ -6,6 +6,7 @@ import fs from 'fs';
 import { logger, ModuleLogger } from '../utils/logger';
 import { normalizeUserProfile } from '../utils/userIdentity';
 import type { AudioSource, SpeakerRole } from '../../shared/meetingTypes';
+import { migrateDatabase } from './migrations/DatabaseMigrator';
 
 // Interfaces for our data objects
 export interface Meeting {
@@ -108,216 +109,15 @@ export class DatabaseManager {
             }
 
             this.db = new Database(this.dbPath);
-            this.runMigrations();
+            this.db.pragma('foreign_keys = ON');
+            const migrationResult = migrateDatabase(this.db, this.dbPath, this.log);
+            if (migrationResult.applied.length > 0) {
+                this.log.info('Database migrations completed', { ...migrationResult });
+            }
         } catch (error) {
             this.log.error('Failed to initialize database', error);
             throw error;
         }
-    }
-
-    private runMigrations() {
-        if (!this.db) return;
-
-        const createMeetingsTable = `
-            CREATE TABLE IF NOT EXISTS meetings (
-                id TEXT PRIMARY KEY,
-                title TEXT,
-                start_time INTEGER,
-                duration_ms INTEGER,
-                summary_json TEXT, -- JSON containing actionItems, keyPoints, and legacy summary text if needed
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                calendar_event_id TEXT,
-                source TEXT,
-                screenshots_json TEXT
-            );
-        `;
-
-        const createTranscriptsTable = `
-            CREATE TABLE IF NOT EXISTS transcripts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT,
-                speaker TEXT,
-                content TEXT,
-                timestamp_ms INTEGER,
-                segment_id TEXT,
-                start_timestamp_ms INTEGER,
-                end_timestamp_ms INTEGER,
-                source TEXT,
-                stt_provider TEXT,
-                diarization_provider TEXT,
-                speaker_id TEXT,
-                speaker_confidence REAL,
-                transcript_confidence REAL,
-                overlap INTEGER DEFAULT 0,
-                is_final INTEGER DEFAULT 1,
-                FOREIGN KEY(meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
-            );
-        `;
-
-        const createAiInteractionsTable = `
-            CREATE TABLE IF NOT EXISTS ai_interactions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT,
-                type TEXT,
-                timestamp INTEGER,
-                user_query TEXT,
-                ai_response TEXT,
-                metadata_json TEXT, -- JSON for lists or extra data
-                FOREIGN KEY(meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
-            );
-        `;
-
-        this.db.exec(createMeetingsTable);
-        this.db.exec(createTranscriptsTable);
-        this.db.exec(createAiInteractionsTable);
-
-        const createUserProfileTable = `
-            CREATE TABLE IF NOT EXISTS user_profile (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                full_name TEXT NOT NULL,
-                preferred_name TEXT,
-                email TEXT,
-                email_normalized TEXT,
-                current_role TEXT,
-                company TEXT,
-                target_role TEXT,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-            );
-        `;
-        this.db.exec(createUserProfileTable);
-
-        try {
-            this.db.exec("ALTER TABLE user_profile ADD COLUMN email_normalized TEXT");
-        } catch (e) { /* Column likely exists */ }
-
-        try {
-            this.db.exec(`
-                UPDATE user_profile
-                SET email_normalized = lower(trim(email))
-                WHERE email IS NOT NULL
-                  AND trim(email) != ''
-                  AND (email_normalized IS NULL OR email_normalized = '')
-            `);
-            this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_user_profile_email_normalized ON user_profile(email_normalized) WHERE email_normalized IS NOT NULL");
-        } catch (e) { /* Best-effort migration for older local DBs */ }
-
-        // RAG: Semantic chunks with embeddings
-        const createChunksTable = `
-            CREATE TABLE IF NOT EXISTS chunks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT NOT NULL,
-                chunk_index INTEGER NOT NULL,
-                speaker TEXT,
-                start_timestamp_ms INTEGER,
-                end_timestamp_ms INTEGER,
-                cleaned_text TEXT NOT NULL,
-                token_count INTEGER NOT NULL,
-                embedding BLOB,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
-            );
-        `;
-        this.db.exec(createChunksTable);
-
-        // RAG: Meeting-level summaries for global search
-        const createChunkSummariesTable = `
-            CREATE TABLE IF NOT EXISTS chunk_summaries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT NOT NULL UNIQUE,
-                summary_text TEXT NOT NULL,
-                embedding BLOB,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
-            );
-        `;
-        this.db.exec(createChunkSummariesTable);
-
-        // RAG: Embedding queue for retry/failure handling
-        const createEmbeddingQueueTable = `
-            CREATE TABLE IF NOT EXISTS embedding_queue (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT NOT NULL,
-                chunk_id INTEGER,
-                status TEXT DEFAULT 'pending',
-                retry_count INTEGER DEFAULT 0,
-                error_message TEXT,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                processed_at TEXT
-            );
-        `;
-        this.db.exec(createEmbeddingQueueTable);
-
-        // Create index for chunks lookup
-        try {
-            this.db.exec("CREATE INDEX IF NOT EXISTS idx_chunks_meeting ON chunks(meeting_id)");
-        } catch (e) { /* Index may exist */ }
-
-        // Migration for existing tables
-        try {
-            this.db.exec("ALTER TABLE meetings ADD COLUMN calendar_event_id TEXT");
-        } catch (e) { /* Column likely exists */ }
-
-        try {
-            this.db.exec("ALTER TABLE meetings ADD COLUMN source TEXT");
-        } catch (e) { /* Column likely exists */ }
-
-        try {
-            this.db.exec("ALTER TABLE meetings ADD COLUMN context_json TEXT");
-        } catch (e) { /* Column likely exists */ }
-
-        try {
-            this.db.exec("ALTER TABLE meetings ADD COLUMN is_processed INTEGER DEFAULT 1"); // Default to 1 (true) for existing records
-        } catch (e) { /* Column likely exists */ }
-
-        const transcriptMigrations = [
-            "ALTER TABLE transcripts ADD COLUMN segment_id TEXT",
-            "ALTER TABLE transcripts ADD COLUMN start_timestamp_ms INTEGER",
-            "ALTER TABLE transcripts ADD COLUMN end_timestamp_ms INTEGER",
-            "ALTER TABLE transcripts ADD COLUMN source TEXT",
-            "ALTER TABLE transcripts ADD COLUMN stt_provider TEXT",
-            "ALTER TABLE transcripts ADD COLUMN diarization_provider TEXT",
-            "ALTER TABLE transcripts ADD COLUMN speaker_id TEXT",
-            "ALTER TABLE transcripts ADD COLUMN speaker_confidence REAL",
-            "ALTER TABLE transcripts ADD COLUMN transcript_confidence REAL",
-            "ALTER TABLE transcripts ADD COLUMN overlap INTEGER DEFAULT 0",
-            "ALTER TABLE transcripts ADD COLUMN is_final INTEGER DEFAULT 1",
-        ];
-        for (const migration of transcriptMigrations) {
-            try {
-                this.db.exec(migration);
-            } catch {
-                // Backward-compatible migration: the column already exists.
-            }
-        }
-        try {
-            this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_transcripts_segment_id ON transcripts(segment_id) WHERE segment_id IS NOT NULL");
-        } catch {
-            // Existing databases remain readable even if an old duplicate prevents this index.
-        }
-
-        // Token usage tracking table
-        const createTokenUsageTable = `
-            CREATE TABLE IF NOT EXISTS token_usage (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                provider TEXT NOT NULL,
-                model TEXT NOT NULL,
-                input_tokens INTEGER NOT NULL,
-                output_tokens INTEGER NOT NULL,
-                cost REAL NOT NULL,
-                timestamp TEXT NOT NULL,
-                session_id TEXT
-            );
-        `;
-        this.db.exec(createTokenUsageTable);
-
-        // Create index for token usage queries
-        try {
-            this.db.exec("CREATE INDEX IF NOT EXISTS idx_token_usage_timestamp ON token_usage(timestamp)");
-            this.db.exec("CREATE INDEX IF NOT EXISTS idx_token_usage_provider ON token_usage(provider)");
-        } catch (e) { /* Index may exist */ }
-
-        // Migrations completed
     }
 
     private deleteScreenshotFiles(paths: string[]): void {

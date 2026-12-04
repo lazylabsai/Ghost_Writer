@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { ToggleLeft, ToggleRight, Search, Zap, Calendar, ArrowRight, ArrowLeft, MoreHorizontal, Globe, Clock, ChevronRight, Settings, RefreshCw, Eye, EyeOff, Ghost, Plus, Mail, Link as LinkIcon, ChevronDown, Trash2, Bell, Check, Download, Play, Minus, X, Users, User, LayoutGrid } from 'lucide-react';
-import { generateMeetingPDF } from '../utils/pdfGenerator';
 import icon from "./icon.ico";
 import mainui from "../UI_comp/mainui.png";
 
@@ -11,6 +10,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { analytics } from '../lib/analytics/analytics.service'; // Added analytics import
 import { APP_VERSION } from '../lib/appVersion';
 import { usePlatform } from '../hooks/usePlatform';
+import type { MeetingStartMetadata } from '../../shared/meetingTypes';
 
 interface Meeting {
     id: string;
@@ -40,7 +40,7 @@ interface Meeting {
 }
 
 interface LauncherProps {
-    onStartMeeting: () => void;
+    onStartMeeting: (metadata?: MeetingStartMetadata) => void;
     onOpenSettings: () => void;
     onRefresh: () => Promise<void>;
 }
@@ -204,23 +204,14 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
         setIsPrepared(true);
     };
 
-    const handleStartPreparedMeeting = async () => {
+    const handleStartPreparedMeeting = () => {
         if (!preparedEvent) return;
         analytics.trackCommandExecuted('start_prepared_meeting');
-        try {
-            const inputDeviceId = localStorage.getItem('preferredInputDeviceId');
-            const outputDeviceId = localStorage.getItem('preferredOutputDeviceId');
-
-            await window.electronAPI.invoke('start-meeting', {
-                title: preparedEvent.title,
-                calendarEventId: preparedEvent.id,
-                source: 'calendar',
-                audio: { inputDeviceId, outputDeviceId }
-            });
-            setIsPrepared(false);
-        } catch (e) {
-            console.error("Failed to start prepared meeting", e);
-        }
+        onStartMeeting({
+            title: preparedEvent.title,
+            calendarEventId: preparedEvent.id,
+            source: 'calendar',
+        });
     };
 
     if (!window.electronAPI) {
@@ -592,7 +583,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                                             Prepare
                                                         </button>
                                                         <button
-                                                            onClick={onStartMeeting}
+                                                            onClick={() => onStartMeeting()}
                                                             className="px-4 py-2 rounded-lg text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-bg-item-surface transition-all"
                                                         >
                                                             Start now
@@ -755,6 +746,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                                                                      onClick={async () => {
                                                                                          setActiveMenuId(null);
                                                                                          analytics.trackPdfExported();
+                                                                                         const { generateMeetingPDF } = await import('../utils/pdfGenerator');
                                                                                          if (window.electronAPI && window.electronAPI.getMeetingDetails) {
                                                                                              try {
                                                                                                  const fullMeeting = await window.electronAPI.getMeetingDetails(m.id);

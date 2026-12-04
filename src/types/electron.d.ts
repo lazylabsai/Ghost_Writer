@@ -4,9 +4,11 @@ import type {
   MeetingAudioHealth,
   MeetingStartMetadata,
   RawAudioFrame,
+  RawAudioFrameAcknowledgement,
   TranscriptEvent,
   VoiceEnrollmentProfile,
 } from '../../shared/meetingTypes';
+import type { AppSettings, AppSettingsPatch } from '../../shared/appSettings';
 
 export interface OllamaModelCatalogEntry {
   name: string;
@@ -20,6 +22,10 @@ export interface OllamaModelCatalogEntry {
 }
 
 export interface ElectronAPI {
+  getAppSettings: () => Promise<AppSettings>
+  updateAppSettings: (patch: AppSettingsPatch) => Promise<AppSettings>
+  migrateRendererSettings: (patch: AppSettingsPatch) => Promise<AppSettings>
+  onAppSettingsChanged: (callback: (settings: AppSettings) => void) => () => void
   updateContentDimensions: (dimensions: {
     width: number
     height: number
@@ -101,6 +107,19 @@ export interface ElectronAPI {
   getOutputDevices: () => Promise<Array<{ id: string; name: string }>>
   setRecognitionLanguage: (key: string) => Promise<{ success: boolean; error?: string }>
   getRecognitionLanguages: () => Promise<Record<string, any>>
+  setGroqSttApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string }>
+  setOpenAiSttApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string }>
+  setDeepgramApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string }>
+  setElevenLabsApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string }>
+  setAzureApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string }>
+  setAzureRegion: (region: string) => Promise<{ success: boolean; error?: string }>
+  setIbmWatsonApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string }>
+  setGroqSttModel: (model: string) => Promise<{ success: boolean; error?: string }>
+  testSttConnection: (
+    provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson',
+    apiKey: string,
+    region?: string,
+  ) => Promise<{ success: boolean; error?: string }>
 
   getNativeAudioStatus: () => Promise<{ connected: boolean }>
   listLocalSttModels: () => Promise<any[]>
@@ -120,7 +139,13 @@ export interface ElectronAPI {
   cancelDiarizationModelDownload: () => Promise<{ success: boolean; status?: any; error?: string }>
   deleteDiarizationModel: () => Promise<{ success: boolean; status?: any; error?: string }>
   getVoiceEnrollmentProfile: () => Promise<VoiceEnrollmentProfile | null>
-  captureVoiceEnrollmentSample: (deviceId?: string, durationMs?: number) => Promise<{ success: boolean; sampleCount?: number; durationMs?: number; error?: string }>
+  captureVoiceEnrollmentSample: (deviceId?: string, durationMs?: number) => Promise<{
+    success: boolean;
+    sampleCount?: number;
+    durationMs?: number;
+    quality?: { durationMs: number; speechDurationMs: number; rms: number; clippingRatio: number; snrDb: number; silencePercentage: number };
+    error?: string;
+  }>
   completeVoiceEnrollment: (name?: string) => Promise<{ success: boolean; profile?: VoiceEnrollmentProfile; error?: string }>
   resetVoiceEnrollment: () => Promise<{ success: boolean; error?: string }>
   getMeetingAudioHealth: () => Promise<MeetingAudioHealth>
@@ -130,9 +155,9 @@ export interface ElectronAPI {
   clearEmailAuthSession: () => Promise<{ success: boolean; error?: string }>
 
   // Audio Test
-  startAudioTest: (deviceId?: string) => Promise<void>
+  startAudioTest: (deviceId?: string) => Promise<{ success: boolean }>
   onAudioLevel: (callback: (level: number) => void) => () => void
-  stopAudioTest: () => Promise<void>
+  stopAudioTest: () => Promise<{ success: boolean }>
 
   // Intelligence Mode IPC
   generateAssist: () => Promise<{ insight: string | null }>
@@ -143,13 +168,15 @@ export interface ElectronAPI {
   submitManualQuestion: (question: string) => Promise<{ answer: string | null; question: string }>
   getIntelligenceContext: () => Promise<{ context: string; lastAssistantMessage: string | null; activeMode: string }>
   resetIntelligence: () => Promise<{ success: boolean; error?: string }>
-  onAudioCaptureFallback: (callback: (data: { reason: string; source?: 'microphone' | 'system' | 'both'; mode?: string }) => void) => () => void
+  onAudioCaptureFallback: (callback: (data: { reason: string; source?: 'microphone' | 'system' | 'both'; mode?: string; inputDeviceId?: string; inputDeviceName?: string }) => void) => () => void
   onStopAudioCaptureFallback: (callback: () => void) => () => void
   onMeetingAudioHealth: (callback: (health: MeetingAudioHealth) => void) => () => void
-  sendRawAudio: (frame: RawAudioFrame) => void
+  sendRawAudio: (frame: RawAudioFrame) => Promise<RawAudioFrameAcknowledgement>
+  reportAudioFallbackIssue: (source: 'microphone' | 'system', message: string) => Promise<void>
 
   // Meeting Lifecycle
   startMeeting: (metadata?: MeetingStartMetadata) => Promise<{ success: boolean; error?: string }>
+  prewarmMeetingPipeline?: () => Promise<void>
   endMeeting: () => Promise<{ success: boolean; error?: string }>
   getRecentMeetings: () => Promise<Array<{ id: string; title: string; date: string; duration: string; summary: string }>>
   getMeetingDetails: (id: string) => Promise<any>
@@ -188,6 +215,8 @@ export interface ElectronAPI {
   onLicenseStatusUpdated: (callback: (state: any) => void) => () => void;
 
   onMeetingsUpdated: (callback: () => void) => () => void
+  onMeetingStartRequested: (callback: (metadata: MeetingStartMetadata) => void) => () => void
+  takePendingMeetingStartRequest: () => Promise<MeetingStartMetadata | null>
   onClickThroughChanged: (callback: (isClickThrough: boolean) => void) => () => void;
 
   // Theme API

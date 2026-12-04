@@ -1,8 +1,7 @@
 // Debug.tsx
 import React, { useState, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
-import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism"
+import { CodeBlock } from "../components/ui/CodeBlock"
 import { ComplexitySection, ContentSection } from "./Solutions"
 import ScreenshotQueue from "../components/Queue/ScreenshotQueue"
 import {
@@ -125,32 +124,17 @@ const CodeComparisonSection = ({
               </h3>
             </div>
             <div className="p-3 overflow-x-auto">
-              <SyntaxHighlighter
+              <CodeBlock
+                code={leftLines.map((line) => line.value).join("\n")}
                 language="python"
-                style={dracula}
-                customStyle={{
-                  maxWidth: "100%",
-                  margin: 0,
-                  padding: "1rem",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-all"
-                }}
-                wrapLines={true}
-                showLineNumbers={true}
-                lineProps={(lineNumber) => {
+                wrapLongLines
+                showLineNumbers
+                className="py-4"
+                lineBackground={(lineNumber) => {
                   const line = leftLines[lineNumber - 1]
-                  return {
-                    style: {
-                      display: "block",
-                      backgroundColor: line?.removed
-                        ? "rgba(139, 0, 0, 0.2)"
-                        : "transparent"
-                    }
-                  }
+                  return line?.removed ? "rgba(139, 0, 0, 0.2)" : "transparent"
                 }}
-              >
-                {leftLines.map((line) => line.value).join("\n")}
-              </SyntaxHighlighter>
+              />
             </div>
           </div>
 
@@ -162,32 +146,17 @@ const CodeComparisonSection = ({
               </h3>
             </div>
             <div className="p-3 overflow-x-auto">
-              <SyntaxHighlighter
+              <CodeBlock
+                code={rightLines.map((line) => line.value).join("\n")}
                 language="python"
-                style={dracula}
-                customStyle={{
-                  maxWidth: "100%",
-                  margin: 0,
-                  padding: "1rem",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-all"
-                }}
-                wrapLines={true}
-                showLineNumbers={true}
-                lineProps={(lineNumber) => {
+                wrapLongLines
+                showLineNumbers
+                className="py-4"
+                lineBackground={(lineNumber) => {
                   const line = rightLines[lineNumber - 1]
-                  return {
-                    style: {
-                      display: "block",
-                      backgroundColor: line?.added
-                        ? "rgba(0, 139, 0, 0.2)"
-                        : "transparent"
-                    }
-                  }
+                  return line?.added ? "rgba(0, 139, 0, 0.2)" : "transparent"
                 }}
-              >
-                {rightLines.map((line) => line.value).join("\n")}
-              </SyntaxHighlighter>
+              />
             </div>
           </div>
         </div>

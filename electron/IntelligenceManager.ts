@@ -75,6 +75,7 @@ export const GEMINI_PRO_MODEL = "gemini-3-pro-preview";
 
 // Context item matching Swift ContextManager structure
 export interface ContextItem {
+    segmentId?: string;
     role: 'interviewer' | 'user' | 'assistant';
     text: string;
     timestamp: number;
@@ -306,6 +307,27 @@ export class IntelligenceManager extends EventEmitter {
 
         if (!text) return;
 
+        if (segment.segmentId) {
+            const transcriptIndex = this.fullTranscript.findIndex(
+                (item) => item.segmentId === segment.segmentId,
+            );
+            if (transcriptIndex >= 0) {
+                this.fullTranscript[transcriptIndex] = { ...segment, text };
+                const contextIndex = this.contextItems.findIndex(
+                    (item) => item.segmentId === segment.segmentId,
+                );
+                if (contextIndex >= 0 && role !== 'unknown') {
+                    this.contextItems[contextIndex] = {
+                        ...this.contextItems[contextIndex],
+                        text,
+                        timestamp: segment.timestamp,
+                        speaker: segment.speaker,
+                    };
+                }
+                return;
+            }
+        }
+
         // Uncertain room-microphone speech is retained for the saved transcript,
         // but never treated as an interviewer question or as the user's answer.
         if (role === 'unknown') {
@@ -326,6 +348,7 @@ export class IntelligenceManager extends EventEmitter {
         }
 
         this.contextItems.push({
+            segmentId: segment.segmentId,
             role: role as any,
             text,
             timestamp: segment.timestamp,
@@ -360,6 +383,18 @@ export class IntelligenceManager extends EventEmitter {
     /**
      * Add assistant-generated message to context
      */
+    public removeTranscript(segmentId: string): boolean {
+        if (!segmentId) return false;
+        const prevTranscriptLen = this.fullTranscript.length;
+        const prevContextLen = this.contextItems.length;
+        this.fullTranscript = this.fullTranscript.filter((item) => item.segmentId !== segmentId);
+        this.contextItems = this.contextItems.filter((item) => item.segmentId !== segmentId);
+        return (
+            this.fullTranscript.length !== prevTranscriptLen
+            || this.contextItems.length !== prevContextLen
+        );
+    }
+
     addAssistantMessage(text: string): void {
         // addAssistantMessage
 

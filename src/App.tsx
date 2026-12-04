@@ -12,7 +12,8 @@ import { ErrorBoundary } from "./components/ErrorBoundary"
 import ScreenshotFeedback from "./components/ScreenshotFeedback"
 import { isProfileComplete, markOnboardingComplete, reconcileOnboardingFlag, shouldShowSetupWizard } from "./lib/onboardingSetup"
 import { WebAudioFallback } from "./lib/audio/WebAudioFallback"
-import type { DiarizationMode, MeetingAudioMode } from "../shared/meetingTypes"
+import type { MeetingAudioMode, MeetingStartMetadata } from "../shared/meetingTypes"
+import { migrateLegacyRendererSettings } from "./lib/appSettingsClient"
 
 const queryClient = new QueryClient()
 const GhostWriterInterface = lazy(() => import("./components/GhostWriterInterface"))
@@ -20,7 +21,7 @@ const SettingsPopup = lazy(() => import("./components/SettingsPopup"))
 const Launcher = lazy(() => import("./components/Launcher"))
 const SettingsOverlay = lazy(() => import("./components/SettingsOverlay"))
 const SetupWizard = lazy(() => import("./components/SetupWizard"))
-const ModeSelectionModal = lazy(() => import("./components/ModeSelectionModal"))
+const MeetingStartModal = lazy(() => import("./components/MeetingStartModal"))
 
 const LazyFallback: React.FC<{ label?: string }> = ({ label = "Loading Ghost Writer..." }) => (
   <div className="flex h-full min-h-[240px] w-full items-center justify-center text-sm text-text-secondary">
@@ -38,6 +39,12 @@ const App: React.FC = () => {
 
   const [telemetryEnabled, setTelemetryEnabled] = useState(false);
   const telemetrySessionStarted = useRef(false);
+
+  useEffect(() => {
+    migrateLegacyRendererSettings(localStorage).catch((error) => {
+      console.error('[App] Failed to migrate legacy renderer preferences:', error);
+    });
+  }, []);
 
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
@@ -112,20 +119,23 @@ const App: React.FC = () => {
   const [showStartup, setShowStartup] = useState(true);
   const [showSetupWizard, setShowSetupWizard] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [showModeSelection, setShowModeSelection] = useState(false);
+  const [showMeetingStart, setShowMeetingStart] = useState(false);
   const [meetingStartError, setMeetingStartError] = useState('');
+  const [pendingMeetingMetadata, setPendingMeetingMetadata] = useState<MeetingStartMetadata | undefined>();
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'audio'>('general');
+  const [resumeMeetingSetupAfterSettings, setResumeMeetingSetupAfterSettings] = useState(false);
 
   useEffect(() => {
     if (!window.electronAPI?.onAudioCaptureFallback) return;
     const fallback = WebAudioFallback.getInstance();
-    const unsubscribeStart = window.electronAPI.onAudioCaptureFallback(async ({ source, mode }) => {
+    const unsubscribeStart = window.electronAPI.onAudioCaptureFallback(async ({ source, mode, inputDeviceId, inputDeviceName }) => {
       try {
         const roomMicrophoneOnly = mode === 'room-mic';
         if (!roomMicrophoneOnly && (source === 'system' || source === 'both')) {
           await fallback.startSystemCapture();
         }
         if (roomMicrophoneOnly || source === 'microphone' || source === 'both') {
-          await fallback.startMicCapture();
+          await fallback.startMicCapture(inputDeviceId, inputDeviceName);
         }
       } catch (error) {
         console.error('[App] Web Audio fallback failed:', error);
@@ -250,7 +260,7 @@ const App: React.FC = () => {
     const restartOnboarding = () => {
       if (!isLauncherWindow && !isDefault) return;
       setIsSettingsOpen(false);
-      setShowModeSelection(false);
+      setShowMeetingStart(false);
       setShowSetupWizard(true);
     };
 
@@ -261,25 +271,47 @@ const App: React.FC = () => {
   }, [isDefault, isLauncherWindow]);
 
   // Handlers
-  const handleStartMeetingTrigger = () => {
+  const handleStartMeetingTrigger = (metadata?: MeetingStartMetadata) => {
     setMeetingStartError('');
-    setShowModeSelection(true);
+    setPendingMeetingMetadata(metadata);
+    setIsSettingsOpen(false);
+    setShowMeetingStart(true);
   };
 
-  const handleStartMeeting = async (
-    _sessionMode: 'interview' | 'meeting',
-    audioMode: MeetingAudioMode,
-    diarizationMode: DiarizationMode,
-  ) => {
+  useEffect(() => {
+    if (!isLauncherWindow && !isDefault) return;
+    if (!window.electronAPI?.onMeetingStartRequested) return;
+
+    const openPendingMeetingSetup = async () => {
+      const metadata = await window.electronAPI.takePendingMeetingStartRequest();
+      if (metadata) handleStartMeetingTrigger(metadata);
+    };
+    const unsubscribe = window.electronAPI.onMeetingStartRequested(() => {
+      void openPendingMeetingSetup();
+    });
+    void openPendingMeetingSetup();
+    return unsubscribe;
+  }, [isDefault, isLauncherWindow]);
+
+  const handleStartMeeting = async (audioMode: MeetingAudioMode) => {
     setMeetingStartError('');
     try {
-      const inputDeviceId = localStorage.getItem('preferredInputDeviceId');
-      const outputDeviceId = localStorage.getItem('preferredOutputDeviceId') || 'default';
+      const modeResult = await window.electronAPI.setMeetingMode(true);
+      if (!modeResult.success) {
+        setMeetingStartError(modeResult.error || 'Could not enable meeting mode.');
+        return;
+      }
+
+      const settings = await window.electronAPI.getAppSettings();
+      const inputDeviceId = settings.preferredInputDeviceId;
+      const outputDeviceId = settings.preferredOutputDeviceId;
+      const diarizationMode = settings.diarizationMode;
       const voiceProfile = audioMode === 'room-mic'
         ? await window.electronAPI.getVoiceEnrollmentProfile()
         : null;
 
       const result = await window.electronAPI.startMeeting({
+        ...(pendingMeetingMetadata || {}),
         audio: {
           mode: audioMode,
           diarizationMode,
@@ -289,7 +321,8 @@ const App: React.FC = () => {
         }
       });
       if (result.success) {
-        setShowModeSelection(false);
+        setShowMeetingStart(false);
+        setPendingMeetingMetadata(undefined);
         analytics.trackMeetingStarted();
         // Switch to Overlay Mode via IPC
         // The main process handles window switching, but we can reinforce it or just trust main.
@@ -300,12 +333,33 @@ const App: React.FC = () => {
       } else {
         console.error("Failed to start meeting:", result.error);
         setMeetingStartError(result.error || 'Meeting preflight failed.');
-        setShowModeSelection(true);
+        setShowMeetingStart(true);
       }
     } catch (err) {
       console.error("Failed to start meeting:", err);
       setMeetingStartError(err instanceof Error ? err.message : String(err));
-      setShowModeSelection(true);
+      setShowMeetingStart(true);
+    }
+  };
+
+  const closeMeetingStart = () => {
+    setShowMeetingStart(false);
+    setMeetingStartError('');
+    setPendingMeetingMetadata(undefined);
+  };
+
+  const openAudioSettingsFromMeeting = () => {
+    setShowMeetingStart(false);
+    setSettingsInitialTab('audio');
+    setResumeMeetingSetupAfterSettings(true);
+    setIsSettingsOpen(true);
+  };
+
+  const closeSettings = () => {
+    setIsSettingsOpen(false);
+    if (resumeMeetingSetupAfterSettings) {
+      setResumeMeetingSetupAfterSettings(false);
+      setShowMeetingStart(true);
     }
   };
 
@@ -442,18 +496,25 @@ const App: React.FC = () => {
                   <Suspense fallback={<LazyFallback />}>
                     <Launcher
                       onStartMeeting={handleStartMeetingTrigger}
-                      onOpenSettings={() => setIsSettingsOpen(true)}
+                      onOpenSettings={() => {
+                        setSettingsInitialTab('general');
+                        setResumeMeetingSetupAfterSettings(false);
+                        setIsSettingsOpen(true);
+                      }}
                       onRefresh={handleRefreshApp}
                     />
-                    <ModeSelectionModal
-                      isOpen={showModeSelection}
-                      onClose={() => setShowModeSelection(false)}
+                    <MeetingStartModal
+                      isOpen={showMeetingStart}
+                      onClose={closeMeetingStart}
                       onConfirm={handleStartMeeting}
+                      onOpenAudioSettings={openAudioSettingsFromMeeting}
                       errorMessage={meetingStartError}
+                      meetingTitle={pendingMeetingMetadata?.title}
                     />
                     <SettingsOverlay
                       isOpen={isSettingsOpen}
-                      onClose={() => setIsSettingsOpen(false)}
+                      onClose={closeSettings}
+                      initialTab={settingsInitialTab}
                     />
                   </Suspense>
                   <ToastViewport />

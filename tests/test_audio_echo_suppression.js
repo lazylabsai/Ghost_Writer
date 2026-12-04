@@ -25,6 +25,7 @@ function assertEqual(actual, expected, label) {
 }
 
 const {
+  findRetroactiveEchoUserSegments,
   isLikelyEchoTranscript,
   pruneTranscriptEchoCandidates,
 } = loadTsModule(
@@ -81,5 +82,34 @@ assertEqual(
   'Should discard interviewer echo candidates after the suppression window expires'
 );
 console.log('  OK stale candidates pruned');
+
+assertEqual(
+  isLikelyEchoTranscript(
+    'But the way I think about them is',
+    [{ text: 'But the way I think about them is like', timestamp: now + 680, final: true }],
+    now,
+    15000,
+    { activeSystemAudio: true },
+  ),
+  true,
+  'Should suppress short active-system echo phrase finalized slightly before interviewer final'
+);
+console.log('  OK short forward echo phrase suppressed');
+
+const retroactiveIds = findRetroactiveEchoUserSegments(
+  'Now we also do have another model that is even more intelligent, but for right now we keep using the fast one.',
+  [
+    { segmentId: 'seg-bleed', text: 'Now we also do have another model.', timestamp: now - 6500, activeSystemAudio: true },
+    { segmentId: 'seg-real', text: 'I implemented distributed caching last quarter.', timestamp: now - 4000, activeSystemAudio: false },
+  ],
+  now,
+  15000,
+);
+assertEqual(
+  retroactiveIds.join(','),
+  'seg-bleed',
+  'Should identify earlier user bleed segment when longer interviewer utterance arrives later'
+);
+console.log('  OK retroactive echo identification works');
 
 console.log('\nAudio echo suppression regression checks passed\n');

@@ -286,3 +286,64 @@ a:hover,
 .animate-shine {
   animation: shine 2s infinite;
 }
+/* Lazy syntax highlighting: only the language subset registered in syntaxHighlighter.ts is shipped. */
+.ghost-code-block {
+  max-width: 100%;
+  margin: 0;
+  overflow-x: auto;
+  background: transparent;
+  color: #f8f8f2;
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.ghost-code-block--wrap,
+.ghost-code-block--wrap .ghost-code-line-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ghost-code-line {
+  display: flex;
+  min-width: max-content;
+  padding: 0 12px;
+}
+
+.ghost-code-block--wrap .ghost-code-line {
+  min-width: 0;
+}
+
+.ghost-code-line-number {
+  min-width: 2.5em;
+  padding-right: 1em;
+  color: #64748b;
+  text-align: right;
+  user-select: none;
+}
+
+.ghost-code-line-content {
+  flex: 1;
+}
+
+.ghost-code-block .hljs-comment,
+.ghost-code-block .hljs-quote { color: #6272a4; }
+.ghost-code-block .hljs-keyword,
+.ghost-code-block .hljs-selector-tag,
+.ghost-code-block .hljs-literal { color: #ff79c6; }
+.ghost-code-block .hljs-string,
+.ghost-code-block .hljs-doctag,
+.ghost-code-block .hljs-regexp { color: #f1fa8c; }
+.ghost-code-block .hljs-title,
+.ghost-code-block .hljs-section,
+.ghost-code-block .hljs-function { color: #50fa7b; }
+.ghost-code-block .hljs-number,
+.ghost-code-block .hljs-symbol,
+.ghost-code-block .hljs-bullet { color: #bd93f9; }
+.ghost-code-block .hljs-built_in,
+.ghost-code-block .hljs-type,
+.ghost-code-block .hljs-class .hljs-title { color: #8be9fd; }
+.ghost-code-block .hljs-variable,
+.ghost-code-block .hljs-template-variable,
+.ghost-code-block .hljs-attribute { color: #ffb86c; }

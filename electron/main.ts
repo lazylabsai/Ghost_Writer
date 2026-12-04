@@ -134,24 +134,35 @@ import { CredentialsManager } from "./services/CredentialsManager"
 import { ISTT, STTFactory } from "./audio/STTFactory"
 import { AudioRingBuffer } from "./audio/AudioRingBuffer"
 import { SpeakerIdentityService } from "./audio/SpeakerIdentityService"
+import { AudioDevices } from "./audio/AudioDevices"
+import { PcmUtteranceSegmenter, PcmUtterance } from "./audio/PcmUtteranceSegmenter"
+import { TranscriptSegmentRegistry } from "./audio/TranscriptSegmentRegistry"
 import { LocalNativeSTT } from "./audio/LocalNativeSTT"
+import { LocalSttModelManager } from "./audio/LocalSttModelManager"
+import { DualStreamEchoGuard } from "./audio/DualStreamEchoGuard"
 import {
+  findRetroactiveEchoUserSegments,
   isLikelyEchoTranscript,
   pruneTranscriptEchoCandidates,
+  RetroactiveUserTranscriptCandidate,
   TranscriptEchoCandidate
 } from "./audio/echoSuppression";
 
 import { ContextDocumentManager } from "./services/ContextDocumentManager"
 import { AnalyticsManager } from "./services/AnalyticsManager"
+import { AppSettingsStore } from "./settings/AppSettingsStore"
 import type {
   AnswerStreamEvent,
   DiarizationMode,
   MeetingAudioConfiguration,
   MeetingAudioHealth,
   MeetingAudioMode,
+  MeetingStartMetadata,
   SpeakerRole,
   TranscriptEvent,
 } from "../shared/meetingTypes"
+
+let pendingMeetingStartMetadata: MeetingStartMetadata | null = null;
 
 export class AppState {
   private static instance: AppState | null = null
@@ -167,6 +178,7 @@ export class AppState {
   private ragManager: RAGManager | null = null
   public contextManager: ContextDocumentManager // Added Context Manager
   public credentialsManager: CredentialsManager // Added Credentials Manager
+  public settingsStore: AppSettingsStore
   private analyticsManager: AnalyticsManager // Added Analytics Manager
   public remoteServer: RemoteServer // Added Remote Server
   private tray: Tray | null = null
@@ -227,6 +239,7 @@ export class AppState {
 
     // Pre-requisites
     this.credentialsManager = CredentialsManager.getInstance();
+    this.settingsStore = new AppSettingsStore(this.credentialsManager);
     this.themeManager = ThemeManager.getInstance();
     this.contextManager = ContextDocumentManager.getInstance();
     this.remoteServer = RemoteServer.getInstance();
@@ -277,7 +290,6 @@ export class AppState {
   private initializeRAGManager(): void {
     try {
       const db = DatabaseManager.getInstance();
-      // @ts-ignore - accessing private db for RAGManager
       const sqliteDb = db['db'];
 
       if (sqliteDb) {
@@ -386,6 +398,15 @@ export class AppState {
   private sttReconfigureChain: Promise<void> = Promise.resolve();
   private speakerIdentity = new SpeakerIdentityService();
   private roomAudioRing: AudioRingBuffer | null = null;
+  private utteranceSegmenters = new Map<'system' | 'microphone', PcmUtteranceSegmenter>();
+  private utteranceAudio = new Map<string, Buffer>();
+  private dualStreamEchoGuard = new DualStreamEchoGuard();
+  private utteranceSystemAudioActive = new Map<string, boolean>();
+  private recentUserTranscripts: Array<RetroactiveUserTranscriptCandidate & { payload: TranscriptEvent }> = [];
+  private echoSuppressedCount = 0;
+  private segmentRegistry = new TranscriptSegmentRegistry();
+  private sttReadyRoles = new Set<'interviewer' | 'user' | 'room'>();
+  private fallbackSequences = new Map<string, number>();
   private audioStreamStartedAt = 0;
   private meetingAudioConfig: MeetingAudioConfiguration = {
     mode: 'same-device-dual-stream',
@@ -403,12 +424,20 @@ export class AppState {
     lastAudioAt: null,
     lastTranscriptAt: null,
     transcriptionDelayMs: null,
+    fallbackActive: false,
+    fallbackSources: [],
+    microphoneLevel: 0,
+    lastSpeakerConfidence: null,
+    uncertainSegments: 0,
+    echoSuppressedCount: 0,
   };
-  private frameWaiters = new Map<'system' | 'microphone', Set<() => void>>();
+  private frameWaiters = new Map<'system' | 'microphone', Set<{ resolve: () => void; cancel: () => void }>>();
   private lastAudioFrameAt: Record<'system' | 'microphone', number | null> = {
     system: null,
     microphone: null,
   };
+  private lastSpeechAudioAt: number | null = null;
+  private lastSttRecoveryAt = 0;
   private audioWatchdog: NodeJS.Timeout | null = null;
   private voiceEnrollmentSamples: Buffer[] = [];
 
@@ -434,22 +463,33 @@ export class AppState {
     pcm: Uint8Array | Buffer;
     sampleRate?: number;
     capturedAt?: number;
-  }): void {
-    if (!frame || (frame.source !== 'system' && frame.source !== 'microphone')) return;
-    const pcm = Buffer.isBuffer(frame.pcm) ? frame.pcm : Buffer.from(frame.pcm);
-    if (!pcm.length) return;
-
-    this.recordAudioFrame(frame.source, pcm);
-    if (frame.source === 'microphone') {
-      if (this.meetingAudioConfig.mode === 'room-mic') {
-        this.roomAudioRing?.append(pcm);
-        this.googleSTT?.write(pcm);
-      } else {
-        this.googleSTT_User?.write(pcm);
-      }
-    } else if (this.meetingAudioConfig.mode === 'same-device-dual-stream') {
-      this.googleSTT?.write(pcm);
+    captureId?: string;
+    sequence?: number;
+  }): { accepted: boolean; reason?: string } {
+    if (!this.isMeetingActive && this.audioHealth.status !== 'starting') {
+      return { accepted: false, reason: 'No meeting capture is active.' };
     }
+    if (!frame || (frame.source !== 'system' && frame.source !== 'microphone')) {
+      return { accepted: false, reason: 'Invalid audio source.' };
+    }
+    if (frame.sampleRate !== 16_000) {
+      return { accepted: false, reason: 'Fallback audio must be PCM16 16 kHz mono.' };
+    }
+    const captureId = String(frame.captureId || '');
+    const sequence = Number(frame.sequence);
+    if (!captureId || !Number.isSafeInteger(sequence) || sequence < 0) {
+      return { accepted: false, reason: 'Fallback audio frame is missing its capture sequence.' };
+    }
+    const sequenceKey = `${frame.source}:${captureId}`;
+    const previousSequence = this.fallbackSequences.get(sequenceKey);
+    if (previousSequence !== undefined && sequence <= previousSequence) {
+      return { accepted: false, reason: 'Duplicate or out-of-order fallback frame.' };
+    }
+    this.fallbackSequences.set(sequenceKey, sequence);
+    const pcm = Buffer.isBuffer(frame.pcm) ? frame.pcm : Buffer.from(frame.pcm);
+    if (!pcm.length || pcm.length % 2 !== 0) return { accepted: false, reason: 'Invalid PCM16 frame.' };
+    this.routeMeetingPcm(frame.source, pcm, frame.capturedAt || Date.now());
+    return { accepted: true };
   }
 
   private recordAudioFrame(source: 'system' | 'microphone', pcm: Buffer): void {
@@ -462,41 +502,111 @@ export class AppState {
     if (source === 'microphone') {
       this.audioHealth.microphoneFrames += 1;
       this.audioHealth.microphoneStatus = 'ready';
+      this.audioHealth.microphoneLevel = Math.min(1, this.getBufferVolume(pcm) / 12_000);
     } else {
       this.audioHealth.systemAudioStatus = 'ready';
     }
+    if (this.getBufferVolume(pcm) > 500) this.lastSpeechAudioAt = now;
     const waiters = this.frameWaiters.get(source);
     if (waiters?.size) {
-      for (const resolve of waiters) resolve();
+      for (const waiter of waiters) waiter.resolve();
       waiters.clear();
     }
-    const captureReady = this.audioHealth.microphoneStatus === 'ready'
-      && (
-        this.meetingAudioConfig.mode === 'room-mic'
-        || this.audioHealth.systemAudioStatus === 'ready'
-      );
+    const captureReady = this.audioHealth.microphoneStatus === 'ready';
     if (captureReady && this.audioHealth.sttStatus === 'ready') {
       this.audioHealth.status = 'ready';
-      this.audioHealth.message = undefined;
+      this.audioHealth.message = this.meetingAudioConfig.mode === 'same-device-dual-stream'
+        && this.audioHealth.systemAudioStatus !== 'ready'
+        ? 'Waiting for meeting audio.'
+        : undefined;
     }
     if (previousSourceStatus !== 'ready' || this.getBufferVolume(pcm) > 0) {
       this.emitAudioHealth();
     }
   }
 
+  private routeMeetingPcm(source: 'system' | 'microphone', pcm: Buffer, capturedAt = Date.now()): void {
+    this.recordAudioFrame(source, pcm);
+    if (this.meetingAudioConfig.mode === 'same-device-dual-stream') {
+      this.dualStreamEchoGuard.recordFrame(source, pcm, capturedAt);
+    }
+    if (source === 'microphone' && this.meetingAudioConfig.mode === 'room-mic') {
+      this.roomAudioRing?.append(pcm);
+    }
+    const stt = source === 'system' ? this.googleSTT : (
+      this.meetingAudioConfig.mode === 'room-mic' ? this.googleSTT : this.googleSTT_User
+    );
+    if (!stt) return;
+    const segmenter = this.utteranceSegmenters.get(source);
+    const utterances = segmenter?.push(pcm, capturedAt) || [];
+    for (const utterance of utterances) {
+      if (source === 'microphone' && this.meetingAudioConfig.mode === 'same-device-dual-stream') {
+        const echoCheck = this.dualStreamEchoGuard.evaluateMicrophoneUtterance(utterance.pcm, utterance.capturedAt);
+        if (echoCheck.isEcho) {
+          this.echoSuppressedCount += 1;
+          this.updateAudioHealth({ echoSuppressedCount: this.echoSuppressedCount });
+          console.log(
+            `[EchoGuard] Suppressed speaker bleed (${echoCheck.reason}, corr=${echoCheck.maxCorrelation.toFixed(2)}, lag=${echoCheck.bestLagMs}ms)`,
+          );
+          continue;
+        }
+        this.utteranceSystemAudioActive.set(utterance.segmentId, echoCheck.systemWasActive);
+        if (this.utteranceSystemAudioActive.size > 100) {
+          const oldest = this.utteranceSystemAudioActive.keys().next().value;
+          if (oldest) this.utteranceSystemAudioActive.delete(oldest);
+        }
+      }
+      this.routeFinalizedUtterance(stt, utterance);
+    }
+    if (!stt.prefersUtteranceInput) stt.write(pcm);
+  }
+
+  private routeFinalizedUtterance(stt: ISTT, utterance: PcmUtterance): void {
+    if (!stt.writeUtterance) return;
+    // The same immutable byte sequence is retained for speaker identity and
+    // passed to local STT. This prevents text/identity boundary drift.
+    this.utteranceAudio.set(utterance.segmentId, utterance.pcm);
+    if (this.utteranceAudio.size > 100) {
+      const oldest = this.utteranceAudio.keys().next().value;
+      if (oldest) this.utteranceAudio.delete(oldest);
+    }
+    void stt.writeUtterance(utterance.pcm, {
+      segmentId: utterance.segmentId,
+      start: utterance.startSeconds,
+      end: utterance.endSeconds,
+      capturedAt: utterance.capturedAt,
+    });
+  }
+
+  public reportAudioFallbackIssue(source: 'system' | 'microphone', message: string): void {
+    this.updateAudioHealth({
+      status: 'degraded',
+      microphoneStatus: source === 'microphone' ? 'failed' : this.audioHealth.microphoneStatus,
+      systemAudioStatus: source === 'system' ? 'failed' : this.audioHealth.systemAudioStatus,
+      message,
+    });
+  }
+
   private waitForAudioFrame(source: 'system' | 'microphone', timeoutMs = 5000): Promise<void> {
     return new Promise((resolve, reject) => {
-      const waiters = this.frameWaiters.get(source) || new Set<() => void>();
+      const waiters = this.frameWaiters.get(source) || new Set<{ resolve: () => void; cancel: () => void }>();
       let timer: NodeJS.Timeout;
-      const done = () => {
-        clearTimeout(timer);
-        waiters.delete(done);
-        resolve();
+      const waiter = {
+        resolve: () => {
+          clearTimeout(timer);
+          waiters.delete(waiter);
+          resolve();
+        },
+        cancel: () => {
+          clearTimeout(timer);
+          waiters.delete(waiter);
+          resolve();
+        },
       };
-      waiters.add(done);
+      waiters.add(waiter);
       this.frameWaiters.set(source, waiters);
       timer = setTimeout(() => {
-        waiters.delete(done);
+        waiters.delete(waiter);
         reject(new Error(`No ${source} audio frames were received within ${timeoutMs / 1000} seconds.`));
       }, timeoutMs);
     });
@@ -525,6 +635,7 @@ export class AppState {
       const systemSilenceMs = this.lastAudioFrameAt.system
         ? now - this.lastAudioFrameAt.system
         : Number.POSITIVE_INFINITY;
+      const transcriptAt = this.audioHealth.lastTranscriptAt || this.audioStreamStartedAt;
       if (microphoneSilenceMs > 8000) {
         this.updateAudioHealth({
           status: 'degraded',
@@ -536,9 +647,26 @@ export class AppState {
         && systemSilenceMs > 8000
       ) {
         this.updateAudioHealth({
+          systemAudioStatus: 'starting',
+          message: 'Waiting for meeting audio.',
+        });
+      } else if (
+        this.lastSpeechAudioAt
+        && now - this.lastSpeechAudioAt < 2_000
+        && this.lastSpeechAudioAt - transcriptAt > 15_000
+      ) {
+        const recoverableProviders = [this.googleSTT, this.googleSTT_User]
+          .filter((stt): stt is ISTT => Boolean(stt?.recover));
+        if (recoverableProviders.length && now - this.lastSttRecoveryAt > 15_000) {
+          this.lastSttRecoveryAt = now;
+          for (const stt of recoverableProviders) void stt.recover?.();
+        }
+        this.updateAudioHealth({
           status: 'degraded',
-          systemAudioStatus: 'failed',
-          message: 'No system-audio frames detected. Check the selected output device.',
+          sttStatus: recoverableProviders.length ? 'reconnecting' : 'failed',
+          message: recoverableProviders.length
+            ? 'Speech is arriving but transcription is stalled. Reconnecting; recent cloud audio is buffered.'
+            : 'Speech is arriving but local transcription is stalled. End the meeting and run the Local STT benchmark.',
         });
       }
     }, 2000);
@@ -559,17 +687,21 @@ export class AppState {
     this.recentInterviewerTranscripts.push({ text, timestamp, final });
     this.recentInterviewerTranscripts = pruneTranscriptEchoCandidates(
       this.recentInterviewerTranscripts,
-      timestamp
+      timestamp,
+      15_000,
     );
   }
 
-  private shouldSuppressUserEcho(text: string, timestamp: number): boolean {
+  private shouldSuppressUserEcho(text: string, timestamp: number, activeSystemAudio = false): boolean {
     this.recentInterviewerTranscripts = pruneTranscriptEchoCandidates(
       this.recentInterviewerTranscripts,
-      timestamp
+      timestamp,
+      15_000,
     );
 
-    return isLikelyEchoTranscript(text, this.recentInterviewerTranscripts, timestamp);
+    return isLikelyEchoTranscript(text, this.recentInterviewerTranscripts, timestamp, 15_000, {
+      activeSystemAudio,
+    });
   }
 
   private attachSttTranscriptHandlers(stt: ISTT, streamRole: 'interviewer' | 'user' | 'room'): void {
@@ -580,6 +712,8 @@ export class AppState {
       provider?: string;
       start?: number;
       end?: number;
+      segmentId?: string;
+      capturedAt?: number;
       speakerId?: string | null;
       overlap?: boolean;
     }) => {
@@ -587,13 +721,13 @@ export class AppState {
     });
 
     stt.on('ready', () => {
+      this.sttReadyRoles.add(streamRole);
+      const expectedReadyCount = this.meetingAudioConfig.mode === 'room-mic' ? 1 : 2;
       this.updateAudioHealth({
-        status: this.isMeetingActive
-          && this.audioHealth.microphoneStatus !== 'failed'
-          && this.audioHealth.systemAudioStatus !== 'failed'
+        status: this.isMeetingActive && this.audioHealth.microphoneStatus !== 'failed'
           ? 'ready'
           : this.audioHealth.status,
-        sttStatus: 'ready',
+        sttStatus: this.sttReadyRoles.size >= expectedReadyCount ? 'ready' : 'starting',
       });
     });
     stt.on('disconnected', () => {
@@ -628,6 +762,8 @@ export class AppState {
       provider?: string;
       start?: number;
       end?: number;
+      segmentId?: string;
+      capturedAt?: number;
       speakerId?: string | null;
       overlap?: boolean;
     },
@@ -649,11 +785,22 @@ export class AppState {
     let overlap = Boolean(segment.overlap);
     let diarizationProvider: string | null = null;
     let providerSpeakerId = segment.speakerId || null;
+    const source = streamRole === 'interviewer' ? 'system' : 'microphone';
+    const identity = this.segmentRegistry.resolve({
+      segmentId: segment.segmentId,
+      source,
+      speakerId: providerSpeakerId,
+      startTimestamp,
+      endTimestamp,
+      final: segment.isFinal,
+    });
+    if (identity.duplicateFinal) return;
 
     if (streamRole === 'room' && segment.isFinal) {
-      const utterancePcm = startSeconds !== null && endSeconds !== null
-        ? this.roomAudioRing?.slice(startSeconds, endSeconds)
-        : this.roomAudioRing?.getRecent(3);
+      const utterancePcm = this.utteranceAudio.get(identity.segmentId)
+        || (startSeconds !== null && endSeconds !== null
+          ? this.roomAudioRing?.slice(startSeconds, endSeconds)
+          : this.roomAudioRing?.getRecent(3));
       if (utterancePcm?.length) {
         if (this.meetingAudioConfig.diarizationMode === 'local') {
           diarizationProvider = 'sherpa-onnx-pyannote';
@@ -688,24 +835,77 @@ export class AppState {
         );
         speaker = classification.role;
         speakerConfidence = classification.confidence;
+        if (segment.confidence < 0.55 || overlap) {
+          speaker = 'unknown';
+          speakerConfidence = 0;
+        }
+        this.utteranceAudio.delete(identity.segmentId);
       }
     }
 
     const timestamp = endTimestamp || receivedAt;
+    const trackedSystemActive = segment.segmentId
+      ? this.utteranceSystemAudioActive.get(segment.segmentId)
+      : undefined;
+    const hadActiveSystemAudio = Boolean(trackedSystemActive) || (
+      this.meetingAudioConfig.mode === 'same-device-dual-stream'
+      && this.dualStreamEchoGuard.wasSystemAudioActive(
+        (startTimestamp || receivedAt) - 1500,
+        timestamp,
+      )
+    );
+    if (segment.isFinal && segment.segmentId) {
+      this.utteranceSystemAudioActive.delete(segment.segmentId);
+    }
+
     if (streamRole === 'interviewer') {
       this.rememberInterviewerTranscript(segment.text, timestamp, segment.isFinal);
-    } else if (streamRole === 'user' && this.shouldSuppressUserEcho(segment.text, timestamp)) {
+      if (this.recentUserTranscripts.length) {
+        this.recentUserTranscripts = this.recentUserTranscripts.filter(
+          (candidate) => timestamp - candidate.timestamp <= 15_000,
+        );
+        const matchedIds = findRetroactiveEchoUserSegments(
+          segment.text,
+          this.recentUserTranscripts,
+          timestamp,
+          15_000,
+        );
+        if (matchedIds.length) {
+          const matchedSet = new Set(matchedIds);
+          const toRetract = this.recentUserTranscripts.filter((candidate) => matchedSet.has(candidate.segmentId));
+          this.recentUserTranscripts = this.recentUserTranscripts.filter(
+            (candidate) => !matchedSet.has(candidate.segmentId),
+          );
+          const helper = this.getWindowHelper();
+          for (const retractedItem of toRetract) {
+            this.intelligenceManager.removeTranscript(retractedItem.segmentId);
+            this.echoSuppressedCount += 1;
+            const retractionPayload: TranscriptEvent = {
+              ...retractedItem.payload,
+              text: '',
+              retracted: true,
+            };
+            helper.getLauncherWindow()?.webContents.send('native-audio-transcript', retractionPayload);
+            helper.getOverlayWindow()?.webContents.send('native-audio-transcript', retractionPayload);
+          }
+          console.log(`[EchoGuard] Retroactively retracted ${toRetract.length} echoed user segment(s).`);
+        }
+      }
+    } else if (streamRole === 'user' && this.shouldSuppressUserEcho(segment.text, timestamp, hadActiveSystemAudio)) {
+      this.echoSuppressedCount += 1;
+      this.updateAudioHealth({ echoSuppressedCount: this.echoSuppressedCount });
       return;
     }
 
     const payload: TranscriptEvent = {
-      segmentId: crypto.randomUUID(),
+      segmentId: identity.segmentId,
+      revision: identity.revision,
       speaker,
       text: segment.text.trim(),
       timestamp,
       startTimestamp,
       endTimestamp,
-      source: streamRole === 'interviewer' ? 'system' : 'microphone',
+      source,
       sttProvider: segment.provider || this.credentialsManager.getSttProvider(),
       diarizationProvider,
       speakerId: providerSpeakerId,
@@ -715,20 +915,78 @@ export class AppState {
       confidence: segment.confidence ?? 0,
     };
 
+    if (streamRole === 'user' && segment.isFinal && this.meetingAudioConfig.mode === 'same-device-dual-stream') {
+      this.recentUserTranscripts.push({
+        segmentId: payload.segmentId,
+        text: payload.text,
+        timestamp,
+        final: true,
+        activeSystemAudio: hadActiveSystemAudio,
+        payload,
+      });
+      if (this.recentUserTranscripts.length > 50) {
+        this.recentUserTranscripts = this.recentUserTranscripts.slice(-50);
+      }
+    }
+
     this.audioHealth.lastTranscriptAt = receivedAt;
     this.audioHealth.transcriptionDelayMs = Math.max(0, receivedAt - endTimestamp);
     this.updateAudioHealth({
       status: this.audioHealth.status === 'degraded' ? 'degraded' : 'ready',
       sttStatus: 'ready',
+      echoSuppressedCount: this.echoSuppressedCount,
       diarizationStatus: streamRole === 'room'
         ? (this.audioHealth.diarizationStatus === 'failed' ? 'failed' : 'ready')
         : 'idle',
+      lastSpeakerConfidence: streamRole === 'room' ? speakerConfidence : this.audioHealth.lastSpeakerConfidence,
+      uncertainSegments: streamRole === 'room' && segment.isFinal && speaker === 'unknown'
+        ? this.audioHealth.uncertainSegments + 1
+        : this.audioHealth.uncertainSegments,
     });
     this.intelligenceManager.handleTranscript(payload);
 
     const helper = this.getWindowHelper();
     helper.getLauncherWindow()?.webContents.send('native-audio-transcript', payload);
     helper.getOverlayWindow()?.webContents.send('native-audio-transcript', payload);
+  }
+
+  private async startSttAndWaitReady(stt: ISTT, label: string, timeoutMs = 20_000): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        stt.off('ready', onReady);
+        stt.off('error', onError);
+      };
+      const onReady = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const onError = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`${label} transcription failed to become ready: ${error.message}`));
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`${label} transcription did not acknowledge readiness within ${timeoutMs / 1_000} seconds.`));
+      }, timeoutMs);
+      stt.once('ready', onReady);
+      stt.once('error', onError);
+      try {
+        const result = stt.start();
+        if (result && typeof (result as Promise<void>).catch === 'function') {
+          void (result as Promise<void>).catch(onError);
+        }
+      } catch (error) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
   }
 
   private syncSttAudioFormat(stt: ISTT | null, sampleRate: number, label: string): void {
@@ -1069,6 +1327,14 @@ export class AppState {
   public async captureVoiceEnrollmentSample(deviceId?: string, durationMs = 8_000): Promise<{
     sampleCount: number;
     durationMs: number;
+    quality: {
+      durationMs: number;
+      speechDurationMs: number;
+      rms: number;
+      clippingRatio: number;
+      snrDb: number;
+      silencePercentage: number;
+    };
   }> {
     if (this.isMeetingActive) {
       throw new Error('End the active meeting before recording voice enrollment samples.');
@@ -1104,6 +1370,14 @@ export class AppState {
 
     const sample = Buffer.concat(chunks, totalBytes);
     if (!sample.length) throw new Error('The voice enrollment sample was empty.');
+    const sampleNumber = Math.min(3, this.voiceEnrollmentSamples.length + 1);
+    const quality = await this.speakerIdentity.validateEnrollmentSample(sample, sampleNumber, 16000);
+    await this.speakerIdentity.validateEnrollmentConsistency(
+      this.voiceEnrollmentSamples,
+      sample,
+      sampleNumber,
+      16000,
+    );
     this.voiceEnrollmentSamples.push(sample);
     if (this.voiceEnrollmentSamples.length > 3) {
       this.voiceEnrollmentSamples = this.voiceEnrollmentSamples.slice(-3);
@@ -1111,6 +1385,7 @@ export class AppState {
     return {
       sampleCount: this.voiceEnrollmentSamples.length,
       durationMs: Math.round(sample.length / (16000 * 2) * 1000),
+      quality,
     };
   }
 
@@ -1130,8 +1405,9 @@ export class AppState {
 
   private resolveMeetingAudioConfiguration(metadata?: any): MeetingAudioConfiguration {
     const requested = metadata?.audio || {};
-    const mode: MeetingAudioMode = requested.mode || this.credentialsManager.getMeetingAudioMode();
-    const diarizationMode: DiarizationMode = requested.diarizationMode || this.credentialsManager.getDiarizationMode();
+    const savedSettings = this.settingsStore.get();
+    const mode: MeetingAudioMode = requested.mode || savedSettings.meetingAudioMode;
+    const diarizationMode: DiarizationMode = requested.diarizationMode || savedSettings.diarizationMode;
     if (mode !== 'same-device-dual-stream' && mode !== 'room-mic') {
       throw new Error(`Unsupported meeting audio mode: ${mode}`);
     }
@@ -1145,12 +1421,35 @@ export class AppState {
       outputDeviceId: requested.outputDeviceId || undefined,
       enrolledProfileId: requested.enrolledProfileId || undefined,
     };
-    this.credentialsManager.setMeetingAudioMode(mode);
-    this.credentialsManager.setDiarizationMode(diarizationMode);
+    this.settingsStore.update({ meetingAudioMode: mode, diarizationMode });
     return config;
   }
 
+  public prewarmMeetingPipeline(): void {
+    try {
+      if (this.credentialsManager.getSttProvider() === 'local-native' && LocalSttModelManager.getInstance().isReady()) {
+        void LocalNativeSTT.prewarm();
+      }
+      this.processingHelper.getLLMHelper().prewarmSelectedModel();
+    } catch (error) {
+      console.warn('[Main] Background pipeline prewarm skipped:', error);
+    }
+  }
+
+  private needsBluetoothSettleDelay(inputDeviceId?: string): boolean {
+    const pattern = /airpods|bluetooth|hands-free|headset/i;
+    if (inputDeviceId && inputDeviceId !== 'default') {
+      return pattern.test(inputDeviceId);
+    }
+    try {
+      return AudioDevices.getInputDevices().some((device) => pattern.test(device.name));
+    } catch {
+      return false;
+    }
+  }
+
   private async prepareRoomMicrophonePipeline(config: MeetingAudioConfiguration): Promise<void> {
+    this.updateAudioHealth({ status: 'starting', message: 'Loading speech engine...' });
     const profile = this.speakerIdentity.getProfile();
     if (!profile) {
       throw new Error('Room microphone mode requires a completed voice enrollment profile.');
@@ -1182,18 +1481,17 @@ export class AppState {
     const sampleRate = 16000;
     this.syncSttAudioFormat(stt, sampleRate, 'Room microphone');
     this.roomAudioRing = new AudioRingBuffer(sampleRate, 1, 120);
+    this.utteranceSegmenters.set('microphone', new PcmUtteranceSegmenter({ sampleRate }));
     this.audioStreamStartedAt = Date.now();
 
-    await Promise.resolve(stt.start());
-    this.updateAudioHealth({ sttStatus: 'ready' });
-    const frameReady = this.waitForAudioFrame('microphone');
+    this.updateAudioHealth({ status: 'starting', message: 'Loading speech engine...' });
+    await this.startSttAndWaitReady(stt, 'Room microphone');
 
+    let frameReady: Promise<void>;
     if (MicrophoneCapture.isAvailable()) {
       this.microphoneCapture = this.createMicrophoneCapture(config.inputDeviceId);
       this.microphoneCapture.on('data', (chunk: Buffer) => {
-        this.recordAudioFrame('microphone', chunk);
-        this.roomAudioRing?.append(chunk);
-        this.googleSTT?.write(chunk);
+        this.routeMeetingPcm('microphone', chunk);
       });
       this.microphoneCapture.on('error', (error: Error) => {
         this.updateAudioHealth({
@@ -1205,6 +1503,8 @@ export class AppState {
         this.fallbackToWebAudio = true;
         this.broadcastAudioFallback('microphone', `Native microphone failed: ${error.message}`);
       });
+      this.updateAudioHealth({ status: 'starting', message: 'Starting microphone & waiting for signal...' });
+      frameReady = this.waitForAudioFrame('microphone');
       this.microphoneCapture.start();
     } else {
       this.fallbackToWebAudio = true;
@@ -1213,6 +1513,7 @@ export class AppState {
         microphoneStatus: 'starting',
         message: 'Starting browser microphone fallback.',
       });
+      frameReady = this.waitForAudioFrame('microphone');
       this.broadcastAudioFallback('microphone', 'Native microphone capture is unavailable.');
     }
 
@@ -1220,13 +1521,15 @@ export class AppState {
   }
 
   private async prepareDualStreamPipeline(config: MeetingAudioConfiguration): Promise<void> {
+    this.updateAudioHealth({ status: 'starting', message: 'Loading speech engine...' });
     const nextStt = await this.createConfiguredSttPair();
     this.googleSTT = nextStt.interviewer;
     this.googleSTT_User = nextStt.user;
     this.audioStreamStartedAt = Date.now();
+    this.utteranceSegmenters.set('system', new PcmUtteranceSegmenter({ sampleRate: 16_000 }));
+    this.utteranceSegmenters.set('microphone', new PcmUtteranceSegmenter({ sampleRate: 16_000 }));
 
-    const systemFramesReady = this.waitForAudioFrame('system');
-    const microphoneFramesReady = this.waitForAudioFrame('microphone');
+    let microphoneFramesReady: Promise<void>;
     if (this.isNativeAudioAvailable) {
       this.systemAudioCapture = this.createSystemAudioCapture(config.outputDeviceId);
       this.microphoneCapture = this.createMicrophoneCapture(config.inputDeviceId);
@@ -1234,12 +1537,10 @@ export class AppState {
       this.syncSttAudioFormat(this.googleSTT, this.systemAudioCapture.getSampleRate(), 'Interviewer');
       this.syncSttAudioFormat(this.googleSTT_User, this.microphoneCapture.getSampleRate(), 'User');
       this.systemAudioCapture.on('data', (chunk: Buffer) => {
-        this.recordAudioFrame('system', chunk);
-        this.googleSTT?.write(chunk);
+        this.routeMeetingPcm('system', chunk);
       });
       this.microphoneCapture.on('data', (chunk: Buffer) => {
-        this.recordAudioFrame('microphone', chunk);
-        this.googleSTT_User?.write(chunk);
+        this.routeMeetingPcm('microphone', chunk);
       });
       this.systemAudioCapture.on('error', (error: Error) => {
         this.updateAudioHealth({
@@ -1263,23 +1564,41 @@ export class AppState {
       });
 
       await Promise.all([
-        Promise.resolve(this.googleSTT.start()),
-        Promise.resolve(this.googleSTT_User.start()),
+        this.startSttAndWaitReady(this.googleSTT, 'Meeting audio'),
+        this.startSttAndWaitReady(this.googleSTT_User, 'Microphone'),
       ]);
-      this.systemAudioCapture.start();
+
+      this.updateAudioHealth({ status: 'starting', message: 'Starting microphone & system audio...' });
+      microphoneFramesReady = this.waitForAudioFrame('microphone');
+      // Start microphone before loopback so Bluetooth/AirPods finish any A2DP -> HFP profile transition first.
       this.microphoneCapture.start();
+      if (this.needsBluetoothSettleDelay(config.inputDeviceId)) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 150));
+      }
+      this.systemAudioCapture.start();
     } else {
       this.syncSttAudioFormat(this.googleSTT, 16000, 'Interviewer');
       this.syncSttAudioFormat(this.googleSTT_User, 16000, 'User');
       await Promise.all([
-        Promise.resolve(this.googleSTT.start()),
-        Promise.resolve(this.googleSTT_User.start()),
+        this.startSttAndWaitReady(this.googleSTT, 'Meeting audio'),
+        this.startSttAndWaitReady(this.googleSTT_User, 'Microphone'),
       ]);
+      this.updateAudioHealth({ status: 'starting', message: 'Starting browser audio fallback...' });
+      microphoneFramesReady = this.waitForAudioFrame('microphone');
       this.fallbackToWebAudio = true;
       this.broadcastAudioFallback('both', 'Native audio capture is unavailable.');
     }
 
-    await Promise.all([systemFramesReady, microphoneFramesReady]);
+    // A loopback stream only emits data while the meeting produces sound.
+    // Microphone readiness is mandatory; silent system audio is an idle state.
+    this.updateAudioHealth({ status: 'starting', message: 'Waiting for microphone signal...' });
+    await microphoneFramesReady;
+    if (!this.lastAudioFrameAt.system) {
+      this.updateAudioHealth({
+        systemAudioStatus: 'starting',
+        message: 'Waiting for meeting audio.',
+      });
+    }
   }
 
   private createMicrophoneCapture(deviceId?: string): MicrophoneCapture {
@@ -1301,7 +1620,26 @@ export class AppState {
   }
 
   private broadcastAudioFallback(source: 'microphone' | 'system' | 'both', reason: string): void {
-    const data = { source, reason, mode: this.meetingAudioConfig.mode };
+    const data = {
+      source,
+      reason,
+      mode: this.meetingAudioConfig.mode,
+      inputDeviceId: this.meetingAudioConfig.inputDeviceId,
+      inputDeviceName: AudioDevices.getInputDevices().find(
+        (device) => device.id === this.meetingAudioConfig.inputDeviceId,
+      )?.name,
+    };
+    const sources = new Set(this.audioHealth.fallbackSources);
+    if (source === 'both') {
+      sources.add('microphone');
+      sources.add('system');
+    } else {
+      sources.add(source);
+    }
+    this.updateAudioHealth({
+      fallbackActive: true,
+      fallbackSources: [...sources],
+    });
     const helper = this.getWindowHelper();
     const launcher = helper.getLauncherWindow();
     const overlay = helper.getOverlayWindow();
@@ -1311,6 +1649,13 @@ export class AppState {
 
   private async stopMeetingAudio(): Promise<void> {
     this.stopAudioWatchdog();
+    for (const [source, segmenter] of this.utteranceSegmenters) {
+      const utterance = segmenter.flush();
+      const stt = source === 'system' ? this.googleSTT : (
+        this.meetingAudioConfig.mode === 'room-mic' ? this.googleSTT : this.googleSTT_User
+      );
+      if (utterance && stt) this.routeFinalizedUtterance(stt, utterance);
+    }
     this.systemAudioCapture?.stop();
     this.microphoneCapture?.stop();
     this.systemAudioCapture?.removeAllListeners();
@@ -1325,8 +1670,24 @@ export class AppState {
     this.googleSTT_User = null;
     this.roomAudioRing?.reset();
     this.roomAudioRing = null;
+    this.utteranceSegmenters.clear();
+    this.utteranceAudio.clear();
+    this.segmentRegistry.reset();
+    this.sttReadyRoles.clear();
+    this.fallbackSequences.clear();
     this.lastAudioFrameAt = { system: null, microphone: null };
+    this.lastSpeechAudioAt = null;
+    this.lastSttRecoveryAt = 0;
+    for (const waiters of this.frameWaiters.values()) {
+      for (const waiter of waiters) waiter.cancel();
+      waiters.clear();
+    }
     this.frameWaiters.clear();
+    this.dualStreamEchoGuard.reset();
+    this.utteranceSystemAudioActive.clear();
+    this.recentUserTranscripts = [];
+    this.recentInterviewerTranscripts = [];
+    this.echoSuppressedCount = 0;
     if (this.fallbackToWebAudio) {
       const helper = this.getWindowHelper();
       helper.getLauncherWindow()?.webContents.send('stop-audio-capture-fallback');
@@ -1353,26 +1714,42 @@ export class AppState {
       lastAudioAt: null,
       lastTranscriptAt: null,
       transcriptionDelayMs: null,
+      fallbackActive: false,
+      fallbackSources: [],
+      microphoneLevel: 0,
+      lastSpeakerConfidence: null,
+      uncertainSegments: 0,
+      echoSuppressedCount: 0,
+      message: 'Checking AI model & loading speech engine...',
     };
     this.emitAudioHealth();
 
     try {
       await this.stopMeetingAudio();
-      const modelCapability = await this.processingHelper.getLLMHelper().testAnswerCapability();
+      const configuredStt = this.credentialsManager.getSttProvider();
+      if (
+        this.meetingAudioConfig.mode === 'same-device-dual-stream'
+        && configuredStt !== 'deepgram'
+        && configuredStt !== 'local-native'
+      ) {
+        throw new Error('Private beta meetings support Deepgram streaming STT or Local Native STT only. Select one in Settings.');
+      }
+      const capabilityPromise = this.processingHelper.getLLMHelper().testAnswerCapability();
+      const pipelinePromise = this.meetingAudioConfig.mode === 'room-mic'
+        ? this.prepareRoomMicrophonePipeline(this.meetingAudioConfig)
+        : this.prepareDualStreamPipeline(this.meetingAudioConfig);
+      const [modelCapability] = await Promise.all([capabilityPromise, pipelinePromise]);
       if (!modelCapability.success) {
         throw new Error(modelCapability.error || 'The answer model failed its capability check.');
       }
 
-      if (this.meetingAudioConfig.mode === 'room-mic') {
-        await this.prepareRoomMicrophonePipeline(this.meetingAudioConfig);
-      } else {
-        await this.prepareDualStreamPipeline(this.meetingAudioConfig);
-      }
-
       // Meeting state changes only after capture frames, STT, diarization, and the
       // answer model have all passed their preflight checks.
+      this.intelligenceManager.reset();
       this.isMeetingActive = true;
       this.recentInterviewerTranscripts = [];
+      this.recentUserTranscripts = [];
+      this.echoSuppressedCount = 0;
       this.intelligenceManager.setMeetingMetadata({
         ...(metadata || {}),
         audio: this.meetingAudioConfig,
@@ -1384,11 +1761,16 @@ export class AppState {
       this.getWindowHelper().getLauncherWindow()?.webContents.send('session-reset');
       this.updateAudioHealth({
         status: 'ready',
-        microphoneStatus: 'ready',
-        systemAudioStatus: this.meetingAudioConfig.mode === 'room-mic' ? 'stopped' : 'ready',
-        sttStatus: 'ready',
+        microphoneStatus: this.audioHealth.microphoneStatus,
+        systemAudioStatus: this.meetingAudioConfig.mode === 'room-mic'
+          ? 'stopped'
+          : this.audioHealth.systemAudioStatus,
+        sttStatus: this.audioHealth.sttStatus,
         diarizationStatus: this.meetingAudioConfig.mode === 'room-mic' ? 'ready' : 'idle',
-        message: undefined,
+        message: this.meetingAudioConfig.mode === 'same-device-dual-stream'
+          && this.audioHealth.systemAudioStatus !== 'ready'
+          ? 'Waiting for meeting audio.'
+          : undefined,
       });
       this.startAudioWatchdog();
     } catch (error) {
@@ -1413,6 +1795,7 @@ export class AppState {
     console.log('[Main] Ending Meeting...');
     this.isMeetingActive = false; // Block new data immediately
     this.recentInterviewerTranscripts = [];
+    this.recentUserTranscripts = [];
 
     // Track meeting end
     this.analyticsManager.onMeetingEnded();
@@ -2158,6 +2541,11 @@ async function initializeApp() {
 
   // 3. Initialize IPC handlers 
   initializeIpcHandlers(appState)
+  ipcMain.handle('take-pending-meeting-start-request', () => {
+    const pending = pendingMeetingStartMetadata;
+    pendingMeetingStartMetadata = null;
+    return pending;
+  });
 
   // 4. Setup App Environment
 
@@ -2182,6 +2570,8 @@ async function initializeApp() {
       console.log('[SmokeTest] Packaged app reached ready state.');
       app.exit(0);
     }, 3000);
+  } else {
+    setTimeout(() => appState.prewarmMeetingPipeline(), 1500);
   }
 
   // Apply initial stealth state based on stored credentials
@@ -2215,11 +2605,24 @@ async function initializeApp() {
       calMgr.on('start-meeting-requested', (event: any) => {
         console.log('[Main] Start meeting requested from calendar notification', event);
         appState.centerAndShowWindow();
-        appState.startMeeting({
+        const metadata: MeetingStartMetadata = {
           title: event.title,
           calendarEventId: event.id,
           source: 'calendar'
-        });
+        };
+        pendingMeetingStartMetadata = metadata;
+        const launcher = appState.getWindowHelper().getLauncherWindow();
+        if (!launcher || launcher.isDestroyed()) return;
+        const requestMeetingSetup = () => {
+          if (!launcher.isDestroyed()) {
+            launcher.webContents.send('meeting-start-requested', metadata);
+          }
+        };
+        if (launcher.webContents.isLoading()) {
+          launcher.webContents.once('did-finish-load', requestMeetingSetup);
+        } else {
+          requestMeetingSetup();
+        }
       });
 
       calMgr.on('open-requested', () => {

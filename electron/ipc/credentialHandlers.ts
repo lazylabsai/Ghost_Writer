@@ -164,6 +164,7 @@ export function registerCredentialHandlers(appState: AppState): void {
 
       await llmHelper.switchToOllama(model, url);
       appState.getIntelligenceManager().initializeLLMs();
+      appState.prewarmMeetingPipeline();
 
       const resolvedModel = llmHelper.getCurrentModel();
       if (resolvedModel) {
@@ -391,6 +392,7 @@ export function registerCredentialHandlers(appState: AppState): void {
       const customProviders = creds.getCustomProviders();
       llmHelper.setModel(modelId, customProviders);
       appState.getIntelligenceManager().initializeLLMs();
+      appState.prewarmMeetingPipeline();
       broadcastToWindows('model-selected', { modelId });
       console.log(`[CredentialHandlers] Active model updated to: \${modelId}`);
       return { success: true };

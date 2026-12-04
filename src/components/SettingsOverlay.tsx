@@ -1,9 +1,10 @@
 ﻿import React, { useState, useEffect } from 'react';
 import {
-    X, Mic, Speaker, Monitor, Keyboard, User, LifeBuoy, LogOut,
-    ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
-    Camera, RotateCcw, Eye, Layout, MessageSquare, Crop,
-    ChevronDown, Check, BadgeCheck, Power, Palette, Calendar, Ghost, Sun, Moon, RefreshCw, Info, Globe, FlaskConical, Terminal, Settings, Activity, ExternalLink, FileText, Cpu, Loader2, Download, Briefcase, ClipboardList, Minus
+    X, Mic, Speaker, Monitor, Keyboard, LogOut,
+    ArrowDown,
+    Layout, MessageSquare,
+    ChevronDown, Check, BadgeCheck, Power, Palette, Ghost, Sun, Moon, RefreshCw, Info, FlaskConical, Terminal, Settings, Activity, ExternalLink, Cpu, Loader2, Download, Briefcase, ClipboardList, Minus,
+    Cloud, Shield
 } from 'lucide-react';
 import { analytics } from '../lib/analytics/analytics.service';
 import icon from "./icon.ico";
@@ -14,9 +15,11 @@ import { GeneralSettings } from './settings/GeneralSettings';
 import { SessionSettings } from './settings/SessionSettings';
 import { RemoteSyncSection } from './settings/RemoteSyncSection';
 import { LocalNativeSttPanel } from './settings/LocalNativeSttPanel';
+import { VoiceEnrollmentGuide } from './settings/VoiceEnrollmentGuide';
 import { motion, AnimatePresence } from 'framer-motion';
 import { APP_VERSION } from '../lib/appVersion';
-import type { VoiceEnrollmentProfile } from '../../shared/meetingTypes';
+import type { DiarizationMode, VoiceEnrollmentProfile } from '../../shared/meetingTypes';
+import { VOICE_ENROLLMENT_SAMPLE_DURATION_SECONDS } from '../lib/voiceEnrollmentGuidance';
 
 interface CustomSelectProps {
     label: string;
@@ -202,10 +205,13 @@ const ProviderSelect: React.FC<ProviderSelectProps> = ({ value, options, onChang
 interface SettingsOverlayProps {
     isOpen: boolean;
     onClose: () => void;
+    initialTab?: SettingsTab;
 }
 
-const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) => {
-    const [activeTab, setActiveTab] = useState<'general' | 'ai-providers' | 'providers' | 'interview' | 'meeting' | 'audio' | 'remote-sync' | 'keybinds' | 'about'>('general');
+export type SettingsTab = 'general' | 'ai-providers' | 'providers' | 'interview' | 'meeting' | 'audio' | 'remote-sync' | 'keybinds' | 'about';
+
+const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, initialTab = 'general' }) => {
+    const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
     const [isUndetectable, setIsUndetectable] = useState(false);
     const [disguiseMode, setDisguiseMode] = useState<'terminal' | 'settings' | 'activity' | 'none'>('none');
     const [openOnLogin, setOpenOnLogin] = useState(false);
@@ -216,6 +222,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     const [audioFallbackActive, setAudioFallbackActive] = useState(false);
     const [showStealthMatrix, setShowStealthMatrix] = useState(false);
     const themeDropdownRef = React.useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (isOpen) setActiveTab(initialTab);
+    }, [initialTab, isOpen]);
 
     // Close dropdown when clicking outside
     // Sync with global state changes
@@ -273,10 +283,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
         };
     }, [isThemeDropdownOpen]);
 
-    const [showTranscript, setShowTranscript] = useState(() => {
-        const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-        return stored !== 'false';
-    });
+    const [showTranscript, setShowTranscript] = useState(true);
 
     // Recognition Language
     const [recognitionLanguage, setRecognitionLanguage] = useState('');
@@ -324,8 +331,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
 
                 setLanguageOptions(options);
 
-                // Load stored preference
-                const stored = localStorage.getItem('ghost_writer_recognition_language');
+                const settings = await window.electronAPI.getAppSettings();
+                const stored = settings.recognitionLanguage;
 
                 // If stored is 'auto' or not set, default to 'auto'
                 if (!stored || stored === 'auto') {
@@ -365,9 +372,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
         }
     };
 
-    const handleLanguageChange = (key: string) => {
+    const handleLanguageChange = async (key: string) => {
         setRecognitionLanguage(key);
-        localStorage.setItem('ghost_writer_recognition_language', key);
+        await window.electronAPI.updateAppSettings({ recognitionLanguage: key });
 
         if (key === 'auto') {
             applyAutoLanguage(availableLanguages);
@@ -379,14 +386,16 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     };
 
 
-    // Sync transcript setting
+    // Sync settings shared by the launcher, settings, and overlay windows.
     useEffect(() => {
-        const handleStorage = () => {
-            const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-            setShowTranscript(stored !== 'false');
-        };
-        window.addEventListener('storage', handleStorage);
-        return () => window.removeEventListener('storage', handleStorage);
+        window.electronAPI.getAppSettings().then((settings) => {
+            setShowTranscript(settings.participantTranscriptVisible);
+        }).catch(console.error);
+        return window.electronAPI.onAppSettingsChanged((settings) => {
+            setShowTranscript(settings.participantTranscriptVisible);
+            setRecognitionLanguage(settings.recognitionLanguage);
+            setDiarizationMode(settings.diarizationMode);
+        });
     }, []);
 
     // Theme Handlers
@@ -403,19 +412,16 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     const [selectedInput, setSelectedInput] = useState('');
     const [selectedOutput, setSelectedOutput] = useState('');
     const [micLevel, setMicLevel] = useState(0);
-    const [useLegacyAudio, setUseLegacyAudio] = useState(false);
     const [diarizationModelStatus, setDiarizationModelStatus] = useState<any>(null);
     const [voiceProfile, setVoiceProfile] = useState<VoiceEnrollmentProfile | null>(null);
     const [voiceSampleCount, setVoiceSampleCount] = useState(0);
     const [voiceSetupBusy, setVoiceSetupBusy] = useState(false);
     const [voiceSetupError, setVoiceSetupError] = useState('');
+    const [diarizationMode, setDiarizationMode] = useState<DiarizationMode>('cloud');
 
     // STT Provider settings
     const [sttProvider, setSttProvider] = useState<'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-native'>('deepgram');
     const [groqSttModel, setGroqSttModel] = useState('whisper-large-v3-turbo');
-    const [localSttChunkIntervalMs, setLocalSttChunkIntervalMs] = useState(1500);
-    const [localSttChunkBounds, setLocalSttChunkBounds] = useState({ minMs: 800, maxMs: 3000, defaultMs: 1500 });
-    const [savingChunkInterval, setSavingChunkInterval] = useState(false);
 
     const [sttGroqKey, setSttGroqKey] = useState('');
     const [sttOpenaiKey, setSttOpenaiKey] = useState('');
@@ -454,7 +460,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     useEffect(() => {
         const loadSttSettings = async () => {
             try {
-                // @ts-ignore
                 const creds = await window.electronAPI?.getStoredCredentials?.();
                 if (creds) {
                     setSttProvider((creds.sttProvider || 'deepgram') as typeof sttProvider);
@@ -477,9 +482,11 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     useEffect(() => {
         if (!isOpen || activeTab !== 'audio') return;
         Promise.all([
+            window.electronAPI.getAppSettings(),
             window.electronAPI.getDiarizationModelStatus(),
             window.electronAPI.getVoiceEnrollmentProfile(),
-        ]).then(([modelStatus, profile]) => {
+        ]).then(([settings, modelStatus, profile]) => {
+            setDiarizationMode(settings.diarizationMode);
             setDiarizationModelStatus(modelStatus);
             setVoiceProfile(profile);
         }).catch((error) => {
@@ -505,7 +512,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
         setVoiceSetupBusy(true);
         setVoiceSetupError('');
         try {
-            const result = await window.electronAPI.captureVoiceEnrollmentSample(selectedInput || undefined, 8_000);
+            const result = await window.electronAPI.captureVoiceEnrollmentSample(
+                selectedInput || undefined,
+                VOICE_ENROLLMENT_SAMPLE_DURATION_SECONDS * 1000,
+            );
             if (!result.success) throw new Error(result.error || 'Voice sample failed.');
             setVoiceSampleCount(result.sampleCount || 0);
         } catch (error) {
@@ -531,49 +541,23 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
     };
 
     const resetVoiceEnrollment = async () => {
-        await window.electronAPI.resetVoiceEnrollment();
-        setVoiceProfile(null);
-        setVoiceSampleCount(0);
+        setVoiceSetupBusy(true);
         setVoiceSetupError('');
-    };
-
-    useEffect(() => {
-        const loadChunkInterval = async () => {
-            try {
-                const config = await window.electronAPI?.getLocalSttChunkInterval?.();
-                if (config) {
-                    setLocalSttChunkIntervalMs(config.intervalMs);
-                    setLocalSttChunkBounds({
-                        minMs: config.minMs,
-                        maxMs: config.maxMs,
-                        defaultMs: config.defaultMs,
-                    });
-                }
-            } catch (e) {
-                console.error('Failed to load local STT chunk interval:', e);
-            }
-        };
-        if (isOpen && sttProvider === 'local-native') {
-            loadChunkInterval();
-        }
-    }, [isOpen, sttProvider]);
-
-    const handleLocalSttChunkIntervalChange = async (nextValue: number) => {
-        setLocalSttChunkIntervalMs(nextValue);
-    };
-
-    const commitLocalSttChunkInterval = async () => {
-        setSavingChunkInterval(true);
         try {
-            const result = await window.electronAPI?.setLocalSttChunkInterval?.(localSttChunkIntervalMs);
-            if (result?.intervalMs) {
-                setLocalSttChunkIntervalMs(result.intervalMs);
-            }
-        } catch (e) {
-            console.error('Failed to save local STT chunk interval:', e);
+            const result = await window.electronAPI.resetVoiceEnrollment();
+            if (!result.success) throw new Error(result.error || 'Could not reset voice enrollment.');
+            setVoiceProfile(null);
+            setVoiceSampleCount(0);
+        } catch (error) {
+            setVoiceSetupError(error instanceof Error ? error.message : String(error));
         } finally {
-            setSavingChunkInterval(false);
+            setVoiceSetupBusy(false);
         }
+    };
+
+    const selectDiarizationMode = async (mode: DiarizationMode) => {
+        setDiarizationMode(mode);
+        await window.electronAPI.updateAppSettings({ diarizationMode: mode });
     };
 
     const handleSttProviderChange = async (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-native') => {
@@ -582,7 +566,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
         setSttTestStatus('idle');
         setSttTestError('');
         try {
-            // @ts-ignore
             await window.electronAPI?.setSttProvider?.(provider);
         } catch (e) {
             console.error('Failed to set STT provider:', e);
@@ -594,22 +577,16 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
         setSttSaving(true);
         try {
             if (provider === 'groq') {
-                // @ts-ignore
                 await window.electronAPI?.setGroqSttApiKey?.(key.trim());
             } else if (provider === 'openai') {
-                // @ts-ignore
-                await window.electronAPI?.setOpenaiSttApiKey?.(key.trim());
+                await window.electronAPI?.setOpenAiSttApiKey?.(key.trim());
             } else if (provider === 'elevenlabs') {
-                // @ts-ignore
                 await window.electronAPI?.setElevenLabsApiKey?.(key.trim());
             } else if (provider === 'azure') {
-                // @ts-ignore
                 await window.electronAPI?.setAzureApiKey?.(key.trim());
             } else if (provider === 'ibmwatson') {
-                // @ts-ignore
                 await window.electronAPI?.setIbmWatsonApiKey?.(key.trim());
             } else {
-                // @ts-ignore
                 await window.electronAPI?.setDeepgramApiKey?.(key.trim());
             }
             if (provider === 'groq') setHasStoredSttGroqKey(true);
@@ -644,7 +621,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
         setSttTestStatus('testing');
         setSttTestError('');
         try {
-            // @ts-ignore
             const result = await window.electronAPI?.testSttConnection?.(
                 sttProvider,
                 keyToTest.trim(),
@@ -663,14 +639,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
         }
     };
 
-    const [calendarStatus, setCalendarStatus] = useState<{ connected: boolean; email?: string }>({ connected: false });
-    const [isCalendarsLoading, setIsCalendarsLoading] = useState(false);
-
-    const audioContextRef = React.useRef<AudioContext | null>(null);
-    const analyserRef = React.useRef<AnalyserNode | null>(null);
-    const sourceRef = React.useRef<MediaStreamAudioSourceNode | null>(null);
-    const rafRef = React.useRef<number | null>(null);
-    const streamRef = React.useRef<MediaStream | null>(null);
 
     // Load stored credentials on mount
 
@@ -727,11 +695,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
             // Load settings
             const loadDevices = async () => {
                 try {
-                    const [inputs, outputs] = await Promise.all([
-                        // @ts-ignore
+                    const [inputs, outputs, settings] = await Promise.all([
                         window.electronAPI?.getInputDevices() || Promise.resolve([]),
-                        // @ts-ignore
-                        window.electronAPI?.getOutputDevices() || Promise.resolve([])
+                        window.electronAPI?.getOutputDevices() || Promise.resolve([]),
+                        window.electronAPI.getAppSettings(),
                     ]);
 
                     // Map to shape compatible with CustomSelect (which expects MediaDeviceInfo-like objects)
@@ -747,8 +714,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                     setOutputDevices(formatDevices(outputs));
 
                     // Load saved preferences
-                    const savedInput = localStorage.getItem('preferredInputDeviceId');
-                    const savedOutput = localStorage.getItem('preferredOutputDeviceId');
+                    const savedInput = settings.preferredInputDeviceId;
+                    const savedOutput = settings.preferredOutputDeviceId;
 
                     if (savedInput && inputs.find((d: any) => d.id === savedInput)) {
                         setSelectedInput(savedInput);
@@ -767,14 +734,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
             };
             loadDevices();
 
-            // Load Legacy Audio pref
-            const savedLegacy = localStorage.getItem('useLegacyAudioBackend') === 'true';
-            setUseLegacyAudio(savedLegacy);
-
-            // Load Calendar Status
-            if (window.electronAPI?.getCalendarStatus) {
-                window.electronAPI.getCalendarStatus().then(setCalendarStatus);
-            }
         }
     }, [isOpen, selectedInput, selectedOutput]); // Re-run if isOpen changes, or if selected devices are cleared
 
@@ -1083,23 +1042,24 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                         </div>
                                                     </div>
 
-                                                    {/* Interviewer Transcript */}
+                                                    {/* Other-participant transcript */}
                                                     <div className="flex items-center justify-between">
                                                         <div className="flex items-center gap-4">
                                                             <div className="w-10 h-10 bg-[var(--bg-card-alpha)] backdrop-blur-lg rounded-lg border border-border-subtle flex items-center justify-center text-text-tertiary">
                                                                 <MessageSquare size={20} />
                                                             </div>
                                                             <div>
-                                                                <h3 className="text-sm font-bold text-text-primary">Interviewer Transcript</h3>
-                                                                <p className="text-xs text-text-secondary mt-0.5">Show real-time transcription of the interviewer</p>
+                                                                <h3 className="text-sm font-bold text-text-primary">Participant transcript</h3>
+                                                                <p className="text-xs text-text-secondary mt-0.5">Show real-time transcription of other meeting participants</p>
                                                             </div>
                                                         </div>
                                                         <div
                                                             onClick={() => {
                                                                 const newState = !showTranscript;
                                                                 setShowTranscript(newState);
-                                                                localStorage.setItem('ghost_writer_interviewer_transcript', String(newState));
-                                                                window.dispatchEvent(new Event('storage'));
+                                                                void window.electronAPI.updateAppSettings({
+                                                                    participantTranscriptVisible: newState,
+                                                                });
                                                             }}
                                                             className={`w-11 h-6 rounded-full relative cursor-pointer transition-colors ${showTranscript ? 'bg-accent-primary' : 'bg-bg-toggle-switch border border-border-muted'}`}
                                                         >
@@ -1178,7 +1138,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                             onClick={async () => {
                                                                 if (updateStatus === 'available') {
                                                                     try {
-                                                                        // @ts-ignore
                                                                         await window.electronAPI.downloadUpdate();
                                                                         onClose(); // Close settings to show the banner
                                                                     } catch (err) {
@@ -1248,18 +1207,16 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                             </div>
 
                                             <div className="grid grid-cols-2 gap-3">
-                                                {[
+                                                {([
                                                     { id: 'none', label: 'None (Default)', icon: <Layout size={14} /> },
                                                     { id: 'terminal', label: 'Terminal', icon: <Terminal size={14} /> },
                                                     { id: 'settings', label: 'System Settings', icon: <Settings size={14} /> },
                                                     { id: 'activity', label: 'Activity Monitor', icon: <Activity size={14} /> }
-                                                ].map((option) => (
+                                                ] as const).map((option) => (
                                                     <button
                                                         key={option.id}
                                                         onClick={() => {
-                                                            // @ts-ignore
                                                             setDisguiseMode(option.id);
-                                                            // @ts-ignore
                                                             window.electronAPI?.setDisguise(option.id);
                                                             // Analytics
                                                             analytics.trackModeSelected(`disguise_${option.id}`);
@@ -1382,7 +1339,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                                     onClick={async () => {
                                                                         setGroqSttModel(m.id);
                                                                         try {
-                                                                            // @ts-ignore
                                                                             await window.electronAPI?.setGroqSttModel?.(m.id);
                                                                         } catch (e) {
                                                                             console.error('Failed to set Groq model:', e);
@@ -1481,7 +1437,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                                     <button
                                                                         onClick={async () => {
                                                                             if (!sttAzureRegion.trim()) return;
-                                                                            // @ts-ignore
                                                                             await window.electronAPI?.setAzureRegion?.(sttAzureRegion.trim());
                                                                             setSttSaved(true);
                                                                             setTimeout(() => setSttSaved(false), 2000);
@@ -1521,7 +1476,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                                         ibmwatson: 'https://cloud.ibm.com/catalog/services/speech-to-text'
                                                                     };
                                                                     if (urls[sttProvider]) {
-                                                                        // @ts-ignore
                                                                         window.electronAPI?.openExternal(urls[sttProvider]);
                                                                     }
                                                                 }}
@@ -1572,7 +1526,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                     options={inputDevices}
                                                     onChange={(id) => {
                                                         setSelectedInput(id);
-                                                        localStorage.setItem('preferredInputDeviceId', id);
+                                                        void window.electronAPI.updateAppSettings({
+                                                            preferredInputDeviceId: id,
+                                                        });
                                                     }}
                                                     placeholder="Default Microphone"
                                                 />
@@ -1602,6 +1558,49 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                         </span>
                                                     </div>
 
+                                                    <div className="rounded-xl border border-border-subtle bg-bg-input p-3">
+                                                        <div className="mb-2">
+                                                            <span className="block text-xs font-bold text-text-primary">Speaker processing</span>
+                                                            <span className="mt-0.5 block text-[10px] text-text-tertiary">
+                                                                Used automatically whenever you choose Another device.
+                                                            </span>
+                                                        </div>
+                                                        <div className="grid grid-cols-2 gap-2">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => selectDiarizationMode('cloud')}
+                                                                aria-pressed={diarizationMode === 'cloud'}
+                                                                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                                                                    diarizationMode === 'cloud'
+                                                                        ? 'border-blue-400 bg-blue-500/10 text-blue-100'
+                                                                        : 'border-border-subtle bg-bg-card text-text-secondary hover:text-text-primary'
+                                                                }`}
+                                                            >
+                                                                <span className="flex items-center gap-2 text-xs font-bold">
+                                                                    <Cloud size={14} />
+                                                                    Cloud
+                                                                </span>
+                                                                <span className="mt-1 block text-[9px] opacity-70">Recommended · lower latency</span>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => selectDiarizationMode('local')}
+                                                                aria-pressed={diarizationMode === 'local'}
+                                                                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                                                                    diarizationMode === 'local'
+                                                                        ? 'border-violet-400 bg-violet-500/10 text-violet-100'
+                                                                        : 'border-border-subtle bg-bg-card text-text-secondary hover:text-text-primary'
+                                                                }`}
+                                                            >
+                                                                <span className="flex items-center gap-2 text-xs font-bold">
+                                                                    <Shield size={14} />
+                                                                    Local
+                                                                </span>
+                                                                <span className="mt-1 block text-[9px] opacity-70">Private · uses this PC</span>
+                                                            </button>
+                                                        </div>
+                                                    </div>
+
                                                     {diarizationModelStatus?.state !== 'ready' ? (
                                                         <button
                                                             type="button"
@@ -1619,25 +1618,13 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                                 <span className="text-emerald-300">Ready</span>
                                                             </div>
                                                             {!voiceProfile && (
-                                                                <div className="grid grid-cols-[1fr_auto] gap-2">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={recordVoiceSample}
-                                                                        disabled={voiceSetupBusy || voiceSampleCount >= 3}
-                                                                        className="flex items-center justify-center gap-2 rounded-xl bg-bg-input px-3 py-2 text-xs font-bold text-text-primary hover:bg-bg-elevated disabled:opacity-50"
-                                                                    >
-                                                                        {voiceSetupBusy ? <Loader2 size={14} className="animate-spin" /> : <Mic size={14} />}
-                                                                        Record sample {Math.min(voiceSampleCount + 1, 3)} of 3
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={completeVoiceEnrollment}
-                                                                        disabled={voiceSetupBusy || voiceSampleCount !== 3}
-                                                                        className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
-                                                                    >
-                                                                        Enroll
-                                                                    </button>
-                                                                </div>
+                                                                <VoiceEnrollmentGuide
+                                                                    sampleCount={voiceSampleCount}
+                                                                    busy={voiceSetupBusy}
+                                                                    onRecord={recordVoiceSample}
+                                                                    onEnroll={completeVoiceEnrollment}
+                                                                    onStartOver={resetVoiceEnrollment}
+                                                                />
                                                             )}
                                                         </div>
                                                     )}
@@ -1672,7 +1659,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose }) =>
                                                     options={outputDevices}
                                                     onChange={(id) => {
                                                         setSelectedOutput(id);
-                                                        localStorage.setItem('preferredOutputDeviceId', id);
+                                                        void window.electronAPI.updateAppSettings({
+                                                            preferredOutputDeviceId: id,
+                                                        });
                                                     }}
                                                     placeholder="Default Speakers"
                                                 />

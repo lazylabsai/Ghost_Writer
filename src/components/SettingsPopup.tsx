@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { MessageSquare, Link, Camera, Zap, Heart } from 'lucide-react';
+import { MessageSquare, Camera, Zap } from 'lucide-react';
 
 const SettingsPopup = () => {
     const [isUndetectable, setIsUndetectable] = useState(false);
@@ -8,6 +8,11 @@ const SettingsPopup = () => {
 
     // Sync with global state changes
     useEffect(() => {
+        window.electronAPI.getAppSettings().then((settings) => {
+            setIsUndetectable(settings.undetectableMode);
+            setShowTranscript(settings.participantTranscriptVisible);
+        }).catch(console.error);
+
         if (window.electronAPI?.onUndetectableChanged) {
             const unsubscribe = window.electronAPI.onUndetectableChanged((newState: boolean) => {
                 setIsUndetectable(newState);
@@ -28,26 +33,18 @@ const SettingsPopup = () => {
             return;
         }
 
-        localStorage.setItem('ghost_writer_undetectable', String(isUndetectable));
         if (window.electronAPI && window.electronAPI.setUndetectable) {
             window.electronAPI.setUndetectable(isUndetectable);
         }
     }, [isUndetectable]);
 
 
-    const [showTranscript, setShowTranscript] = useState(() => {
-        const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-        return stored !== 'false'; // Default to true if not set
-    });
+    const [showTranscript, setShowTranscript] = useState(true);
 
     useEffect(() => {
-        const handleStorage = () => {
-            const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-            setShowTranscript(stored !== 'false');
-        };
-
-        window.addEventListener('storage', handleStorage);
-        return () => window.removeEventListener('storage', handleStorage);
+        return window.electronAPI.onAppSettingsChanged((settings) => {
+            setShowTranscript(settings.participantTranscriptVisible);
+        });
     }, []);
 
     const contentRef = useRef<HTMLDivElement>(null);
@@ -61,7 +58,6 @@ const SettingsPopup = () => {
                 const rect = entry.target.getBoundingClientRect();
                 // Send exact dimensions to Electron
                 try {
-                    // @ts-ignore
                     window.electronAPI?.updateContentDimensions({
                         width: Math.ceil(rect.width),
                         height: Math.ceil(rect.height)
@@ -114,9 +110,9 @@ const SettingsPopup = () => {
                         onClick={() => {
                             const newState = !showTranscript;
                             setShowTranscript(newState);
-                            localStorage.setItem('ghost_writer_interviewer_transcript', String(newState));
-                            // Dispatch event for same-window listeners
-                            window.dispatchEvent(new Event('storage'));
+                            void window.electronAPI.updateAppSettings({
+                                participantTranscriptVisible: newState,
+                            });
                         }}
                         className={`w-[30px] h-[18px] rounded-full p-[1.5px] transition-all duration-300 ease-spring active:scale-[0.92] ${showTranscript ? 'bg-emerald-500 shadow-[0_2px_10px_rgba(16,185,129,0.3)]' : 'bg-white/10'}`}
                     >

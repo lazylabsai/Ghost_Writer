@@ -5,6 +5,7 @@ import OpenAI from "openai";
 import Groq from "groq-sdk";
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
 
 import { GeminiProvider } from "./llm/providers/GeminiProvider";
 import { OllamaProvider, isLikelyVisionModelName } from "./llm/providers/OllamaProvider";
@@ -24,7 +25,12 @@ import { GPUHelper, GPUInfo } from "./utils/GPUHelper";
 import { CostTracker } from "./utils/costTracker";
 import { MultimodalHelper } from "./utils/MultimodalHelper";
 import { buildFullPrivacyBlockingMessage, getFullPrivacyStatus } from "./utils/fullPrivacyMode";
-import { validateAnswerCapability, validateSpeakableAnswer } from "../shared/answerValidation";
+import {
+  ANSWER_CAPABILITY_FIXTURES,
+  ANSWER_CAPABILITY_VERSION,
+  validateAnswerCapability,
+  validateSpeakableAnswer,
+} from "../shared/answerValidation";
 
 import {
   UNIVERSAL_SYSTEM_PROMPT,
@@ -105,6 +111,7 @@ export class LLMHelper extends EventEmitter {
   private airGapMode: boolean = false;
   private screenshotSessionContext = new ScreenshotSessionContext();
   private answerCapabilityCache = new Map<string, { checkedAt: number; result: ConnectionTestResult }>();
+  private pendingAnswerCapabilityChecks = new Map<string, Promise<ConnectionTestResult>>();
 
   constructor(apiKey: string = "") {
     super()
@@ -1326,44 +1333,169 @@ The attached screenshot could not be analyzed visually by the available vision h
     }
   }
 
+  private static readonly VERIFIED_CAPABILITY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+  private buildAnswerCapabilityCacheKey(): string {
+    const provider = this.getCurrentProvider();
+    const model = this.getCurrentModel();
+    if (provider === 'custom' && this.customProvider) {
+      const hash = crypto
+        .createHash('sha256')
+        .update(this.customProvider.curlCommand || '')
+        .digest('hex')
+        .slice(0, 12);
+      return `custom:${model}:${hash}`;
+    }
+    return `${provider}:${model}`;
+  }
+
+  private async isOllamaReachableFast(timeoutMs = 2000): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal });
+      return resp.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private isProviderConfiguredForFastCheck(provider: string): boolean {
+    switch (provider) {
+      case 'gemini':
+        return Boolean(this.client || this.apiKey);
+      case 'groq':
+        return Boolean(this.groqClient || this.groqApiKey);
+      case 'openai':
+        return Boolean(this.openaiClient || this.openaiApiKey);
+      case 'claude':
+        return Boolean(this.claudeClient || this.claudeApiKey);
+      case 'nvidia':
+        return Boolean(this.nvidiaClient || this.nvidiaApiKey);
+      case 'deepseek':
+        return Boolean(this.deepseekClient || this.deepseekApiKey);
+      case 'openrouter':
+        return Boolean(this.openrouterClient || this.openrouterApiKey);
+      case 'custom':
+        return Boolean(this.customProvider?.curlCommand);
+      default:
+        return false;
+    }
+  }
+
+  public prewarmSelectedModel(): void {
+    if (this.useOllama && this.ollamaModel && !isOllamaCloudModelName(this.ollamaModel)) {
+      void this.testAnswerCapability(false).catch(() => {});
+    }
+  }
+
   /**
    * Verify that the selected model can produce a direct, user-speakable answer.
    * A transport-only "hello" check is insufficient: tool-only/function models,
    * refusals, empty text, and meta-commentary must not activate a meeting.
    */
   public async testAnswerCapability(force = false): Promise<ConnectionTestResult> {
-    const cacheKey = `${this.getCurrentProvider()}:${this.getCurrentModel()}`;
-    const cached = this.answerCapabilityCache.get(cacheKey);
-    if (!force && cached && Date.now() - cached.checkedAt < 10 * 60 * 1000) {
-      return cached.result;
+    const provider = this.getCurrentProvider();
+    const cacheKey = this.buildAnswerCapabilityCacheKey();
+
+    if (!force) {
+      const cached = this.answerCapabilityCache.get(cacheKey);
+      if (cached && cached.result.success && Date.now() - cached.checkedAt < 10 * 60 * 1000) {
+        if (provider !== 'ollama') {
+          return cached.result;
+        }
+        const reachable = await this.isOllamaReachableFast();
+        if (reachable) {
+          void new OllamaProvider(this.ollamaUrl, this.ollamaModel).warmUpModel(this.ollamaModel);
+          return cached.result;
+        }
+        return { success: false, error: `Ollama is not reachable at ${this.ollamaUrl}. Start Ollama and try again.` };
+      }
+
+      try {
+        const { CredentialsManager } = require('./services/CredentialsManager');
+        const persisted = CredentialsManager.getInstance().getVerifiedAnswerModels()[cacheKey];
+        if (
+          persisted
+          && persisted.version === ANSWER_CAPABILITY_VERSION
+          && Date.now() - persisted.verifiedAt < LLMHelper.VERIFIED_CAPABILITY_TTL_MS
+        ) {
+          if (provider === 'ollama') {
+            const reachable = await this.isOllamaReachableFast();
+            if (!reachable) {
+              return { success: false, error: `Ollama is not reachable at ${this.ollamaUrl}. Start Ollama and try again.` };
+            }
+            void new OllamaProvider(this.ollamaUrl, this.ollamaModel).warmUpModel(this.ollamaModel);
+            const result: ConnectionTestResult = { success: true };
+            this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
+            return result;
+          }
+          if (this.isProviderConfiguredForFastCheck(provider)) {
+            const result: ConnectionTestResult = { success: true };
+            this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
+            return result;
+          }
+        }
+      } catch {
+        // Fall through to live capability verification if encrypted store is unavailable.
+      }
     }
 
+    const inFlight = this.pendingAnswerCapabilityChecks.get(cacheKey);
+    if (inFlight && !force) {
+      return inFlight;
+    }
+
+    const checkPromise = (async (): Promise<ConnectionTestResult> => {
+      try {
+        let unsuitable: string | null = null;
+        for (const fixture of ANSWER_CAPABILITY_FIXTURES) {
+          const response = (await this.chatWithGemini({
+            systemPrompt: 'Return only the exact first-person answer requested. Do not explain your role, use tools, return JSON, add coaching, or invent facts.',
+            message: fixture.message,
+            options: {
+              maxTokens: 80,
+              temperature: 0,
+              skipSystemPrompt: false,
+              strictSelectedProvider: true,
+            },
+          })).trim();
+          unsuitable = validateAnswerCapability(response, fixture.evidence, fixture.validation);
+          if (unsuitable) break;
+        }
+        const result: ConnectionTestResult = unsuitable
+          ? { success: false, error: `The selected model failed the semantic answer check: ${unsuitable} Choose a general chat/instruct model.` }
+          : { success: true };
+        if (result.success) {
+          this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
+          try {
+            const { CredentialsManager } = require('./services/CredentialsManager');
+            CredentialsManager.getInstance().setVerifiedAnswerModel(cacheKey, {
+              verifiedAt: Date.now(),
+              version: ANSWER_CAPABILITY_VERSION,
+            });
+          } catch {
+            // Ignore persistence failures in isolated test contexts.
+          }
+        }
+        return result;
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    })();
+
+    this.pendingAnswerCapabilityChecks.set(cacheKey, checkPromise);
     try {
-      const response = (await this.chat({
-        systemPrompt: 'Return only the exact first-person answer requested. Do not explain your role, use tools, return JSON, or add coaching.',
-        message: 'Question: How did you improve API performance? Answer in one sentence using these facts: cached repeated reads; measured 35% lower latency.',
-        options: {
-          maxTokens: 80,
-          temperature: 0,
-          skipSystemPrompt: false,
-        },
-      })).trim();
-      const unsuitable = validateAnswerCapability(response, [
-        { label: 'cached repeated reads', pattern: /cach/i },
-        { label: '35% lower latency', pattern: /35[^.]*latency|latency[^.]*35/i },
-      ]);
-      const result: ConnectionTestResult = unsuitable
-        ? { success: false, error: 'The selected model did not return a direct, relevant answer. Choose a general chat/instruct model rather than a function-calling or refusal-prone model.' }
-        : { success: true };
-      this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
-      return result;
-    } catch (error) {
-      const result = {
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
-      this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
-      return result;
+      return await checkPromise;
+    } finally {
+      if (this.pendingAnswerCapabilityChecks.get(cacheKey) === checkPromise) {
+        this.pendingAnswerCapabilityChecks.delete(cacheKey);
+      }
     }
   }
 
@@ -1477,6 +1609,7 @@ The attached screenshot could not be analyzed visually by the available vision h
       try {
         return await processProviderResponse(request);
       } catch (error: any) {
+        if (preparedPayload.options?.strictSelectedProvider) throw error;
         console.warn(`[LLMHelper] Selected provider ${name} failed, trying configured fallbacks: ${error?.message || error}`);
         return null;
       }
@@ -1533,6 +1666,10 @@ The attached screenshot could not be analyzed visually by the available vision h
         const provider = new OpenAICompatProvider(this.openrouterClient, this.currentModelId, "OpenRouter");
         const response = await trySelectedProvider("OpenRouter", provider.generate(openaiPayload));
         if (response) return response;
+      }
+
+      if (preparedPayload.options?.strictSelectedProvider) {
+        throw new Error(`The selected answer model is not configured or supported: ${this.currentModelId}`);
       }
 
       type ProviderAttempt = { name: string; execute: () => Promise<string> };
@@ -1611,6 +1748,7 @@ The attached screenshot could not be analyzed visually by the available vision h
 
       return "I apologize, but I couldn't generate a response. Please try again.";
     } catch (error: any) {
+      if (preparedPayload.options?.strictSelectedProvider) throw error;
       if (error.message.includes("503") || error.message.includes("overloaded")) {
         return "The AI service is currently overloaded. Please try again in a moment.";
       }

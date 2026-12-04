@@ -3,9 +3,12 @@ import {
   acceleratorLabel,
   adjustModelSpeedScores,
   backendText,
+  filterLocalSttModels,
   formatMb,
   getBenchmarkDescription,
   getDownloadProgressText,
+  getLocalSttModelFamily,
+  getLocalSttModelLanguages,
   getRecommendations,
   shouldWarnOnnxCpu,
   usesOrtAccelerator,
@@ -98,5 +101,27 @@ describe('localSttUi', () => {
 
     expect(adjusted.speedScore).toBeLessThan(base.speedScore);
     expect(adjusted.benchmark?.elapsedMs).toBe(1234);
+  });
+
+  it('labels and filters the local model catalog for the compact library UI', () => {
+    const whisper = model({
+      id: 'whisper',
+      name: 'Whisper Small',
+      engineType: 'whisper',
+      supportedLanguages: ['en', 'es', 'fr'],
+    });
+    const parakeet = model({
+      id: 'parakeet',
+      name: 'Parakeet V3',
+      engineType: 'parakeet',
+      supportedLanguages: ['en'],
+      isDownloaded: true,
+    });
+
+    expect(getLocalSttModelFamily(parakeet)).toBe('Parakeet');
+    expect(getLocalSttModelLanguages(whisper)).toBe('EN, ES, FR');
+    expect(filterLocalSttModels([whisper, parakeet], 'parakeet', 'all')).toEqual([parakeet]);
+    expect(filterLocalSttModels([whisper, parakeet], '', 'ready')).toEqual([parakeet]);
+    expect(filterLocalSttModels([whisper, parakeet], '', 'multilingual')).toEqual([whisper]);
   });
 });

@@ -34,9 +34,9 @@
  */
 
 import { app } from 'electron';
+import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
-import { v4 as uuidv4 } from 'uuid';
 
 // ============================================================================
 // Configuration
@@ -79,14 +79,14 @@ export function getOrCreateInstallId(): string {
         }
 
         // Generate new UUID
-        const newId = uuidv4();
+        const newId = randomUUID();
         fs.writeFileSync(installIdPath, newId, 'utf-8');
         console.log('[InstallPingManager] Generated new install ID');
         return newId;
     } catch (error) {
         console.error('[InstallPingManager] Error managing install ID:', error);
         // Return a temporary ID if we can't persist (ping may repeat, but that's fine)
-        return uuidv4();
+        return randomUUID();
     }
 }
 

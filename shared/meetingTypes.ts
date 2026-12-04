@@ -32,6 +32,7 @@ export interface MeetingStartMetadata {
 
 export interface TranscriptEvent {
     segmentId: string;
+    revision: number;
     text: string;
     speaker: SpeakerRole;
     timestamp: number;
@@ -45,6 +46,7 @@ export interface TranscriptEvent {
     confidence: number;
     overlap: boolean;
     final: boolean;
+    retracted?: boolean;
 }
 
 export interface MeetingAudioHealth {
@@ -59,6 +61,12 @@ export interface MeetingAudioHealth {
     lastAudioAt: number | null;
     lastTranscriptAt: number | null;
     transcriptionDelayMs: number | null;
+    fallbackActive: boolean;
+    fallbackSources: AudioSource[];
+    microphoneLevel: number;
+    lastSpeakerConfidence: number | null;
+    uncertainSegments: number;
+    echoSuppressedCount?: number;
     message?: string;
 }
 
@@ -68,6 +76,13 @@ export interface RawAudioFrame {
     sampleRate: number;
     channels: 1;
     capturedAt: number;
+    captureId: string;
+    sequence: number;
+}
+
+export interface RawAudioFrameAcknowledgement {
+    accepted: boolean;
+    reason?: string;
 }
 
 export interface VoiceEnrollmentProfile {

@@ -7,7 +7,7 @@ Ghost Writer uses `local-native` as its active local speech provider. It ports t
 - Electron remains the app shell.
 - `electron/native` exposes `LocalTranscriptionEngine`.
 - The engine loads one warm model at a time and transcribes 16 kHz mono PCM buffers in process.
-- The old external `whisper.cpp` and `parakeet.cpp` provider managers have been moved to `review-and-delete/legacy-stt` and are no longer active providers.
+- The old external `whisper.cpp` and `parakeet.cpp` provider managers were removed after import and regression checks confirmed the unified native provider had replaced them.
 - Cloud providers remain unchanged.
 
 ## Native API
