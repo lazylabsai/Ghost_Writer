@@ -84,7 +84,7 @@ impl SystemAudioCapture {
             existing
         } else {
             println!("[SystemAudioCapture] Creating system audio stream...");
-            match speaker::SpeakerInput::new(self.device_id.take()) {
+            match speaker::SpeakerInput::new(self.device_id.clone()) {
                 Ok(i) => i,
                 Err(e) => {
                     println!("[SystemAudioCapture] Failed: {}. Trying default...", e);
@@ -98,14 +98,16 @@ impl SystemAudioCapture {
         
         let mut stream = input.stream();
         let input_sample_rate = stream.sample_rate() as f64;
+        let sample_rate_atomic = stream.sample_rate_atomic();
         let mut consumer = stream.take_consumer()
             .ok_or_else(|| napi::Error::from_reason("Failed to get consumer"))?;
         
         self.stream = Some(stream);
 
-        // DSP thread with silence suppression
+        // DSP thread with silence suppression and dynamic sample-rate adaptation
         self.capture_thread = Some(thread::spawn(move || {
-            let mut resampler = StreamingResampler::new(input_sample_rate, 16000.0);
+            let mut current_input_rate = input_sample_rate;
+            let mut resampler = StreamingResampler::new(current_input_rate, 16000.0);
             let mut frame_buffer: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 4);
             let mut raw_batch: Vec<f32> = Vec::with_capacity(4096);
             
@@ -119,6 +121,18 @@ impl SystemAudioCapture {
             loop {
                 if stop_signal.load(Ordering::Relaxed) {
                     break;
+                }
+
+                let live_rate = sample_rate_atomic.load(Ordering::Relaxed) as f64;
+                if (live_rate - current_input_rate).abs() > 1.0 && live_rate > 0.0 {
+                    println!(
+                        "[SystemAudioCapture] Updating resampler input rate: {}Hz -> {}Hz",
+                        current_input_rate, live_rate
+                    );
+                    resampler = StreamingResampler::new(live_rate, 16000.0);
+                    current_input_rate = live_rate;
+                    frame_buffer.clear();
+                    raw_batch.clear();
                 }
                 
                 // 1. Drain ring buffer (lock-free)

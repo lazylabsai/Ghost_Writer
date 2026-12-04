@@ -4,8 +4,8 @@ import path from "node:path"
 import fs from "node:fs"
 import { exec as execCb } from "node:child_process"
 import { promisify } from "node:util"
+import { randomUUID } from "node:crypto"
 import { app } from "electron"
-import { v4 as uuidv4 } from "uuid"
 
 const isDev = process.env.NODE_ENV === "development" && !app.isPackaged;
 
@@ -96,9 +96,9 @@ export class ScreenshotHelper {
       let screenshotPath = ""
 
       if (this.view === "queue") {
-        screenshotPath = path.join(this.screenshotDir, `${uuidv4()}.png`)
+        screenshotPath = path.join(this.screenshotDir, `${randomUUID()}.png`)
       } else {
-        screenshotPath = path.join(this.extraScreenshotDir, `${uuidv4()}.png`)
+        screenshotPath = path.join(this.extraScreenshotDir, `${randomUUID()}.png`)
       }
 
       // Use native desktopCapturer for maximum speed and smoothness
@@ -162,7 +162,7 @@ export class ScreenshotHelper {
       }
 
       let screenshotPath = ""
-      screenshotPath = path.join(this.screenshotDir, `selective-${uuidv4()}.png`)
+      screenshotPath = path.join(this.screenshotDir, `selective-${randomUUID()}.png`)
 
       try {
         if (process.platform === 'darwin') {

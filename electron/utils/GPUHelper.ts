@@ -34,17 +34,45 @@ function parseMemoryText(value: string): number {
 }
 
 export class GPUHelper {
-    public static async detectGPU(): Promise<GPUInfo> {
-        if (process.platform === 'win32') {
-            return this.detectWindowsGpu();
+    private static cachedGpu: GPUInfo | null = null;
+    private static pendingDetect: Promise<GPUInfo> | null = null;
+
+    public static clearCache(): void {
+        this.cachedGpu = null;
+        this.pendingDetect = null;
+    }
+
+    public static async detectGPU(forceRefresh = false): Promise<GPUInfo> {
+        if (!forceRefresh && this.cachedGpu) {
+            return this.cachedGpu;
         }
-        if (process.platform === 'darwin') {
-            return this.detectMacGpu();
+        if (!forceRefresh && this.pendingDetect) {
+            return this.pendingDetect;
         }
-        if (process.platform === 'linux') {
-            return this.detectLinuxGpu();
+
+        const detectPromise = (async (): Promise<GPUInfo> => {
+            if (process.platform === 'win32') {
+                return this.detectWindowsGpu();
+            }
+            if (process.platform === 'darwin') {
+                return this.detectMacGpu();
+            }
+            if (process.platform === 'linux') {
+                return this.detectLinuxGpu();
+            }
+            return this.unknownGpu();
+        })();
+
+        this.pendingDetect = detectPromise;
+        try {
+            const info = await detectPromise;
+            this.cachedGpu = info;
+            return info;
+        } finally {
+            if (this.pendingDetect === detectPromise) {
+                this.pendingDetect = null;
+            }
         }
-        return this.unknownGpu();
     }
 
     private static async detectWindowsGpu(): Promise<GPUInfo> {

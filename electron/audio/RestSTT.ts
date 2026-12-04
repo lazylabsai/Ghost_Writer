@@ -184,6 +184,7 @@ export class RestSTT extends EventEmitter {
         this.uploadTimer = setInterval(() => {
             this.flushAndUpload();
         }, UPLOAD_INTERVAL_MS);
+        queueMicrotask(() => this.emit('ready'));
     }
 
     /**

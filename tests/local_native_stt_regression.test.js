@@ -13,6 +13,7 @@ const sttHandlers = read("electron", "ipc", "sttHandlers.ts");
 const preload = read("electron", "preload.ts");
 const settings = read("src", "components", "SettingsOverlay.tsx");
 const localNativePanel = read("src", "components", "settings", "LocalNativeSttPanel.tsx");
+const localModelRow = read("src", "components", "settings", "LocalSttModelRow.tsx");
 const localSttStore = read("src", "lib", "localSttStore.ts");
 const localSttUi = read("src", "lib", "localSttUi.ts");
 const nativeLib = read("electron", "native", "src", "lib.rs");
@@ -50,15 +51,15 @@ assert(
     localSttStore.includes("benchmarkActiveModel") &&
     localSttUi.includes("adjustModelSpeedScores") &&
     localSttUi.includes("shouldWarnOnnxCpu") &&
-    localNativePanel.includes("Recommended") &&
+    localModelRow.includes("Recommended") &&
     localNativePanel.includes("focusedModelId") &&
-    localNativePanel.includes("hover:border-text-tertiary") &&
+    localModelRow.includes("hover:border-text-tertiary") &&
     localNativePanel.includes("Whisper backend") &&
     localNativePanel.includes("ONNX backend") &&
     localNativePanel.includes("Auto all accelerators") &&
     localNativePanel.includes("DirectML is the Windows GPU path") &&
-    localNativePanel.includes("Est. speed") &&
-    !localNativePanel.includes("Pending download"),
+    localModelRow.includes("Est. speed") &&
+    !`${localNativePanel}${localModelRow}`.includes("Pending download"),
   "Local-native UI/state must separate recommended from selected, show download progress, and label GPU accelerators clearly."
 );
 

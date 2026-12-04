@@ -33,6 +33,7 @@ export function registerSTTHandlers(appState: AppState): void {
 
       creds.setSttProvider(provider);
       await appState.reconfigureSttProvider();
+      appState.prewarmMeetingPipeline();
       return { success: true };
     } catch (error: any) {
       console.error("Error setting STT provider:", error);
@@ -106,6 +107,7 @@ export function registerSTTHandlers(appState: AppState): void {
       const manager = LocalSttModelManager.getInstance();
       const status = manager.setSelectedModel(modelId);
       await appState.reconfigureSttProvider();
+      appState.prewarmMeetingPipeline();
       return { success: true, status };
     } catch (error: any) {
       return { success: false, error: error.message || String(error) };
@@ -122,6 +124,7 @@ export function registerSTTHandlers(appState: AppState): void {
       const { LocalSttModelManager } = require('../audio/LocalSttModelManager');
       LocalSttModelManager.getInstance().setAccelerator(settings);
       await appState.reconfigureSttProvider();
+      appState.prewarmMeetingPipeline();
       return { success: true };
     } catch (error: any) {
       return { success: false, error: error.message || String(error) };
@@ -440,6 +443,10 @@ export function registerSTTHandlers(appState: AppState): void {
 
   ipcMain.handle("get-meeting-audio-health", async () => appState.getAudioHealth());
 
+  ipcMain.handle("prewarm-meeting-pipeline", async () => {
+    appState.prewarmMeetingPipeline();
+  });
+
   // ==========================================
   // Audio Device Handlers
   // ==========================================
@@ -471,12 +478,18 @@ export function registerSTTHandlers(appState: AppState): void {
   // Web Audio Fallback IPC
   // ==========================================
 
-  ipcMain.on("raw-audio-frame", (_event, frame: {
+  ipcMain.handle("raw-audio-frame", (_event, frame: {
     source: 'system' | 'microphone';
     pcm: Uint8Array | Buffer;
     sampleRate?: number;
     capturedAt?: number;
+    captureId?: string;
+    sequence?: number;
   }) => {
-    appState.routeRawAudioFrame(frame);
+    return appState.routeRawAudioFrame(frame);
+  });
+
+  ipcMain.handle("report-audio-fallback-issue", (_event, source: 'system' | 'microphone', message: string) => {
+    appState.reportAudioFallbackIssue(source, message);
   });
 }

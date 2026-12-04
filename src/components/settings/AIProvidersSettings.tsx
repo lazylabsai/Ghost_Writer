@@ -54,7 +54,6 @@ export const AIProvidersSettings: React.FC = () => {
     useEffect(() => {
         const loadCredentials = async () => {
             try {
-                // @ts-ignore
                 const creds = await window.electronAPI?.getStoredCredentials?.();
                 if (creds) {
                     setHasStoredKey({
@@ -68,7 +67,6 @@ export const AIProvidersSettings: React.FC = () => {
                     });
                 }
 
-                // @ts-ignore
                 const custom = await window.electronAPI?.invoke('get-custom-providers');
                 if (custom) {
                     setCustomProviders(custom);
@@ -87,7 +85,6 @@ export const AIProvidersSettings: React.FC = () => {
     const checkOllama = async (isInitial = true) => {
         if (isInitial) setOllamaStatus('checking');
         try {
-            // @ts-ignore
             const models = await window.electronAPI?.invoke('get-available-ollama-models');
             if (models && models.length > 0) {
                 setOllamaModels(models);
@@ -112,7 +109,6 @@ export const AIProvidersSettings: React.FC = () => {
     const handleFixOllama = async () => {
         setOllamaStatus('fixing');
         try {
-            // @ts-ignore
             const result = await window.electronAPI?.invoke('force-restart-ollama');
             if (result && result.success) {
                 setOllamaRestarted(true);
@@ -135,19 +131,12 @@ export const AIProvidersSettings: React.FC = () => {
         setSavingStatus(prev => ({ ...prev, [provider]: true }));
         try {
             let result;
-            // @ts-ignore
             if (provider === 'gemini') result = await window.electronAPI.setGeminiApiKey(key);
-            // @ts-ignore
             else if (provider === 'groq') result = await window.electronAPI.setGroqApiKey(key);
-            // @ts-ignore
             else if (provider === 'openai') result = await window.electronAPI.setOpenaiApiKey(key);
-            // @ts-ignore
             else if (provider === 'claude') result = await window.electronAPI.setClaudeApiKey(key);
-            // @ts-ignore
             else if (provider === 'nvidia') result = await window.electronAPI.setNvidiaApiKey(key);
-            // @ts-ignore
             else if (provider === 'deepseek') result = await window.electronAPI.setDeepseekApiKey(key);
-            // @ts-ignore
             else if (provider === 'openrouter') result = await window.electronAPI.invoke('set-openrouter-api-key', key);
 
             if (result && result.success) {
@@ -168,7 +157,6 @@ export const AIProvidersSettings: React.FC = () => {
         try {
             // Re-using set-api-key with empty string effectively clears it in most managers
             // Or use specific clear logic if available
-            // @ts-ignore
             let result;
             if (provider === 'gemini') result = await window.electronAPI.setGeminiApiKey('');
             else if (provider === 'groq') result = await window.electronAPI.setGroqApiKey('');
@@ -195,7 +183,6 @@ export const AIProvidersSettings: React.FC = () => {
         setTestResult(prev => ({ ...prev, [provider]: null }));
 
         try {
-            // @ts-ignore
             const result = await window.electronAPI.testLlmConnection(provider, key);
             setTestResult(prev => ({ ...prev, [provider]: result }));
         } catch (e: any) {
@@ -244,11 +231,9 @@ export const AIProvidersSettings: React.FC = () => {
         };
 
         try {
-            // @ts-ignore
             const result = await window.electronAPI.invoke('save-custom-provider', newProvider);
             if (result.success) {
                 // Refresh list
-                // @ts-ignore
                 const updated = await window.electronAPI.invoke('get-custom-providers');
                 setCustomProviders(updated);
                 setIsEditingCustom(false);
@@ -263,10 +248,8 @@ export const AIProvidersSettings: React.FC = () => {
     const handleDeleteCustom = async (id: string) => {
         if (!confirm("Are you sure you want to delete this provider?")) return;
         try {
-            // @ts-ignore
             const result = await window.electronAPI.invoke('delete-custom-provider', id);
             if (result.success) {
-                // @ts-ignore
                 const updated = await window.electronAPI.invoke('get-custom-providers');
                 setCustomProviders(updated);
             }
@@ -557,7 +540,6 @@ export const AIProvidersSettings: React.FC = () => {
                                     setTestingStatus(prev => ({ ...prev, custom: true }));
                                     setTestResult(prev => ({ ...prev, custom: null }));
                                     try {
-                                        // @ts-ignore
                                         const result = await window.electronAPI.testLlmConnection('custom', customCurl);
                                         setTestResult(prev => ({ ...prev, custom: result }));
                                     } catch (e: any) {

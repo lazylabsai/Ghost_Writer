@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Monitor, RefreshCw, ExternalLink, ShieldCheck, Wifi, Smartphone, Info, Copy, Check } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { RefreshCw, ShieldCheck, Wifi, Smartphone, Copy, Check } from 'lucide-react';
 
 export const RemoteSyncSection: React.FC = () => {
     const [url, setUrl] = useState<string>('');

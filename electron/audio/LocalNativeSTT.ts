@@ -21,9 +21,13 @@ const directMlRuntimeFallbackModels = new Set<string>();
 
 let sharedEngine: any | null = null;
 let sharedLoadedModelId: string | null = null;
+let sharedLoadedAccelKey: string | null = null;
+let sharedLoadPromise: Promise<void> | null = null;
+let sharedLoadKey: string | null = null;
 let sharedRefCount = 0;
 
 export class LocalNativeSTT extends EventEmitter {
+    public readonly prefersUtteranceInput = true;
     private manager = LocalSttModelManager.getInstance();
     private chunks: Buffer[] = [];
     private totalBufferedBytes = 0;
@@ -36,6 +40,7 @@ export class LocalNativeSTT extends EventEmitter {
     private minBufferBytes = resolveMinBufferBytesForInterval(this.processIntervalMs);
     private language = 'en';
     private totalBytesProcessed = 0;
+    private utteranceQueue: Promise<void> = Promise.resolve();
 
     public async checkHealth(): Promise<{ success: boolean; error?: string }> {
         try {
@@ -81,6 +86,7 @@ export class LocalNativeSTT extends EventEmitter {
                 this.emit('error', error instanceof Error ? error : new Error(String(error)));
             });
         }, this.processIntervalMs);
+        this.emit('ready');
     }
 
     public async stop(): Promise<void> {
@@ -92,6 +98,7 @@ export class LocalNativeSTT extends EventEmitter {
         if (this.totalBufferedBytes > 0) {
             await this.processBufferedAudio();
         }
+        await this.utteranceQueue;
         sharedRefCount = Math.max(0, sharedRefCount - 1);
         this.totalBytesProcessed = 0;
     }
@@ -100,6 +107,31 @@ export class LocalNativeSTT extends EventEmitter {
         if (!this.isActive || !audioData?.length) return;
         this.chunks.push(Buffer.from(audioData));
         this.totalBufferedBytes += audioData.length;
+    }
+
+    public writeUtterance(
+        audioData: Buffer,
+        metadata: { segmentId: string; start: number; end: number; capturedAt: number },
+    ): void {
+        if (!this.isActive || !audioData?.length) return;
+        const immutableAudio = Buffer.from(audioData);
+        this.utteranceQueue = this.utteranceQueue
+            .then(() => this.processUtterance(immutableAudio, metadata))
+            .catch((error) => {
+                this.emit('error', error instanceof Error ? error : new Error(String(error)));
+            });
+    }
+
+    public static async prewarm(): Promise<void> {
+        try {
+            const manager = LocalSttModelManager.getInstance();
+            if (!manager.isReady()) {
+                return;
+            }
+            await LocalNativeSTT.ensureSharedEngineLoaded(manager);
+        } catch (error) {
+            console.warn('[LocalNativeSTT] Background prewarm skipped:', error);
+        }
     }
 
     public static unloadSharedEngine(): void {
@@ -112,51 +144,121 @@ export class LocalNativeSTT extends EventEmitter {
         }
         sharedEngine = null;
         sharedLoadedModelId = null;
+        sharedLoadedAccelKey = null;
+        sharedLoadPromise = null;
+        sharedLoadKey = null;
         sharedRefCount = 0;
     }
 
-    private async ensureEngineLoaded(): Promise<void> {
-        const selected = this.manager.getSelectedModel();
-        const selectedPath = this.manager.getSelectedModelPath();
-        const NativeModule = require('ghost-writer-audio');
-
-        if (!sharedEngine) {
-            sharedEngine = new NativeModule.LocalTranscriptionEngine();
+    private static resolveOrtAcceleratorForModel(
+        manager: LocalSttModelManager,
+        selected: { id: string; name: string; engineType: string },
+    ): string {
+        const accelerator = manager.getAccelerator();
+        const requestedOrt = accelerator.ort || 'auto';
+        if (!ONNX_ENGINE_TYPES.has(selected.engineType)) {
+            return requestedOrt;
         }
 
-        const accelerator = this.manager.getAccelerator();
-        let whisperAccel = accelerator.whisper || 'auto';
-        if (whisperAccel === 'auto') {
-            try {
-                const { GPUHelper } = require('../utils/GPUHelper');
-                const gpu = await GPUHelper.detectGPU();
-                if (process.platform === 'darwin' || gpu.isNvidia) {
-                    whisperAccel = 'gpu';
-                } else {
-                    whisperAccel = 'cpu';
-                }
-            } catch (err) {
-                console.warn('[LocalNativeSTT] auto GPU detection failed, fallback CPU', err);
-                whisperAccel = 'cpu';
+        if (requestedOrt === 'directml' && selected.engineType === 'moonshine-streaming') {
+            console.warn(`[LocalNativeSTT] ${selected.name} is not reliable on DirectML in this runtime; using CPU for ONNX.`);
+            manager.setAccelerator({ ort: 'cpu' });
+            directMlRuntimeFallbackModels.add(selected.id);
+            return 'cpu';
+        }
+
+        if (requestedOrt === 'directml' && directMlRuntimeFallbackModels.has(selected.id)) {
+            return 'cpu';
+        }
+
+        return requestedOrt;
+    }
+
+    private static async ensureSharedEngineLoaded(manager: LocalSttModelManager): Promise<void> {
+        const selected = manager.getSelectedModel();
+        const selectedPath = manager.getSelectedModelPath();
+        const accelerator = manager.getAccelerator();
+        const requestKey = `${selected.id}:${selectedPath}:${accelerator.whisper || 'auto'}:${accelerator.ort || 'auto'}:${accelerator.gpuDevice ?? -1}`;
+
+        if (
+            sharedEngine
+            && sharedLoadedModelId === selected.id
+            && sharedLoadedAccelKey === requestKey
+            && sharedEngine.getLoadedModel?.() === selected.id
+        ) {
+            return;
+        }
+
+        if (sharedLoadPromise) {
+            const pending = sharedLoadPromise;
+            const pendingKey = sharedLoadKey;
+            await pending;
+            if (
+                pendingKey === requestKey
+                && sharedEngine
+                && sharedLoadedModelId === selected.id
+                && sharedLoadedAccelKey === requestKey
+                && sharedEngine.getLoadedModel?.() === selected.id
+            ) {
+                return;
             }
         }
 
-        const ortAccel = this.resolveOrtAccelerator(selected);
+        const loadPromise = (async () => {
+            const NativeModule = require('ghost-writer-audio');
+            if (!sharedEngine) {
+                sharedEngine = new NativeModule.LocalTranscriptionEngine();
+            }
 
-        sharedEngine.setSttAccelerator?.({
-            whisper: whisperAccel,
-            ort: ortAccel,
-            gpuDevice: accelerator.gpuDevice ?? -1,
-        });
+            let whisperAccel = accelerator.whisper || 'auto';
+            if (whisperAccel === 'auto') {
+                try {
+                    const { GPUHelper } = require('../utils/GPUHelper');
+                    const gpu = await GPUHelper.detectGPU();
+                    whisperAccel = (process.platform === 'darwin' || gpu.isNvidia) ? 'gpu' : 'cpu';
+                } catch (err) {
+                    console.warn('[LocalNativeSTT] auto GPU detection failed, fallback CPU', err);
+                    whisperAccel = 'cpu';
+                }
+            }
 
-        if (sharedLoadedModelId !== selected.id || sharedEngine.getLoadedModel?.() !== selected.id) {
-            sharedEngine.loadModel({
-                modelId: selected.id,
-                modelPath: selectedPath,
-                engineType: selected.engineType,
+            const ortAccel = LocalNativeSTT.resolveOrtAcceleratorForModel(manager, selected);
+            sharedEngine.setSttAccelerator?.({
+                whisper: whisperAccel,
+                ort: ortAccel,
+                gpuDevice: accelerator.gpuDevice ?? -1,
             });
-            sharedLoadedModelId = selected.id;
+
+            if (sharedLoadedModelId !== selected.id || sharedEngine.getLoadedModel?.() !== selected.id) {
+                const loadOptions = {
+                    modelId: selected.id,
+                    modelPath: selectedPath,
+                    engineType: selected.engineType,
+                };
+                if (typeof sharedEngine.loadModelAsync === 'function') {
+                    await sharedEngine.loadModelAsync(loadOptions);
+                } else {
+                    sharedEngine.loadModel(loadOptions);
+                }
+                sharedLoadedModelId = selected.id;
+            }
+            sharedLoadedAccelKey = requestKey;
+        })();
+
+        sharedLoadPromise = loadPromise;
+        sharedLoadKey = requestKey;
+        try {
+            await loadPromise;
+        } finally {
+            if (sharedLoadPromise === loadPromise) {
+                sharedLoadPromise = null;
+                sharedLoadKey = null;
+            }
         }
+    }
+
+    private async ensureEngineLoaded(): Promise<void> {
+        await LocalNativeSTT.ensureSharedEngineLoaded(this.manager);
     }
 
     private async processBufferedAudio(): Promise<void> {
@@ -195,6 +297,7 @@ export class LocalNativeSTT extends EventEmitter {
             });
         } catch (error: any) {
             sharedLoadedModelId = null;
+            sharedLoadedAccelKey = null;
             this.emit('error', error instanceof Error ? error : new Error(error?.message || String(error)));
         } finally {
             this.isProcessing = false;
@@ -227,25 +330,27 @@ export class LocalNativeSTT extends EventEmitter {
         }
     }
 
-    private resolveOrtAccelerator(selected: { id: string; name: string; engineType: string }): string {
-        const accelerator = this.manager.getAccelerator();
-        const requestedOrt = accelerator.ort || 'auto';
-        if (!ONNX_ENGINE_TYPES.has(selected.engineType)) {
-            return requestedOrt;
-        }
-
-        if (requestedOrt === 'directml' && selected.engineType === 'moonshine-streaming') {
-            console.warn(`[LocalNativeSTT] ${selected.name} is not reliable on DirectML in this runtime; using CPU for ONNX.`);
-            this.manager.setAccelerator({ ort: 'cpu' });
-            directMlRuntimeFallbackModels.add(selected.id);
-            return 'cpu';
-        }
-
-        if (requestedOrt === 'directml' && directMlRuntimeFallbackModels.has(selected.id)) {
-            return 'cpu';
-        }
-
-        return requestedOrt;
+    private async processUtterance(
+        audioBuffer: Buffer,
+        metadata: { segmentId: string; start: number; end: number; capturedAt: number },
+    ): Promise<void> {
+        if (this.isSilent(audioBuffer)) return;
+        const result = await this.transcribeWithRuntimeFallback(audioBuffer);
+        const text = this.cleanTranscript(String(result?.text || ''));
+        if (!text) return;
+        this.emit('transcript', {
+            segmentId: metadata.segmentId,
+            text,
+            isFinal: true,
+            confidence: Number.isFinite(result?.confidence) ? Number(result.confidence) : 0.8,
+            provider: 'local-native',
+            elapsedMs: Number(result?.elapsedMs || 0),
+            start: metadata.start,
+            end: metadata.end,
+            capturedAt: metadata.capturedAt,
+            speakerId: null,
+            overlap: false,
+        });
     }
 
     private shouldRetryDirectMlOnCpu(

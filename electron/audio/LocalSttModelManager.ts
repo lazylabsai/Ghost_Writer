@@ -3,7 +3,6 @@ import { EventEmitter } from 'events';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { Readable } from 'stream';
 import zlib from 'zlib';
 import {
     getLocalSttModelInfo,

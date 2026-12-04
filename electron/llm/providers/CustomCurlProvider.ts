@@ -145,7 +145,6 @@ export class CustomCurlProvider implements ILLMProvider {
             let fullBody = "";
             let yieldedAny = false;
 
-            // @ts-ignore
             for await (const chunk of response.body) {
                 const text = new TextDecoder().decode(chunk);
                 fullBody += text;

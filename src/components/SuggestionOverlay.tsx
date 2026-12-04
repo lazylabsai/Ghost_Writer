@@ -49,6 +49,7 @@ export const SuggestionOverlay: React.FC<SuggestionOverlayProps> = ({ className 
         // Real-time transcripts
         cleanups.push(
             window.electronAPI.onNativeAudioTranscript((transcript) => {
+                if (transcript.retracted) return;
                 setCurrentTranscript(transcript);
                 // Clear after a delay if it's a final transcript
                 if (transcript.final) {
@@ -101,12 +102,12 @@ export const SuggestionOverlay: React.FC<SuggestionOverlayProps> = ({ className 
                 </span>
             </div>
 
-            {/* Current transcript (interviewer's speech) */}
+            {/* Current transcript */}
             {currentTranscript && (
                 <div className="transcript-bubble mb-3 p-3 rounded-lg bg-gray-800/80 backdrop-blur-sm border border-gray-700">
                     <div className="flex items-center gap-2 mb-1">
                         <span className="text-xs font-medium text-blue-400">
-                            {currentTranscript.speaker === 'interviewer' ? '🎤 Interviewer' : '👤 You'}
+                            {currentTranscript.speaker === 'interviewer' ? 'Participant' : 'You'}
                         </span>
                         {!currentTranscript.final && (
                             <span className="text-xs text-gray-500 animate-pulse">listening...</span>

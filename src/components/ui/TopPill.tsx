@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React from "react";
 import { ChevronUp, ChevronDown, Minus, X } from "lucide-react";
 import icon from "../icon.ico";
 

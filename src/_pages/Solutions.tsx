@@ -1,8 +1,7 @@
 // Solutions.tsx
 import React, { useState, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
-import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism"
+import { CodeBlock } from "../components/ui/CodeBlock"
 
 import ScreenshotQueue from "../components/Queue/ScreenshotQueue"
 import {
@@ -68,21 +67,13 @@ const SolutionSection = ({
       </div>
     ) : (
       <div className="w-full">
-        <SyntaxHighlighter
+        <CodeBlock
+          code={content as string}
           showLineNumbers
           language="python"
-          style={dracula}
-          customStyle={{
-            maxWidth: "100%",
-            margin: 0,
-            padding: "1rem",
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-all"
-          }}
-          wrapLongLines={true}
-        >
-          {content as string}
-        </SyntaxHighlighter>
+          wrapLongLines
+          className="py-4"
+        />
       </div>
     )}
   </div>

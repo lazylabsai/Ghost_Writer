@@ -3,12 +3,19 @@ import type {
   AnswerRequest,
   AnswerStreamEvent,
   MeetingAudioHealth,
+  MeetingStartMetadata,
   RawAudioFrame,
+  RawAudioFrameAcknowledgement,
   TranscriptEvent,
 } from "../shared/meetingTypes"
+import type { AppSettings, AppSettingsPatch } from "../shared/appSettings"
 
 // Types for the exposed Electron API
 interface ElectronAPI {
+  getAppSettings: () => Promise<AppSettings>
+  updateAppSettings: (patch: AppSettingsPatch) => Promise<AppSettings>
+  migrateRendererSettings: (patch: AppSettingsPatch) => Promise<AppSettings>
+  onAppSettingsChanged: (callback: (settings: AppSettings) => void) => () => void
   updateContentDimensions: (dimensions: {
     width: number
     height: number
@@ -154,11 +161,13 @@ interface ElectronAPI {
   completeVoiceEnrollment: (name?: string) => Promise<any>
   resetVoiceEnrollment: () => Promise<{ success: boolean; error?: string }>
   getMeetingAudioHealth: () => Promise<MeetingAudioHealth>
+  prewarmMeetingPipeline: () => Promise<void>
   onSessionReset: (callback: () => void) => () => void
-  onAudioCaptureFallback: (callback: (data: { reason: string; source?: 'microphone' | 'system' | 'both'; mode?: string }) => void) => () => void
+  onAudioCaptureFallback: (callback: (data: { reason: string; source?: 'microphone' | 'system' | 'both'; mode?: string; inputDeviceId?: string; inputDeviceName?: string }) => void) => () => void
   onStopAudioCaptureFallback: (callback: () => void) => () => void
   onMeetingAudioHealth: (callback: (health: MeetingAudioHealth) => void) => () => void
-  sendRawAudio: (frame: RawAudioFrame) => void
+  sendRawAudio: (frame: RawAudioFrame) => Promise<RawAudioFrameAcknowledgement>
+  reportAudioFallbackIssue: (source: 'microphone' | 'system', message: string) => Promise<void>
 
   saveProjectText: (text: string) => Promise<{ success: boolean; error?: string }>
   saveAgendaText: (text: string) => Promise<{ success: boolean; error?: string }>
@@ -185,7 +194,7 @@ interface ElectronAPI {
   resetIntelligence: () => Promise<{ success: boolean; error?: string }>
 
   // Meeting Lifecycle
-  startMeeting: (metadata?: any) => Promise<{ success: boolean; error?: string }>
+  startMeeting: (metadata?: MeetingStartMetadata) => Promise<{ success: boolean; error?: string }>
   endMeeting: () => Promise<{ success: boolean; error?: string }>
   getRecentMeetings: () => Promise<Array<{ id: string; title: string; date: string; duration: string; summary: string }>>
   getMeetingDetails: (id: string) => Promise<any>
@@ -193,6 +202,8 @@ interface ElectronAPI {
   updateMeetingTitle: (id: string, title: string) => Promise<boolean>
   updateMeetingSummary: (id: string, updates: { overview?: string, actionItems?: string[], keyPoints?: string[], actionItemsTitle?: string, keyPointsTitle?: string }) => Promise<boolean>
   onMeetingsUpdated: (callback: () => void) => () => void
+  onMeetingStartRequested: (callback: (metadata: MeetingStartMetadata) => void) => () => void
+  takePendingMeetingStartRequest: () => Promise<MeetingStartMetadata | null>
   getGlobalStats: () => Promise<{ totalMeetings: number; totalTokens: number }>
   deleteMeeting: (id: string) => Promise<boolean>
   setWindowMode: (mode: 'launcher' | 'overlay') => Promise<void>
@@ -301,6 +312,14 @@ export const PROCESSING_EVENTS = {
 
 // Expose the Electron API to the renderer process
 contextBridge.exposeInMainWorld("electronAPI", {
+  getAppSettings: () => ipcRenderer.invoke("get-app-settings"),
+  updateAppSettings: (patch: AppSettingsPatch) => ipcRenderer.invoke("update-app-settings", patch),
+  migrateRendererSettings: (patch: AppSettingsPatch) => ipcRenderer.invoke("migrate-renderer-settings", patch),
+  onAppSettingsChanged: (callback: (settings: AppSettings) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, settings: AppSettings) => callback(settings)
+    ipcRenderer.on("app-settings-changed", handler)
+    return () => ipcRenderer.removeListener("app-settings-changed", handler)
+  },
   updateContentDimensions: (dimensions: { width: number; height: number }) =>
     ipcRenderer.invoke("update-content-dimensions", dimensions),
   getRecognitionLanguages: () => ipcRenderer.invoke("get-recognition-languages"),
@@ -581,8 +600,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Raw Audio for WebAudio fallback
   sendRawAudio: (frame: RawAudioFrame) => {
-    ipcRenderer.send("raw-audio-frame", frame)
+    return ipcRenderer.invoke("raw-audio-frame", frame)
   },
+  reportAudioFallbackIssue: (source: 'microphone' | 'system', message: string) =>
+    ipcRenderer.invoke("report-audio-fallback-issue", source, message),
 
   // Intelligence Streaming Token Events
   onIntelligenceSuggestedAnswerToken: (callback: (data: AnswerStreamEvent) => void) => {
@@ -694,6 +715,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   completeVoiceEnrollment: (name?: string) => ipcRenderer.invoke("complete-voice-enrollment", name),
   resetVoiceEnrollment: () => ipcRenderer.invoke("reset-voice-enrollment"),
   getMeetingAudioHealth: () => ipcRenderer.invoke("get-meeting-audio-health"),
+  prewarmMeetingPipeline: () => ipcRenderer.invoke("prewarm-meeting-pipeline"),
 
   // Intelligence Mode IPC
   generateAssist: () => ipcRenderer.invoke("generate-assist"),
@@ -706,7 +728,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   resetIntelligence: () => ipcRenderer.invoke("reset-intelligence"),
 
   // Meeting Lifecycle
-  startMeeting: (metadata?: any) => ipcRenderer.invoke("start-meeting", metadata),
+  startMeeting: (metadata?: MeetingStartMetadata) => ipcRenderer.invoke("start-meeting", metadata),
   endMeeting: () => ipcRenderer.invoke("end-meeting"),
   getRecentMeetings: () => ipcRenderer.invoke("get-recent-meetings"),
   getMeetingDetails: (id: string) => ipcRenderer.invoke("get-meeting-details", id),
@@ -720,6 +742,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.removeListener("meetings-updated", subscription)
     }
   },
+  onMeetingStartRequested: (callback: (metadata: MeetingStartMetadata) => void) => {
+    const subscription = (_: Electron.IpcRendererEvent, metadata: MeetingStartMetadata) => callback(metadata)
+    ipcRenderer.on("meeting-start-requested", subscription)
+    return () => {
+      ipcRenderer.removeListener("meeting-start-requested", subscription)
+    }
+  },
+  takePendingMeetingStartRequest: () => ipcRenderer.invoke("take-pending-meeting-start-request"),
   getGlobalStats: () => ipcRenderer.invoke("get-global-stats"),
   deleteMeeting: (id: string) => ipcRenderer.invoke("delete-meeting", id),
   setWindowMode: (mode: 'launcher' | 'overlay') => ipcRenderer.invoke("set-window-mode", mode),

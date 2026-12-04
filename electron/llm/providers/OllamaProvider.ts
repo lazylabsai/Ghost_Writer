@@ -659,7 +659,6 @@ export class OllamaProvider implements ILLMProvider {
 
                 if (!response.body) throw new Error("No response body from Ollama");
 
-                // @ts-ignore
                 for await (const chunk of response.body) {
                     lineBuffer += new TextDecoder().decode(chunk);
 
@@ -773,6 +772,33 @@ export class OllamaProvider implements ILLMProvider {
     /**
      * Background pre-load for Ollama models to warm up VRAM
      */
+    /**
+     * Warm up an Ollama model in VRAM without generating tokens.
+     */
+    public async warmUpModel(modelId?: string, keepAlive = '10m'): Promise<void> {
+        const targetModel = modelId || this.ollamaModel;
+        if (!targetModel) return;
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        try {
+            await fetch(`${this.ollamaUrl}/api/chat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: targetModel,
+                    messages: [],
+                    keep_alive: keepAlive,
+                }),
+                signal: controller.signal,
+            });
+        } catch {
+            // Best-effort warmup only; ignore if Ollama is offline or busy.
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    }
+
     public async preloadModel(modelId: string): Promise<void> {
         if (!modelId) return;
         console.log(`[OllamaProvider] Pre-loading model: ${modelId}`);

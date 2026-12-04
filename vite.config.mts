@@ -19,6 +19,7 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 1000,
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks: {
@@ -26,8 +27,6 @@ export default defineConfig({
           ui: ['lucide-react', '@radix-ui/react-dialog', '@radix-ui/react-toast'],
           markdown: ['react-markdown', 'remark-gfm'],
           markdownMath: ['remark-math', 'rehype-katex', 'katex'],
-          syntax: ['react-syntax-highlighter'],
-          export: ['jspdf'],
         },
       },
     },

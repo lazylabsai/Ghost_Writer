@@ -10,6 +10,7 @@ interface QueueCommandsProps {
 }
 
 interface Transcript {
+  segmentId?: string
   speaker: string
   text: string
   final: boolean
@@ -62,6 +63,10 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
 
     // Transcript updates
     cleanupFns.push(window.electronAPI.onNativeAudioTranscript((transcript) => {
+      if (transcript.retracted && transcript.segmentId) {
+        setTranscripts(prev => prev.filter((item) => item.segmentId !== transcript.segmentId))
+        return
+      }
       console.log('[QueueCommands] Transcript:', transcript)
       setTranscripts(prev => [...prev.slice(-10), transcript]) // Keep last 10
       setAudioResult(`[${transcript.speaker}] ${transcript.text}`)

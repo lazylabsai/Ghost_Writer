@@ -15,6 +15,8 @@ Capture source
 
 Meeting startup is transactional. The application does not mark a meeting active until it has verified the answer model, STT provider, selected diarization path, and required live audio frames.
 
+The launcher, prepared-calendar flow, and calendar notifications all enter the same start dialog. The dialog asks only whether audio is playing on this PC or another device. The cloud/local diarization choice is stored once under Settings > Audio I/O and applied automatically to room-microphone meetings.
+
 ### Capture modes
 
 `same-device-dual-stream`

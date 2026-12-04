@@ -90,6 +90,8 @@ export interface LocalSttRecommendations {
   accurate: LocalSttModelStatus | null;
 }
 
+export type LocalSttModelFilter = 'all' | 'ready' | 'multilingual' | 'english';
+
 const BYTES_PER_MIB = 1024 * 1024;
 const ONNX_ENGINE_TYPES = new Set([
   'parakeet',
@@ -100,6 +102,16 @@ const ONNX_ENGINE_TYPES = new Set([
   'canary',
   'cohere',
 ]);
+const MODEL_FAMILY_LABELS: Record<string, string> = {
+  whisper: 'Whisper',
+  parakeet: 'Parakeet',
+  moonshine: 'Moonshine',
+  'moonshine-streaming': 'Moonshine',
+  'sense-voice': 'SenseVoice',
+  gigaam: 'GigaAM',
+  canary: 'Canary',
+  cohere: 'Cohere',
+};
 
 export const scorePct = (value: number): string => `${Math.round(value * 100)}%`;
 
@@ -156,6 +168,40 @@ export const getRecommendations = (models: LocalSttModelStatus[]): LocalSttRecom
     !best || model.accuracyScore > best.accuracyScore ? model : best
   ), null),
 });
+
+export const getLocalSttModelFamily = (model: Pick<LocalSttModelStatus, 'engineType'>): string => (
+  MODEL_FAMILY_LABELS[String(model.engineType)] || String(model.engineType)
+);
+
+export const getLocalSttModelLanguages = (
+  model: Pick<LocalSttModelStatus, 'supportedLanguages'>,
+): string => (
+  model.supportedLanguages.length > 8
+    ? 'Multilingual'
+    : model.supportedLanguages.join(', ').toUpperCase()
+);
+
+export const filterLocalSttModels = (
+  models: LocalSttModelStatus[],
+  query: string,
+  filter: LocalSttModelFilter,
+): LocalSttModelStatus[] => {
+  const normalizedQuery = query.trim().toLowerCase();
+  return models.filter((model) => {
+    const matchesQuery = !normalizedQuery || [
+      model.name,
+      model.description,
+      getLocalSttModelFamily(model),
+      model.supportedLanguages.join(' '),
+    ].join(' ').toLowerCase().includes(normalizedQuery);
+    const matchesFilter =
+      filter === 'all'
+      || (filter === 'ready' && model.isDownloaded)
+      || (filter === 'multilingual' && model.supportedLanguages.length > 1)
+      || (filter === 'english' && model.supportedLanguages.includes('en'));
+    return matchesQuery && matchesFilter;
+  });
+};
 
 export const shouldWarnOnnxCpu = (
   model: Pick<LocalSttModelStatus, 'engineType'> | undefined,
