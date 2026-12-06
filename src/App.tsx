@@ -4,8 +4,6 @@ import { ToastProvider, ToastViewport } from "./components/ui/toast"
 import StartupSequence from "./components/StartupSequence"
 import { AnimatePresence, motion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
-import Paywall from "./components/Paywall"
-import TrialBanner from "./components/ui/TrialBanner"
 import Maintenance from "./components/Maintenance"
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
@@ -149,16 +147,14 @@ const App: React.FC = () => {
     };
   }, []);
 
-  // License state
-  const [licenseStatus, setLicenseStatus] = useState<'beta' | 'trial' | 'paid' | 'expired' | 'loading'>('loading');
-  const [trialDaysRemaining, setTrialDaysRemaining] = useState(0);
+  // Service availability state
   const [isServiceActive, setIsServiceActive] = useState(true);
   const [maintenanceMessage, setMaintenanceMessage] = useState('');
 
-  // Check license on mount (launcher window only)
+  // Check onboarding / service availability on mount (launcher window only)
   useEffect(() => {
     if (!isLauncherWindow && !isDefault) return;
-    const checkLicense = async () => {
+    const checkStatus = async () => {
       try {
         const profile = await window.electronAPI.getUserProfile();
         const setupComplete = localStorage.getItem('setupComplete');
@@ -169,65 +165,25 @@ const App: React.FC = () => {
         }
 
         const state = await window.electronAPI.invoke('get-license-status');
-        setLicenseStatus(state.status);
-        setTrialDaysRemaining(state.remainingDays || 0);
-        setIsServiceActive(state.isServiceActive ?? true);
-        setMaintenanceMessage(state.maintenanceMessage || '');
+        setIsServiceActive(state?.isServiceActive ?? true);
+        setMaintenanceMessage(state?.maintenanceMessage || '');
       } catch (err) {
-        console.error('[App] License check failed:', err);
-        setLicenseStatus('beta'); // Be generous on error
+        console.error('[App] Status check failed:', err);
       }
     };
     if (!showStartup) {
-      checkLicense();
+      checkStatus();
     }
   }, [showStartup, isLauncherWindow, isDefault]);
-
-  // Listen for global license updates (Instant Unlock from anywhere)
-  useEffect(() => {
-    if (!isLauncherWindow && !isDefault) return;
-
-    const unsubscribe = window.electronAPI.onLicenseStatusUpdated((state: any) => {
-      console.log('[App] 🚀 Global license update received:', state.status);
-      setLicenseStatus(state.status);
-      setTrialDaysRemaining(state.remainingDays || 0);
-      setIsServiceActive(state.isServiceActive ?? true);
-      setMaintenanceMessage(state.maintenanceMessage || '');
-    });
-
-    return () => unsubscribe();
-  }, [isLauncherWindow, isDefault]);
-
-  const handlePaywallUnlocked = async () => {
-    // Optimistically set to paid to clear the paywall immediately
-    setLicenseStatus('paid');
-
-    // Then re-fetch full state from server/cache to sync details
-    try {
-      const state = await window.electronAPI.invoke('get-license-status');
-      if (state.status) {
-        setLicenseStatus(state.status);
-        setTrialDaysRemaining(state.remainingDays || 0);
-        setIsServiceActive(state.isServiceActive ?? true);
-        setMaintenanceMessage(state.maintenanceMessage || '');
-      }
-    } catch (err) {
-      console.error('[App] handlePaywallUnlocked state sync failed:', err);
-    }
-  };
 
   const handleSetupComplete = async () => {
     setShowSetupWizard(false);
     try {
       const state = await window.electronAPI.invoke('get-license-status');
-      if (state.status) {
-        setLicenseStatus(state.status);
-        setTrialDaysRemaining(state.remainingDays || 0);
-        setIsServiceActive(state.isServiceActive ?? true);
-        setMaintenanceMessage(state.maintenanceMessage || '');
-      }
+      setIsServiceActive(state?.isServiceActive ?? true);
+      setMaintenanceMessage(state?.maintenanceMessage || '');
     } catch (err) {
-      console.error('[App] onboarding license sync failed:', err);
+      console.error('[App] onboarding status sync failed:', err);
     }
   };
 
@@ -380,14 +336,9 @@ const App: React.FC = () => {
   const handleRefreshApp = async () => {
     console.log('[App] 🔄 Manual refresh triggered');
     try {
-      // 1. Refresh license
       const state = await window.electronAPI.invoke('get-license-status');
-      if (state.status) {
-        setLicenseStatus(state.status);
-        setTrialDaysRemaining(state.remainingDays || 0);
-        setIsServiceActive(state.isServiceActive ?? true);
-        setMaintenanceMessage(state.maintenanceMessage || '');
-      }
+      setIsServiceActive(state?.isServiceActive ?? true);
+      setMaintenanceMessage(state?.maintenanceMessage || '');
 
       // 2. Refresh meetings/calendar (Backend task)
       if (window.electronAPI.calendarRefresh) {
@@ -448,24 +399,9 @@ const App: React.FC = () => {
   // --- LAUNCHER WINDOW (Default) ---
   // Renders if window=launcher OR no param
 
-  // Show paywall if trial expired
-  if (licenseStatus === 'expired' && !showSetupWizard) {
-    return (
-      <ErrorBoundary label="Paywall">
-        <Paywall onUnlocked={handlePaywallUnlocked} />
-      </ErrorBoundary>
-    );
-  }
-
   return (
     <ErrorBoundary label="Launcher">
       <div className="h-full min-h-0 w-full relative">
-        {licenseStatus === 'trial' && (
-          <TrialBanner
-            remainingDays={trialDaysRemaining}
-            onBuyClick={() => window.electronAPI.invoke('initiate-checkout')}
-          />
-        )}
         <AnimatePresence>
           {showStartup ? (
             <motion.div

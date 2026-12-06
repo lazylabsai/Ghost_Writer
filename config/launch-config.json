@@ -28,8 +28,6 @@
   "remoteServices": {
     "supabaseUrl": "https://vgsrnsrgfkdssngtpkfg.supabase.co",
     "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZnc3Juc3JnZmtkc3NuZ3Rwa2ZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIzMTMwNzEsImV4cCI6MjA4Nzg4OTA3MX0.IhJV5T2xOYJBET0bV4fAAYMPBGL7l4RSxNjjpqPaj48",
-    "gumroadProductPermalink": "uwqkn",
-    "gumroadVerifyUrl": "https://api.gumroad.com/v2/licenses/verify",
     "auth": {
       "emailVerificationEnabled": false
     }

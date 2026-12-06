@@ -77,8 +77,7 @@ export interface StoredCredentials {
     airGapMode?: boolean;
     fullPrivacyPreviousSttProvider?: SttProvider;
     fullPrivacyPreviousModel?: string;
-    // Licensing
-    gumroadLicenseKey?: string;
+    // Licensing / install identity
     machineId?: string;
     licenseStatus?: 'beta' | 'trial' | 'paid' | 'expired';
     betaRegisteredAt?: string;
@@ -350,10 +349,6 @@ export class CredentialsManager {
     }
 
     // License getters
-    public getLicenseKey(): string | undefined {
-        return this.credentials.gumroadLicenseKey;
-    }
-
     public getMachineId(): string | undefined {
         return this.credentials.machineId;
     }
@@ -667,12 +662,6 @@ export class CredentialsManager {
     }
 
     // License setters
-    public setLicenseKey(key: string): void {
-        this.credentials.gumroadLicenseKey = key;
-        this.saveCredentials();
-        console.log('[CredentialsManager] License key updated');
-    }
-
     public setMachineId(id: string): void {
         this.credentials.machineId = id;
         this.saveCredentials();

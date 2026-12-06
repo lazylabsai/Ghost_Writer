@@ -31,8 +31,6 @@ export interface LaunchConfig {
         supabaseUrl: string;
         supabasePublishableKey?: string;
         supabaseAnonKey?: string;
-        gumroadProductPermalink: string;
-        gumroadVerifyUrl: string;
         auth?: {
             emailVerificationEnabled?: boolean;
         };
