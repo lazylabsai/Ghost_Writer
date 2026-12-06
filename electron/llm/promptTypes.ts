@@ -30,5 +30,5 @@ export interface LicenseVerificationRecord {
     verifiedAt?: string;
     graceUntil?: string;
     lastFailureReason?: string;
-    source: "gumroad" | "beta-free" | "cache" | "supabase" | "manual";
+    source: "beta-free" | "cache" | "supabase" | "manual";
 }

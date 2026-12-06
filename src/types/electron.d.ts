@@ -212,7 +212,6 @@ export interface ElectronAPI {
 
   onUndetectableChanged: (callback: (state: boolean) => void) => () => void;
   onAirGapChanged: (callback: (enabled: boolean) => void) => () => void;
-  onLicenseStatusUpdated: (callback: (state: any) => void) => () => void;
 
   onMeetingsUpdated: (callback: () => void) => () => void
   onMeetingStartRequested: (callback: (metadata: MeetingStartMetadata) => void) => () => void

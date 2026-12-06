@@ -73,4 +73,4 @@ Do not promote an unsigned or stale artifact. A beta release requires a clean re
 
 Issues: [GitHub Issues](https://github.com/lazylabsai/Ghost_Writer/issues)
 
-This software is proprietary to LaZy Labs. See [docs/LICENSE](docs/LICENSE).
+This software is proprietary to LaZy Labs (free for personal and internal use). See [LICENSE](LICENSE).

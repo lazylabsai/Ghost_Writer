@@ -217,7 +217,6 @@ interface ElectronAPI {
   onIntelligenceManualResult: (callback: (data: { answer: string; question: string }) => void) => () => void
   onIntelligenceModeChanged: (callback: (data: { mode: string }) => void) => () => void
   onIntelligenceError: (callback: (data: { error: string; mode: string }) => void) => () => void
-  onLicenseStatusUpdated: (callback: (state: any) => void) => () => void
 
   invoke: (channel: string, ...args: any[]) => Promise<any>
   showWindow: () => Promise<void>
@@ -809,13 +808,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on("intelligence-error", subscription)
     return () => {
       ipcRenderer.removeListener("intelligence-error", subscription)
-    }
-  },
-  onLicenseStatusUpdated: (callback: (state: any) => void) => {
-    const subscription = (_: any, state: any) => callback(state)
-    ipcRenderer.on("license-status-updated", subscription)
-    return () => {
-      ipcRenderer.removeListener("license-status-updated", subscription)
     }
   },
 

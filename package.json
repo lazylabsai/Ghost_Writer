@@ -2,7 +2,7 @@
   "name": "ghost-writer",
   "version": "1.0.0",
   "main": "./dist-electron/electron/main.js",
-  "description": "Desktop beta for high-fidelity meeting and interview assistance",
+  "description": "Free, local-first Windows desktop assistant for live meetings and interviews",
   "scripts": {
     "clean": "rimraf dist dist-electron",
     "clean:release": "rimraf release artifacts",
@@ -137,7 +137,7 @@
   },
   "keywords": [],
   "author": "LaZy Labs Team",
-  "license": "Proprietary",
+  "license": "UNLICENSED",
   "engines": {
     "node": ">=24 <25",
     "npm": ">=11"
