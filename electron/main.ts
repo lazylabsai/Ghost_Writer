@@ -1,7 +1,6 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell } from "electron"
+import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain } from "electron"
 import path from "path"
 import fs from "fs"
-import crypto from "crypto"
 
 const APP_NAME = "Ghost Writer";
 const LEGACY_USER_DATA_NAME = "Electron";
@@ -112,8 +111,6 @@ process.on('unhandledRejection', (reason: unknown) => {
   processLog.error('Unhandled promise rejection', reason instanceof Error ? reason : new Error(String(reason)));
 });
 
-const isDev = process.env.NODE_ENV === "development";
-
 import { initializeIpcHandlers } from "./ipcHandlers"
 import { WindowHelper } from "./WindowHelper"
 import { SettingsWindowHelper } from "./SettingsWindowHelper"
@@ -124,7 +121,6 @@ import { ProcessingHelper } from "./ProcessingHelper"
 import { IntelligenceManager } from "./IntelligenceManager"
 import { SystemAudioCapture } from "./audio/SystemAudioCapture"
 import { MicrophoneCapture } from "./audio/MicrophoneCapture"
-import { RestSTT } from "./audio/RestSTT"
 import { DeepgramStreamingSTT } from "./audio/DeepgramStreamingSTT"
 import { ThemeManager } from "./ThemeManager"
 import { RAGManager } from "./rag/RAGManager"
@@ -2108,8 +2104,8 @@ export class AppState {
           return data.models.map((m: any) => m.name);
         }
         return [];
-      } catch (error) {
-        // console.warn("Ollama detection failed:", error);
+      } catch {
+        // console.warn("Ollama detection failed");
         return [];
       }
     });
@@ -2675,7 +2671,7 @@ if (gotSingleInstanceLock) {
 }
 
 // Ensure meeting is ended and saved when app is quitting
-app.on('will-quit', async (event) => {
+app.on('will-quit', async () => {
   const appState = AppState.getInstance();
   if (appState.getIsMeetingActive()) {
     console.log('[Main] App quitting during active meeting. Triggering save...');

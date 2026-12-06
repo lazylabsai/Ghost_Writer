@@ -7,7 +7,7 @@ interface ConnectCalendarButtonProps extends React.ButtonHTMLAttributes<HTMLButt
     onConnect?: () => void;
 }
 
-const ConnectCalendarButton: React.FC<ConnectCalendarButtonProps> = ({ className = '', variant = 'default', ...props }) => {
+const ConnectCalendarButton: React.FC<ConnectCalendarButtonProps> = ({ className = '', variant: _variant = 'default', ...props }) => {
     const [loading, setLoading] = useState(false);
     const [connected, setConnected] = useState(false);
 

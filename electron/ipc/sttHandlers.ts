@@ -50,7 +50,7 @@ export function registerSTTHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       return CredentialsManager.getInstance().getSttProvider();
-    } catch (error: any) {
+    } catch {
       return 'deepgram';
     }
   });

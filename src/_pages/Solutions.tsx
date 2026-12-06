@@ -122,10 +122,6 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
   const queryClient = useQueryClient()
   const contentRef = useRef<HTMLDivElement>(null)
 
-  // Audio recording state
-  const [audioRecording, setAudioRecording] = useState(false)
-  const [audioResult, setAudioResult] = useState<AudioResult | null>(null)
-
   const [debugProcessing, setDebugProcessing] = useState(false)
   const [problemStatementData, setProblemStatementData] =
     useState<ProblemStatementData | null>(null)
@@ -137,7 +133,6 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
   const [spaceComplexityData, setSpaceComplexityData] = useState<string | null>(
     null
   )
-  const [customContent, setCustomContent] = useState<string | null>(null)
 
   const [toastOpen, setToastOpen] = useState(false)
   const [toastMessage, setToastMessage] = useState<ToastMessage>({
@@ -241,19 +236,10 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
         setThoughtsData(null)
         setTimeComplexityData(null)
         setSpaceComplexityData(null)
-        setCustomContent(null)
-        setAudioResult(null)
 
         // LEGACY: Audio recording is now handled by native audio service continuously
         // The native service sends transcripts via WebSocket, not via this handler
         console.log('[Solutions] onSolutionStart: Audio is now handled by native audio service')
-
-        // Simulate receiving custom content shortly after start
-        setTimeout(() => {
-          setCustomContent(
-            "This is the dynamically generated content appearing after loading starts."
-          )
-        }, 1500) // Example delay
       }),
       //if there was an error processing the initial solution
       window.electronAPI.onSolutionError((error: string) => {

@@ -328,7 +328,7 @@ export function registerCredentialHandlers(appState: AppState): void {
         airGapMode: !!creds.airGapMode,
         telemetryEnabled: creds.telemetryEnabled ?? false,
       };
-    } catch (error: any) {
+    } catch {
       return {
         hasGeminiKey: false, hasGroqKey: false, hasOpenaiKey: false, hasClaudeKey: false,
         hasNvidiaKey: false, hasDeepseekKey: false, hasOpenrouterKey: false,

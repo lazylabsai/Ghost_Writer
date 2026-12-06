@@ -43,8 +43,6 @@ export class MeetingCopilot {
 
             const projectKnowledge = this.contextManager.getProjectKnowledgeText();
             const agendaText = this.contextManager.getAgendaText();
-            const resumeText = "";
-            const jdText = "";
 
             const creds = CredentialsManager.getInstance();
             const prompt = this.injectTemporalContext(
@@ -98,8 +96,6 @@ export class MeetingCopilot {
         try {
             const projectKnowledge = this.contextManager.getProjectKnowledgeText();
             const agendaText = this.contextManager.getAgendaText();
-            const resumeText = "";
-            const jdText = "";
 
             const creds = CredentialsManager.getInstance();
             const prompt = buildPromptForMode({

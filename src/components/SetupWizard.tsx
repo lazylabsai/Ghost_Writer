@@ -285,7 +285,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                     if (saved.cloudSync && !saved.cloudSync.success && saved.cloudSync.error) {
                         setCloudSyncWarning(saved.cloudSync.error);
                     }
-                } catch (err) {
+                } catch {
                     setProfileError('Failed to save your profile locally. Please try again.');
                     return;
                 } finally {

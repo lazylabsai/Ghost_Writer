@@ -18,18 +18,14 @@ import { ILLMProvider, ChatPayload, estimateTokens } from "./llm/providers/ILLMP
 import { AnalyticsManager } from "./services/AnalyticsManager";
 import { ScreenshotSessionContext } from "./llm/ScreenshotSessionContext";
 
-import { extractFromCommonFormats } from "./llm/providers/CustomCurlProvider";
-
 import { CustomProvider } from "./types/customProviders";
 import { GPUHelper, GPUInfo } from "./utils/GPUHelper";
-import { CostTracker } from "./utils/costTracker";
 import { MultimodalHelper } from "./utils/MultimodalHelper";
 import { buildFullPrivacyBlockingMessage, getFullPrivacyStatus } from "./utils/fullPrivacyMode";
 import {
   ANSWER_CAPABILITY_FIXTURES,
   ANSWER_CAPABILITY_VERSION,
   validateAnswerCapability,
-  validateSpeakableAnswer,
 } from "../shared/answerValidation";
 
 import {
@@ -50,7 +46,6 @@ const CLAUDE_SONNET_MODEL = "claude-3-5-sonnet-latest";
 
 // Let the provider handle its own config, orchestrator shouldn't hardcode if possible
 // We keep it for the OpenAI/Claude instances for now
-const MAX_OUTPUT_TOKENS = 8192;
 const SCREENSHOT_VISION_PROXY_TIMEOUT_MS = 20000;
 
 type PreparedChatPayload = {
@@ -119,7 +114,7 @@ export class LLMHelper extends EventEmitter {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       this.airGapMode = CredentialsManager.getInstance().getAirGapMode();
-    } catch (e) {
+    } catch {
       this.airGapMode = false;
     }
 
@@ -339,7 +334,7 @@ export class LLMHelper extends EventEmitter {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       airGapMode = CredentialsManager.getInstance().getAirGapMode();
-    } catch (e) { }
+    } catch { }
 
     if (airGapMode) return `ollama-${this.ollamaModel}`;
     if (this.apiKey) return GEMINI_FLASH_MODEL;
@@ -1945,10 +1940,10 @@ The attached screenshot could not be analyzed visually by the available vision h
           durationMs,
           metadata: { type: 'chat' }
         }).catch(() => {});
-      } catch (e) {}
+      } catch {}
 
       return result;
-    } catch (error: any) {
+    } catch {
       return this.chatWithGemini(payload);
     }
   }

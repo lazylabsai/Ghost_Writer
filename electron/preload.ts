@@ -11,7 +11,7 @@ import type {
 import type { AppSettings, AppSettingsPatch } from "../shared/appSettings"
 
 // Types for the exposed Electron API
-interface ElectronAPI {
+export interface ElectronAPI {
   getAppSettings: () => Promise<AppSettings>
   updateAppSettings: (patch: AppSettingsPatch) => Promise<AppSettings>
   migrateRendererSettings: (patch: AppSettingsPatch) => Promise<AppSettings>

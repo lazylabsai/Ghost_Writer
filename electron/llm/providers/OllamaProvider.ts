@@ -4,7 +4,6 @@
  */
 
 import { nativeImage } from "electron";
-import fs from "fs";
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { GPUHelper, GPUInfo } from '../../utils/GPUHelper';
@@ -14,7 +13,7 @@ import {
     type OllamaModelCatalogEntry
 } from '../ollamaModelCatalog';
 import { UNIVERSAL_SYSTEM_PROMPT } from "../prompts";
-import { DEFAULT_MAX_OUTPUT_TOKENS, ILLMProvider, ChatPayload, estimateTokens } from "./ILLMProvider";
+import { ILLMProvider, ChatPayload, estimateTokens } from "./ILLMProvider";
 
 const execAsync = promisify(exec);
 const OLLAMA_CAPABILITY_TIMEOUT_MS = 3000;
@@ -142,7 +141,7 @@ export class OllamaProvider implements ILLMProvider {
                         const data = await response.json();
                         detailedModels = data.models || [];
                     }
-                } catch (e) {
+                } catch {
                     clearTimeout(timeoutId);
                 }
 
@@ -203,16 +202,16 @@ export class OllamaProvider implements ILLMProvider {
                 // Test the selected model works
                 try {
                     await this.call("Hello");
-                } catch (e) {
+                } catch {
                     console.warn(`[OllamaProvider] Initial ping to ${this.ollamaModel} failed.`);
                 }
-            } catch (error: any) {
+            } catch {
                 try {
                     const models = (await this.getModelCatalog()).filter(model => model.runtime === "local");
                     if (models.length > 0) {
                         this.ollamaModel = models[0].name;
                     }
-                } catch (fallbackError: any) { }
+                } catch { }
             } finally {
                 this.isInitializing = false;
             }

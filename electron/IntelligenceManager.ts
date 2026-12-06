@@ -50,9 +50,6 @@ import {
     FollowUpQuestionsLLM,
     SessionAnswerOrchestrator,
     prepareTranscriptForWhatToAnswer, 
-    GROQ_TITLE_PROMPT, 
-    GROQ_SUMMARY_JSON_PROMPT, 
-    buildPromptForMode, 
     buildTemporalContext, 
     AssistantResponse, 
     classifyIntent, 
@@ -62,7 +59,6 @@ import {
     postProcessForInterview 
 } from './llm';
 import type { SummarySessionMode, SessionMode } from './llm';
-import { desktopCapturer } from 'electron';
 import { DatabaseManager, Meeting } from './db/DatabaseManager';
 import { ContextDocumentManager } from './services/ContextDocumentManager';
 import { CredentialsManager } from './services/CredentialsManager';
@@ -633,7 +629,7 @@ export class IntelligenceManager extends EventEmitter {
      * One request produces one answer. Tokens and completion are scoped by requestId
      * so a second Ctrl+J press can cancel the first without mixing streams.
      */
-    async runWhatShouldISay(request: AnswerRequest, confidence: number = 0.8): Promise<AnswerStreamEvent> {
+    async runWhatShouldISay(request: AnswerRequest, _confidence: number = 0.8): Promise<AnswerStreamEvent> {
         const cached = this.completedAnswerRequests.get(request.requestId);
         if (cached) return cached;
 

@@ -57,7 +57,7 @@ export default [
     },
     rules: {
       ...tseslint.configs.recommended.rules,
-      '@typescript-eslint/no-unused-vars': ['warn', {
+      '@typescript-eslint/no-unused-vars': ['error', {
         argsIgnorePattern: '^_',
         caughtErrorsIgnorePattern: '^_',
         varsIgnorePattern: '^_'
@@ -169,6 +169,7 @@ export default [
       'native-module/target/',
       'native-module/src/',
       'native-module/.cargo/',
+      'electron/native/index.js',
       '*.config.js',
       '*.config.ts',
       'vite.config.*',

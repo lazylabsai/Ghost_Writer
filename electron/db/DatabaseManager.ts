@@ -481,7 +481,7 @@ export class DatabaseManager {
                         // Special case: for 'followup_questions', earlier we treated 'answer' as the array in memory
                         // UI expects appropriate field. If type is 'followup_questions', usually answer is null and items has the questions.
                     }
-                } catch (e) { }
+                } catch { }
             }
 
             return {

@@ -72,7 +72,7 @@ export class GroqProvider implements ILLMProvider {
                 }
                 console.log(`[GroqProvider] Dynamically resolved model: ${GROQ_MODEL}`);
             }
-        } catch (e) { /* Silent fallback to default */ }
+        } catch { /* Silent fallback to default */ }
     }
 
     // =========================================================================

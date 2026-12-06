@@ -3,7 +3,7 @@
 // Uses Local Transformers.js (384 dimensions)
 
 import Database from 'better-sqlite3';
-import { VectorStore, StoredChunk } from './VectorStore';
+import { VectorStore } from './VectorStore';
 import { LocalEmbeddingManager } from './LocalEmbeddingManager';
 
 const MAX_RETRIES = 3;
