@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { X, Mail, RotateCcw, ExternalLink, Loader2, Paperclip } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, RotateCcw } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface Meeting {
@@ -37,7 +37,6 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
 
     // State
     const [isGenerating, setIsGenerating] = useState(false);
-    const [hasGeneratedOnce, setHasGeneratedOnce] = useState(false);
 
     // Mount effect - Initialize and Generate
     useEffect(() => {
@@ -122,15 +121,6 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
     const handleSendGmail = async () => {
         const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(recipientEmail)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(emailBody)}`;
         await window.electronAPI?.invoke('open-external', gmailUrl);
-        onClose();
-    };
-
-    const handleSendDefault = async () => {
-        await window.electronAPI?.invoke('open-mailto', {
-            to: recipientEmail,
-            subject: subject,
-            body: emailBody
-        });
         onClose();
     };
 

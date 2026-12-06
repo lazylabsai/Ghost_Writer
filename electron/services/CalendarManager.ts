@@ -1,4 +1,4 @@
-import { app, safeStorage, shell, net } from 'electron';
+import { app, safeStorage, shell } from 'electron';
 import axios from 'axios';
 import http from 'http';
 import url from 'url';
@@ -340,7 +340,7 @@ export class CalendarManager extends EventEmitter {
     // Fetch Logic
     // =========================================================================
 
-    public async getUpcomingEvents(force: boolean = false): Promise<CalendarEvent[]> {
+    public async getUpcomingEvents(_force: boolean = false): Promise<CalendarEvent[]> {
         if (!isGoogleCalendarConfigured()) return [];
         if (!this.isConnected || !this.accessToken) return [];
 

@@ -1,19 +1,11 @@
 import React, { useState, useEffect, useRef } from "react"
 import { IoLogOutOutline } from "react-icons/io5"
-import { Dialog, DialogContent, DialogClose } from "../ui/dialog"
 
 interface QueueCommandsProps {
   onTooltipVisibilityChange: (visible: boolean, height: number) => void
   screenshots: Array<{ path: string; preview: string }>
   onChatToggle: () => void
   onSettingsToggle: () => void
-}
-
-interface Transcript {
-  segmentId?: string
-  speaker: string
-  text: string
-  final: boolean
 }
 
 const QueueCommands: React.FC<QueueCommandsProps> = ({
@@ -24,16 +16,13 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
 }) => {
   const [isTooltipVisible, setIsTooltipVisible] = useState(false)
   const tooltipRef = useRef<HTMLDivElement>(null)
-  const [isRecording, setIsRecording] = useState(false)
-  const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null)
+  const isRecording = false
   const [audioResult, setAudioResult] = useState<string | null>(null)
-  const chunks = useRef<Blob[]>([])
 
   // Native audio service state
   const [isNativeAudioConnected, setIsNativeAudioConnected] = useState(false)
-  const [transcripts, setTranscripts] = useState<Transcript[]>([])
-  const [latestSuggestion, setLatestSuggestion] = useState<string | null>(null)
-  const [isSuggestionLoading, setIsSuggestionLoading] = useState(false)
+  const [, setLatestSuggestion] = useState<string | null>(null)
+  const [, setIsSuggestionLoading] = useState(false)
 
   // Subscribe to native audio events
   useEffect(() => {
@@ -64,11 +53,9 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
     // Transcript updates
     cleanupFns.push(window.electronAPI.onNativeAudioTranscript((transcript) => {
       if (transcript.retracted && transcript.segmentId) {
-        setTranscripts(prev => prev.filter((item) => item.segmentId !== transcript.segmentId))
         return
       }
       console.log('[QueueCommands] Transcript:', transcript)
-      setTranscripts(prev => [...prev.slice(-10), transcript]) // Keep last 10
       setAudioResult(`[${transcript.speaker}] ${transcript.text}`)
     }))
 

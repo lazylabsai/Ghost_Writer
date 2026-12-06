@@ -4,7 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { APP_VERSION } from '../lib/appVersion';
 
 const UpdateBanner: React.FC = () => {
-    const [updateInfo, setUpdateInfo] = useState<any>(null);
+    const [, setUpdateInfo] = useState<any>(null);
     const [isVisible, setIsVisible] = useState(false);
     const [downloadProgress, setDownloadProgress] = useState(0);
     const [status, setStatus] = useState<'idle' | 'downloading' | 'ready'>('idle');

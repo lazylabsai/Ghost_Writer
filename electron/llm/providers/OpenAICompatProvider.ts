@@ -180,7 +180,7 @@ export class OpenAICompatProvider implements ILLMProvider {
                 const models = data.data || [];
                 return filterFn(models);
             }
-        } catch (e) { /* Silent fallback */ }
+        } catch { /* Silent fallback */ }
         return null;
     }
 }

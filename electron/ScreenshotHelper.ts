@@ -171,7 +171,7 @@ export class ScreenshotHelper {
           // On Windows/Linux fallback to our fast desktopCapturer full screen capture
           await this.captureViaDesktopCapturer(screenshotPath)
         }
-      } catch (e: any) {
+      } catch {
         throw new Error("Selection cancelled")
       }
 
@@ -199,8 +199,8 @@ export class ScreenshotHelper {
             return `data:image/png;base64,${data.toString("base64")}`
           }
         }
-      } catch (error) {
-        // console.log(`[ScreenshotHelper] Retry ${i + 1}/${maxRetries} failed:`, error)
+      } catch {
+        // Retry until screenshot file appears or timeout expires.
       }
       // Wait for file system
       await new Promise((resolve) => setTimeout(resolve, delay))

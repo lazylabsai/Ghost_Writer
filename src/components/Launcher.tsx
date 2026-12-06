@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { ToggleLeft, ToggleRight, Search, Zap, Calendar, ArrowRight, ArrowLeft, MoreHorizontal, Globe, Clock, ChevronRight, Settings, RefreshCw, Eye, EyeOff, Ghost, Plus, Mail, Link as LinkIcon, ChevronDown, Trash2, Bell, Check, Download, Play, Minus, X, Users, User, LayoutGrid } from 'lucide-react';
+import { Zap, Calendar, ArrowRight, ArrowLeft, MoreHorizontal, Settings, RefreshCw, Eye, Ghost, Link as LinkIcon, Trash2, Download, Play, Minus, X, Users, User, LayoutGrid } from 'lucide-react';
 import icon from "./icon.ico";
-import mainui from "../UI_comp/mainui.png";
 
 import MeetingDetails from './MeetingDetails';
 import TopSearchPill from './TopSearchPill';
@@ -75,10 +74,9 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
     const [isDetectable, setIsDetectable] = useState(false);
     const [isAirGap, setIsAirGap] = useState(false);
     const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
-    const [upcomingEvents, setUpcomingEvents] = useState<any[]>([]);
+    const [upcomingEvents] = useState<any[]>([]);
     const [isPrepared, setIsPrepared] = useState(false);
     const [preparedEvent, setPreparedEvent] = useState<any>(null);
-    const [isCalendarConnected, setIsCalendarConnected] = useState(false);
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [showNotification, setShowNotification] = useState(false);
     const [notificationConfig, setNotificationConfig] = useState<{ title: string, sub: string }>({
@@ -96,12 +94,6 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
             window.electronAPI.getRecentMeetings().then(setMeetings).catch(err => console.error("Failed to fetch meetings:", err));
         }
     };
-
-    const fetchEvents = () => {
-        if (window.electronAPI && window.electronAPI.getUpcomingEvents) {
-            window.electronAPI.getUpcomingEvents().then(setUpcomingEvents).catch(err => console.error("Failed to fetch events:", err));
-        }
-    }
 
     const handleRefresh = async () => {
         setIsRefreshing(true);
@@ -234,7 +226,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                 const ctx = JSON.parse(m.context_json);
                 isMeeting = !!ctx.isMeetingMode;
             }
-        } catch (e) {}
+        } catch {}
         return activeTab === 'meetings' ? isMeeting : !isMeeting;
     });
 
@@ -666,7 +658,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                                                  const ctx = JSON.parse(m.context_json);
                                                                  isMeeting = !!ctx.isMeetingMode;
                                                              }
-                                                         } catch (e) {}
+                                                         } catch {}
 
                                                          return (
                                                              <motion.div

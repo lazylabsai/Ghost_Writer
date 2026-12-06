@@ -20,14 +20,6 @@ type DiffLine = {
   removed?: boolean
 }
 
-const syntaxHighlighterStyles = {
-  ".syntax-line": {
-    whiteSpace: "pre-wrap",
-    wordBreak: "break-word",
-    overflowWrap: "break-word"
-  }
-} as const
-
 const CodeComparisonSection = ({
   oldCode,
   newCode,

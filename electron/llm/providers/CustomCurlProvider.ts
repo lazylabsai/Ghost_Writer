@@ -100,7 +100,7 @@ export class CustomCurlProvider implements ILLMProvider {
             try {
                 const data = await fs.promises.readFile(payload.imagePath);
                 base64Image = data.toString("base64");
-            } catch (e) { }
+            } catch { }
         }
 
         const combinedMessageWithSystem = payload.systemPrompt
@@ -128,7 +128,7 @@ export class CustomCurlProvider implements ILLMProvider {
             });
 
             if (!response.ok) {
-                const errorText = await response.text();
+                await response.text().catch(() => '');
                 yield `Error: Custom Provider returned HTTP ${response.status}`;
                 return;
             }
@@ -162,7 +162,7 @@ export class CustomCurlProvider implements ILLMProvider {
                     if (fullBody.length < 5000) yield fullBody.trim();
                 }
             }
-        } catch (e) {
+        } catch {
             yield "Error streaming from custom provider.";
         }
     }

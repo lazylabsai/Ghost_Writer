@@ -4,25 +4,15 @@ import {
     Pencil,
     MessageSquare,
     RefreshCw,
-    Settings,
-    ArrowUp,
     ArrowRight,
     HelpCircle,
-    ChevronUp,
-    ChevronDown,
 
     CornerDownLeft,
     Mic,
-    MicOff,
-    Image,
     Camera,
     X,
-    LogOut,
     Zap,
-    Edit3,
     SlidersHorizontal,
-    Ghost,
-    Link,
     Code,
     Copy,
     Check,
@@ -33,7 +23,6 @@ import { CodeBlock } from './ui/CodeBlock';
 import { ModelSelector } from './ui/ModelSelector';
 import { SttProviderSelector } from './ui/SttProviderSelector';
 import TopPill from './ui/TopPill';
-import RollingTranscript from './ui/RollingTranscript';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -152,7 +141,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const [isExpanded, setIsExpanded] = useState(true);
     const [inputValue, setInputValue] = useState('');
     const [messages, setMessages] = useState<Message[]>([]);
-    const [isConnected, setIsConnected] = useState(false);
+    const [, setIsConnected] = useState(false);
     const [isProcessing, setIsProcessing] = useState(false);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
@@ -160,7 +149,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const [isManualRecording, setIsManualRecording] = useState(false);
     const isRecordingRef = useRef(false);  // Ref to track recording state (avoids stale closure)
     const [manualTranscript, setManualTranscript] = useState('');
-    const [showTranscript, setShowTranscript] = useState(true);
+    const [, setShowTranscript] = useState(true);
     const [activeShortcut, setActiveShortcut] = useState<string>("Ctrl+H");
 
     // Analytics State
@@ -193,7 +182,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
         });
     }, []);
 
-    const [rollingTranscript, setRollingTranscript] = useState('');  // For interviewer rolling text bar
+    const [, setRollingTranscript] = useState('');  // For interviewer rolling text bar
     const [isInterviewerSpeaking, setIsInterviewerSpeaking] = useState(false);  // Track if actively speaking
     const [voiceInput, setVoiceInput] = useState('');  // Accumulated user voice input
     const voiceInputRef = useRef<string>('');  // Ref for capturing in async handlers
@@ -213,7 +202,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
     // Settings State with Persistence
     const [isClickThrough, setIsClickThrough] = useState(false);
-    const [isUndetectable, setIsUndetectable] = useState(false);
+    const [, setIsUndetectable] = useState(false);
 
     // Model Selection State
     const [currentModel, setCurrentModel] = useState<string>('gemini-3-flash-preview');
@@ -1250,7 +1239,7 @@ Provide only the answer, nothing else.`;
             try {
                 // Native audio is now managed by main process
                 // await window.electronAPI.invoke('native-audio-connect');
-            } catch (err) {
+            } catch {
                 // Already connected, that's fine
             }
         }
@@ -1323,12 +1312,7 @@ Provide only the answer, nothing else.`;
         }
     };
 
-    const clearChat = () => {
-        setMessages([]);
-        window.electronAPI.invoke('clear-llm-session-context').catch((err: any) => {
-            console.warn('Failed to clear LLM session context:', err);
-        });
-    };
+    // End of handleManualSubmit
 
 
 
@@ -1408,18 +1392,18 @@ Provide only the answer, nothing else.`;
                                         remarkPlugins={[remarkGfm, remarkMath]}
                                         rehypePlugins={[rehypeKatex]}
                                         components={{
-                                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                                            strong: ({ node, ...props }: any) => <strong className="font-bold text-white" {...props} />,
-                                            em: ({ node, ...props }: any) => <em className="italic text-slate-300" {...props} />,
-                                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                                            ol: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
-                                            h1: ({ node, ...props }: any) => <h1 className="text-lg font-bold text-white mb-2 mt-3" {...props} />,
-                                            h2: ({ node, ...props }: any) => <h2 className="text-base font-bold text-white mb-2 mt-3" {...props} />,
-                                            h3: ({ node, ...props }: any) => <h3 className="text-sm font-bold text-white mb-1 mt-2" {...props} />,
-                                            code: ({ node, ...props }: any) => <code className="bg-slate-700/50 rounded px-1 py-0.5 text-xs font-mono text-purple-200" {...props} />,
-                                            blockquote: ({ node, ...props }: any) => <blockquote className="border-l-2 border-purple-500/50 pl-3 italic text-slate-400 my-2" {...props} />,
-                                            a: ({ node, ...props }: any) => <a className="text-blue-400 hover:text-blue-300 hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
+                                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
+                                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-white" {...props} />,
+                                            em: ({ node: _node, ...props }: any) => <em className="italic text-slate-300" {...props} />,
+                                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                                            ol: ({ node: _node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
+                                            h1: ({ node: _node, ...props }: any) => <h1 className="text-lg font-bold text-white mb-2 mt-3" {...props} />,
+                                            h2: ({ node: _node, ...props }: any) => <h2 className="text-base font-bold text-white mb-2 mt-3" {...props} />,
+                                            h3: ({ node: _node, ...props }: any) => <h3 className="text-sm font-bold text-white mb-1 mt-2" {...props} />,
+                                            code: ({ node: _node, ...props }: any) => <code className="bg-slate-700/50 rounded px-1 py-0.5 text-xs font-mono text-purple-200" {...props} />,
+                                            blockquote: ({ node: _node, ...props }: any) => <blockquote className="border-l-2 border-purple-500/50 pl-3 italic text-slate-400 my-2" {...props} />,
+                                            a: ({ node: _node, ...props }: any) => <a className="text-blue-400 hover:text-blue-300 hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
                                         }}
                                     >
                                         {part}
@@ -1445,10 +1429,10 @@ Provide only the answer, nothing else.`;
                     </div>
                     <div className="text-slate-200 text-[13px] leading-relaxed markdown-content">
                         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                            strong: ({ node, ...props }: any) => <strong className="font-bold text-cyan-100" {...props} />,
-                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
-                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
+                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
+                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-cyan-100" {...props} />,
+                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
                         }}>
                             {msg.text}
                         </ReactMarkdown>
@@ -1469,10 +1453,10 @@ Provide only the answer, nothing else.`;
                     </div>
                     <div className="text-slate-200 text-[13px] leading-relaxed markdown-content">
                         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                            strong: ({ node, ...props }: any) => <strong className="font-bold text-indigo-100" {...props} />,
-                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
-                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
+                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
+                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-indigo-100" {...props} />,
+                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
                         }}>
                             {msg.text}
                         </ReactMarkdown>
@@ -1493,10 +1477,10 @@ Provide only the answer, nothing else.`;
                     </div>
                     <div className="text-slate-200 text-[13px] leading-relaxed markdown-content">
                         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                            strong: ({ node, ...props }: any) => <strong className="font-bold text-[#FFF9C4]" {...props} />,
-                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
-                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
+                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
+                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-[#FFF9C4]" {...props} />,
+                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
                         }}>
                             {msg.text}
                         </ReactMarkdown>
@@ -1565,12 +1549,12 @@ Provide only the answer, nothing else.`;
                                         remarkPlugins={[remarkGfm, remarkMath]}
                                         rehypePlugins={[rehypeKatex]}
                                         components={{
-                                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                                            strong: ({ node, ...props }: any) => <strong className="font-bold text-emerald-100" {...props} />,
-                                            em: ({ node, ...props }: any) => <em className="italic text-emerald-200/80" {...props} />,
-                                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                                            ol: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
+                                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
+                                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-emerald-100" {...props} />,
+                                            em: ({ node: _node, ...props }: any) => <em className="italic text-emerald-200/80" {...props} />,
+                                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                                            ol: ({ node: _node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
                                         }}
                                     >
                                         {part}
@@ -1594,14 +1578,14 @@ Provide only the answer, nothing else.`;
                     remarkPlugins={[remarkGfm, remarkMath]}
                     rehypePlugins={[rehypeKatex]}
                     components={{
-                        p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
-                        strong: ({ node, ...props }: any) => <strong className="font-bold opacity-100" {...props} />,
-                        em: ({ node, ...props }: any) => <em className="italic opacity-90" {...props} />,
-                        ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                        ol: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                        li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
-                        code: ({ node, ...props }: any) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
-                        a: ({ node, ...props }: any) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
+                        p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
+                        strong: ({ node: _node, ...props }: any) => <strong className="font-bold opacity-100" {...props} />,
+                        em: ({ node: _node, ...props }: any) => <em className="italic opacity-90" {...props} />,
+                        ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                        ol: ({ node: _node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                        li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
+                        code: ({ node: _node, ...props }: any) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
+                        a: ({ node: _node, ...props }: any) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
                     }}
                 >
                     {msg.text}
@@ -2038,7 +2022,6 @@ Provide only the answer, nothing else.`;
 
                                                     const contentRect = contentRef.current.getBoundingClientRect();
                                                     const buttonRect = e.currentTarget.getBoundingClientRect();
-                                                    const POPUP_WIDTH = 270;
                                                     const GAP = 8;
 
                                                     const x = window.screenX + buttonRect.left;

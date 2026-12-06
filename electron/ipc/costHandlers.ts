@@ -2,7 +2,7 @@ import { ipcMain } from 'electron';
 import { CostTracker } from '../utils/costTracker';
 import { AppState } from '../main';
 
-export function registerCostHandlers(appState: AppState): void {
+export function registerCostHandlers(_appState: AppState): void {
     ipcMain.handle('get-usage-stats', async (_, days?: number) => {
         try {
             const costTracker = CostTracker.getInstance();

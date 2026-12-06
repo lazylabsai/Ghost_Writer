@@ -121,7 +121,7 @@ export class RemoteServer {
                             ws.send(JSON.stringify({ type: 'auth_failure', message: 'Invalid PIN' }));
                         }
                     }
-                } catch (error) {
+                } catch {
                     ws.send(JSON.stringify({ type: 'error', message: 'Invalid message' }));
                 }
             });

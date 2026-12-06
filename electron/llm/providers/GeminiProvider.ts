@@ -198,14 +198,14 @@ export class GeminiProvider implements ILLMProvider {
         try {
             const response = await client.models.generateContent({ ...args, model: originalModel });
             if (response.text) return response;
-        } catch (e) { }
+        } catch { }
 
         const flashRetryPromise = client.models.generateContent({ ...args, model: originalModel });
         const proBackupPromise = client.models.generateContent({ ...args, model: GEMINI_PRO_MODEL });
 
         try {
             return await Promise.any([flashRetryPromise, proBackupPromise]);
-        } catch (e) {
+        } catch {
             return client.models.generateContent({ ...args, model: originalModel });
         }
     }

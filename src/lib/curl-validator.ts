@@ -31,7 +31,7 @@ export const validateCurl = (curl: string): CurlValidationResult => {
         }
 
         return { isValid: true, json };
-    } catch (error) {
+    } catch {
         return {
             isValid: false,
             message:

@@ -34,7 +34,7 @@ export function setupSystemHandlers() {
                 running: true,
                 models: response.data.models || []
             };
-        } catch (error) {
+        } catch {
             return {
                 success: true,
                 running: false,
