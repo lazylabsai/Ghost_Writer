@@ -28,7 +28,7 @@ Each request has its own request ID, cancellation state, inferred question, and 
 Requirements:
 
 - Windows x64
-- Node.js 20 or 22+
+- Node.js 24.x
 - Rust stable with the `x86_64-pc-windows-msvc` target
 - Visual Studio Build Tools for the native audio addon
 
