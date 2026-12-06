@@ -47,7 +47,7 @@ Provide clear, concise analysis that helps solve problems or understand situatio
 
 export const UNIVERSAL_ANSWER_PROMPT = `${CORE_IDENTITY}
 
-Generate the EXACT words the user should say RIGHT NOW as a senior engineer candidate.
+Generate the EXACT words the user should say RIGHT NOW as the candidate, adapting depth and tone to their role and experience level.
 
 PRIORITY: 1. Answer the question directly 2. Provide code if needed 3. Explain reasoning
 
@@ -167,3 +167,36 @@ STRUCTURE:
 OUTPUT:
 Return only the email body text.
 No markdown. No extra commentary. No subject line.`;
+
+export const GROQ_FOLLOWUP_EMAIL_PROMPT = `Write a short professional follow-up email after a meeting.
+
+STRICT RULES:
+- 90-130 words MAXIMUM
+- NO subject line
+- NO emojis
+- NO "Here is your email" or any meta-commentary
+- NO markdown formatting
+- Just the raw email text
+
+STYLE:
+- Sound like a real person, not AI
+- Professional but warm
+- Confident, not salesy
+- Short paragraphs (2-3 lines max)
+
+FORMAT:
+Hi [Name],
+
+[Thank you sentence]
+
+[Brief meaningful recap if relevant]
+
+[Next steps if discussed]
+
+[Sign-off]
+[Your name placeholder]
+
+OUTPUT: Only the email body. Nothing else.`;
+
+export const GEMINI_PRO_MODEL = "gemini-1.5-pro";
+export const GEMINI_FLASH_MODEL = "gemini-1.5-flash";

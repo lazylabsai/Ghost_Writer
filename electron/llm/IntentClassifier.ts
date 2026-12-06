@@ -55,7 +55,7 @@ function detectIntentByPattern(lastInterviewerTurn: string): IntentResult | null
         return { intent: 'production_ml_ops', confidence: 0.92, answerShape: shape('production_ml_ops') };
     }
 
-    if (/(databricks|spark|pyspark|dataframe|delta lake|mlflow|azure monitor|chroma(?:db)?|langchain|langgraph|kubernetes|docker|airflow|kubeflow|sagemaker|vertex ai|snowflake)/i.test(text)) {
+    if (/(databricks|spark|pyspark|dataframe|delta lake|mlflow|azure monitor|chroma(?:db)?|langchain|langgraph|kubernetes|docker|airflow|kubeflow|sagemaker|vertex ai|snowflake|terraform|kafka|redis|postgres(?:ql)?|mongodb|graphql|react|angular|vue|next\.js|node\.js|spring boot|django|fastapi|salesforce|figma|tableau|power bi|bigquery|dbt|prometheus|grafana|aws|gcp|azure)/i.test(text)) {
         return { intent: 'platform_tooling', confidence: 0.9, answerShape: shape('platform_tooling') };
     }
 
@@ -67,7 +67,7 @@ function detectIntentByPattern(lastInterviewerTurn: string): IntentResult | null
         return { intent: 'coding', confidence: 0.9, answerShape: shape('coding') };
     }
 
-    if (/(design a|architect|scale|system design|how would you build|high level design|microservice|distributed|load balanc|database schema|api design|design.*system|control plane|data plane|cp.dp|pipeline|workflow|event.driven|cqrs)/i.test(text)) {
+    if (/(design a|architect|scale|system design|how would you build|high level design|microservice|distributed|load balanc|database schema|api design|design.*system|control plane|data plane|pipeline|workflow|event.driven|cqrs)/i.test(text)) {
         return { intent: 'system_design', confidence: 0.9, answerShape: shape('system_design') };
     }
 

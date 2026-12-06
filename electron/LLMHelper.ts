@@ -34,10 +34,7 @@ import {
 
 import {
   UNIVERSAL_SYSTEM_PROMPT,
-  HARD_SYSTEM_PROMPT,
-  GROQ_SYSTEM_PROMPT,
-  OPENAI_SYSTEM_PROMPT,
-  CLAUDE_SYSTEM_PROMPT,
+  UNIVERSAL_ASSIST_PROMPT,
   IMAGE_ANALYSIS_PROMPT,
   GEMINI_PRO_MODEL,
   GEMINI_FLASH_MODEL
@@ -442,7 +439,7 @@ export class LLMHelper extends EventEmitter {
   }
 
   private buildCustomPayload(payload: ChatPayload): ChatPayload {
-    const basePayload = this.buildProviderPayload(payload, HARD_SYSTEM_PROMPT);
+    const basePayload = this.buildProviderPayload(payload, UNIVERSAL_ASSIST_PROMPT);
     return {
       ...basePayload,
       systemPrompt: basePayload.systemPrompt
@@ -896,7 +893,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   }
 
   public async analyzeImageFile(imagePath: string) {
-    const prompt = `${HARD_SYSTEM_PROMPT}\n\nDescribe the content of this image in a short, concise answer. If it contains code or a problem, solve it. \n\n${IMAGE_ANALYSIS_PROMPT}`;
+    const prompt = `${UNIVERSAL_ASSIST_PROMPT}\n\nDescribe the content of this image in a short, concise answer. If it contains code or a problem, solve it. \n\n${IMAGE_ANALYSIS_PROMPT}`;
 
     // Use the standardized, provider-agnostic chat logic
     const text = await this.chat({
@@ -1590,12 +1587,12 @@ The attached screenshot could not be analyzed visually by the available vision h
       return fullPrivacyError;
     }
 
-    const geminiPayload = this.buildProviderPayload(preparedPayload, HARD_SYSTEM_PROMPT);
-    const groqPayload = this.buildProviderPayload(preparedPayload, GROQ_SYSTEM_PROMPT, {
+    const geminiPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_ASSIST_PROMPT);
+    const groqPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT, {
       message: preparedPayload.options?.alternateGroqMessage || preparedPayload.message
     });
-    const openaiPayload = this.buildProviderPayload(preparedPayload, OPENAI_SYSTEM_PROMPT);
-    const claudePayload = this.buildProviderPayload(preparedPayload, CLAUDE_SYSTEM_PROMPT);
+    const openaiPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT);
+    const claudePayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT);
     const customPayload = this.buildCustomPayload(preparedPayload);
 
     const processProviderResponse = async (request: Promise<string>): Promise<string> => {
@@ -1771,8 +1768,8 @@ The attached screenshot could not be analyzed visually by the available vision h
     const groqPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT, {
       message: preparedPayload.options?.alternateGroqMessage || preparedPayload.message
     });
-    const openaiPayload = this.buildProviderPayload(preparedPayload, OPENAI_SYSTEM_PROMPT);
-    const claudePayload = this.buildProviderPayload(preparedPayload, CLAUDE_SYSTEM_PROMPT);
+    const openaiPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT);
+    const claudePayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT);
     const customPayload = this.buildCustomPayload(preparedPayload);
 
     type StreamAttempt = {
