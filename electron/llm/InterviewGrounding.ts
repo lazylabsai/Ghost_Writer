@@ -18,6 +18,7 @@ export interface GroundingProfile {
     liveTranscriptFacts: string[];
     experienceConstraints: GroundingConstraint[];
     conflicts: string[];
+    unsupportedJdTerms: string[];
     recommendedAnswerStrategy: string;
 }
 
@@ -38,10 +39,32 @@ interface BuildProfileParams {
 const TOPIC_PATTERNS: Array<{ topic: string; pattern: RegExp }> = [
     { topic: "production deployment", pattern: /\b(deploy|deployment|deployed|production|prod|serving|release|ship|hosted|api endpoint|batch job)\b/i },
     { topic: "production monitoring", pattern: /\b(monitor|monitoring|degradation|drift|baseline|distribution|observability|alert|latency|error rate|retrain|feedback loop)\b/i },
-    { topic: "databricks or spark", pattern: /\b(databricks|spark|pyspark|dataframe|delta lake)\b/i },
-    { topic: "ml model selection", pattern: /\b(model|training|testing|validation|baseline|accuracy|precision|recall|f1|auc|choose|selection)\b/i },
-    { topic: "cloud or mlops tooling", pattern: /\b(mlflow|azure monitor|aws|gcp|kubernetes|docker|model registry|pipeline)\b/i },
+    { topic: "data and analytics platforms", pattern: /\b(databricks|spark|pyspark|dataframe|delta lake|snowflake|bigquery|dbt|airflow|etl|warehouse|kafka)\b/i },
+    { topic: "ml and ai workflows", pattern: /\b(model|training|testing|validation|baseline|accuracy|precision|recall|f1|auc|rag|llm|embedding|fine-tun(?:e|ed|ing))\b/i },
+    { topic: "cloud and infrastructure", pattern: /\b(mlflow|azure monitor|aws|gcp|azure|kubernetes|docker|terraform|ci\/cd|model registry|pipeline|helm|prometheus)\b/i },
+    { topic: "backend and apis", pattern: /\b(api|microservice|database|sql|nosql|redis|graphql|grpc|cache|queue|backend)\b/i },
+    { topic: "frontend and ui", pattern: /\b(react|typescript|javascript|css|frontend|ui|accessibility|browser|component|state management)\b/i },
+    { topic: "product and leadership", pattern: /\b(roadmap|stakeholder|cross-functional|mentor|prioritiz(?:e|ation)|strategy|kpi|okr)\b/i },
 ];
+
+const KNOWN_PLATFORM_AND_TOOL_TERMS = [
+    "Azure Monitor", "Databricks Model Serving", "Delta Lake", "Power BI", "Vertex AI", "Spring Boot",
+    "Google Cloud", "AWS Lambda", "ChromaDB", "MLflow", "LangChain", "LangGraph", "Databricks",
+    "PySpark", "BigQuery", "Snowflake", "Terraform", "Kubernetes", "Docker", "Airflow", "Kubeflow",
+    "SageMaker", "Kafka", "Redis", "PostgreSQL", "Postgres", "MongoDB", "GraphQL", "gRPC",
+    "TypeScript", "JavaScript", "Next.js", "Node.js", "React", "Angular", "Vue", "Django",
+    "FastAPI", "Salesforce", "Figma", "Tableau", "Prometheus", "Grafana", "Helm", "dbt", "Spark",
+    "FHIR", "HIPAA",
+];
+
+const GENERIC_PROPER_NOUN_EXCLUSIONS = new Set([
+    "The", "This", "That", "These", "Those", "There", "Here", "What", "When", "Where", "Which",
+    "Who", "Why", "How", "Have", "Has", "Had", "Can", "Could", "Would", "Should", "Will", "May",
+    "Tell", "Walk", "Explain", "Describe", "Share", "Give", "Role", "Team", "Company", "Experience",
+    "Strong", "Preferred", "Required", "Must", "Looking", "Ability", "Knowledge", "Skills",
+    "Bachelor", "Master", "Degree", "Computer", "Science", "Engineering", "Senior", "Staff",
+    "Junior", "Principal", "Manager", "Lead", "Candidate", "Interviewer", "Interview",
+]);
 
 const LIMITING_PATTERNS = [
     /\b(i\s+)?(never|haven't|have not|didn't|did not|don't|do not)\s+(personally\s+)?(work|worked|use|used|own|owned|deploy|deployed|build|built|do|done|handle|handled|manage|managed)/i,
@@ -56,26 +79,22 @@ const CONFIRMING_PATTERNS = [
     /\b(my\s+(role|work|project|contribution)|i was responsible for)\b/i,
 ];
 
-const RISKY_OWNERSHIP_PATTERNS: Array<{ label: string; pattern: RegExp; topicPattern?: RegExp }> = [
-    {
-        label: "claims production deployment ownership",
-        pattern: /\b(i|we)\s+(personally\s+)?(deployed|owned|shipped|released|served|hosted|productionized)\b/i,
-        topicPattern: /\b(deploy|deployment|production|serving|prod)\b/i,
-    },
-    {
-        label: "claims production pipeline ownership",
-        pattern: /\b(i|we)\s+(built|designed|implemented|owned)\s+[^.]{0,80}\b(production|inference|serving|deployment)\s+(pipeline|system|service|workflow)\b/i,
-        topicPattern: /\b(deploy|deployment|production|serving|prod)\b/i,
-    },
-    {
-        label: "claims company-specific production work",
-        pattern: /\bat\s+[A-Z][A-Za-z0-9&.\- ]{1,40},?\s+(i|we)\s+(built|deployed|owned|implemented|designed|productionized)\b/i,
-    },
-    {
-        label: "claims unsupported ML platform ownership",
-        pattern: /\b(i|we)\s+(used|deployed|owned|implemented|configured)\s+[^.]{0,60}\b(mlflow|azure monitor|databricks model serving|chroma(?:db)?|langchain|langgraph)\b/i,
-    },
-];
+    const RISKY_OWNERSHIP_PATTERNS: Array<{ label: string; pattern: RegExp; topicPattern?: RegExp }> = [
+        {
+            label: "claims production deployment ownership",
+            pattern: /\b(i|we)\s+(personally\s+)?(deployed|owned|shipped|released|served|hosted|productionized)\b/i,
+            topicPattern: /\b(deploy|deployment|production|serving|prod)\b/i,
+        },
+        {
+            label: "claims production pipeline ownership",
+            pattern: /\b(i|we)\s+(built|designed|implemented|owned)\s+[^.]{0,80}\b(production|inference|serving|deployment)\s+(pipeline|system|service|workflow)\b/i,
+            topicPattern: /\b(deploy|deployment|production|serving|prod)\b/i,
+        },
+        {
+            label: "claims company-specific production work",
+            pattern: /\bat\s+[A-Z][A-Za-z0-9&.\- ]{1,40},?\s+(i|we)\s+(built|deployed|owned|implemented|designed|productionized)\b/i,
+        },
+    ];
 
 export function buildInterviewGroundingProfile(params: BuildProfileParams): GroundingProfile {
     const transcript = params.transcript || "";
@@ -92,6 +111,16 @@ export function buildInterviewGroundingProfile(params: BuildProfileParams): Grou
         ...relevantResumeFacts,
         ...relevantProjectFacts,
     ]);
+    const supportedContext = [
+        params.resumeText || "",
+        params.projectKnowledge || "",
+        ...liveTranscriptFacts,
+    ].join("\n");
+    const unsupportedJdTerms = extractUnsupportedContextTerms(
+        params.jdText || "",
+        question || "",
+        supportedContext
+    );
 
     return {
         currentQuestion: question,
@@ -102,6 +131,7 @@ export function buildInterviewGroundingProfile(params: BuildProfileParams): Grou
         liveTranscriptFacts,
         experienceConstraints,
         conflicts,
+        unsupportedJdTerms,
         recommendedAnswerStrategy: buildRecommendedStrategy(params.intent || null, experienceConstraints, conflicts),
     };
 }
@@ -124,8 +154,11 @@ export function formatGroundingProfileForPrompt(profile: GroundingProfile): stri
         formatList("RELEVANT RESUME FACTS", profile.relevantResumeFacts),
         formatList("RELEVANT JD REQUIREMENTS", profile.relevantJdRequirements),
         formatList("RELEVANT PROJECT FACTS", profile.relevantProjectFacts),
+        profile.unsupportedJdTerms.length > 0
+            ? formatList("TERMS NOT SUPPORTED BY RESUME/PROJECT CONTEXT (do not claim hands-on ownership)", profile.unsupportedJdTerms)
+            : "",
         "</balanced_grounding_profile>",
-    ].join("\n");
+    ].filter(Boolean).join("\n");
 }
 
 export function validateInterviewAnswerGrounding(answer: string, profile: GroundingProfile): GroundingValidation {
@@ -147,15 +180,6 @@ export function validateInterviewAnswerGrounding(answer: string, profile: Ground
             continue;
         }
 
-        if (risky.label === "claims unsupported ML platform ownership") {
-            const unsupportedTools = extractMentionedMlTools(answer)
-                .filter((tool) => !contextText.includes(tool.toLowerCase()));
-            if (unsupportedTools.length > 0) {
-                violations.push(`${risky.label}: ${unsupportedTools.join(", ")}`);
-            }
-            continue;
-        }
-
         if (risky.label === "claims company-specific production work") {
             const company = extractCompanyFromAtClaim(match[0]);
             const unsupportedCompany = company && !contextText.includes(company.toLowerCase());
@@ -170,6 +194,11 @@ export function validateInterviewAnswerGrounding(answer: string, profile: Ground
         if (topicLimited || productionConflict) {
             violations.push(risky.label);
         }
+    }
+
+    const claimedUnsupportedTerms = findUnsupportedToolOwnershipClaims(answer, profile.unsupportedJdTerms);
+    if (claimedUnsupportedTerms.length > 0) {
+        violations.push(`claims unsupported tool/platform ownership: ${claimedUnsupportedTerms.join(", ")}`);
     }
 
     if (productionLimited) {
@@ -192,9 +221,75 @@ function hasLimitedTopic(profile: GroundingProfile, pattern: RegExp): boolean {
     );
 }
 
-function extractMentionedMlTools(answer: string): string[] {
-    const tools = ["MLflow", "Azure Monitor", "Databricks Model Serving", "ChromaDB", "Chroma", "LangChain", "LangGraph"];
-    return tools.filter((tool) => new RegExp(`\\b${escapeRegExp(tool)}\\b`, "i").test(answer));
+function extractUnsupportedContextTerms(
+    jdText: string,
+    currentQuestion: string,
+    supportedContextText: string
+): string[] {
+    if (!jdText.trim()) {
+        return [];
+    }
+
+    const candidates = new Set<string>();
+    const jdAndQuestion = `${jdText}\n${currentQuestion}`;
+
+    for (const known of KNOWN_PLATFORM_AND_TOOL_TERMS) {
+        if (containsTerm(jdAndQuestion, known)) {
+            candidates.add(known);
+        }
+    }
+
+    // Also detect mixed-case / CamelCase / dotted technical identifiers in JD or question
+    const dynamicMatches = jdAndQuestion.match(/\b(?:[A-Za-z]+\.(?:js|ts|py|io)|[A-Z]+[a-z]+[A-Z][A-Za-z0-9]*|[a-z]+[A-Z][A-Za-z0-9]*)\b/g) || [];
+    for (const token of dynamicMatches) {
+        if (token.length >= 3 && !GENERIC_PROPER_NOUN_EXCLUSIONS.has(token)) {
+            candidates.add(token);
+        }
+    }
+
+    const unsupported: string[] = [];
+    for (const term of candidates) {
+        if (!containsTerm(supportedContextText, term)) {
+            unsupported.push(term);
+        }
+    }
+
+    return unsupported.slice(0, 20);
+}
+
+function containsTerm(haystack: string, term: string): boolean {
+    if (!haystack.trim() || !term.trim()) {
+        return false;
+    }
+    return new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(term)}(?![A-Za-z0-9])`, "i").test(haystack);
+}
+
+function findUnsupportedToolOwnershipClaims(answer: string, unsupportedTerms: string[]): string[] {
+    if (!answer.trim() || unsupportedTerms.length === 0) {
+        return [];
+    }
+
+    const claimed: string[] = [];
+    const clauses = answer.split(/(?<=[.!?])\s+|\n+/);
+    const ownershipVerbPattern = /\b(?:i|we)\s+(?:personally\s+|previously\s+|have\s+)?(?:used|deployed|owned|implemented|configured|built|managed|migrated|architected|designed|developed|worked\s+(?:with|on))\b|\b(?:my|our)\s+(?:work|project|experience|pipeline|setup|architecture|designs?)\b/i;
+    const disclaimerPattern = /\b(?:haven't|have not|never|don't have|do not have|no hands-on|not personally|would use|would implement|consider using)\b/i;
+
+    for (const term of unsupportedTerms) {
+        const termInAnswer = containsTerm(answer, term);
+        if (!termInAnswer) {
+            continue;
+        }
+        const matchedClaim = clauses.some((clause) =>
+            containsTerm(clause, term) &&
+            ownershipVerbPattern.test(clause) &&
+            !disclaimerPattern.test(clause)
+        );
+        if (matchedClaim) {
+            claimed.push(term);
+        }
+    }
+
+    return claimed;
 }
 
 function extractCompanyFromAtClaim(claim: string): string | null {
@@ -207,13 +302,17 @@ function escapeRegExp(value: string): string {
 }
 
 export function buildGroundingRetryInstruction(profile: GroundingProfile, validation: GroundingValidation): string {
+    const unsupportedLabel = profile.unsupportedJdTerms.length > 0
+        ? `Do not claim hands-on ownership of tools or platforms not present in your resume/project context (${profile.unsupportedJdTerms.join(", ")}).`
+        : "Do not claim hands-on ownership of production systems, company-specific projects, or JD-only tools unless the non-conflicting context explicitly supports it.";
+
     return [
         "<grounding_guard_retry>",
         "Your previous answer made unsupported or contradicted first-person experience claims.",
         `VIOLATIONS: ${validation.violations.join("; ")}`,
         "Rewrite the answer now using the balanced grounding profile.",
         "If live transcript shows limited experience, explicitly phrase the boundary once and then give a strong practical approach.",
-        "Do not claim ownership of deployment, production systems, company-specific projects, MLflow, Azure Monitor, Databricks Model Serving, ChromaDB, LangChain, or LangGraph unless the non-conflicting context explicitly supports it.",
+        unsupportedLabel,
         `CURRENT QUESTION: ${profile.currentQuestion || "Not detected"}`,
         "</grounding_guard_retry>",
     ].join("\n");

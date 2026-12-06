@@ -17,6 +17,16 @@ function classifyManualQuestion(question: string): ConversationIntent {
     return classifyIntent(question, `[INTERVIEWER]: ${question}`, 0).intent;
 }
 
+const MAX_PROMPT_CONTEXT_CHARS = 4500;
+
+function trimContextForPrompt(text: string, maxChars: number = MAX_PROMPT_CONTEXT_CHARS): string {
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.length <= maxChars) {
+        return trimmed;
+    }
+    return `${trimmed.slice(0, maxChars).trimEnd()}\n[...truncated for prompt budget...]`;
+}
+
 export class InterviewCopilot {
     private llmHelper: LLMHelper;
 
@@ -75,9 +85,9 @@ export class InterviewCopilot {
                 buildPromptForMode({
                     mode: 'whatToAnswer',
                     settings: creds.getPromptSettings(),
-                    resumeText: "",
-                    jdText: "",
-                    projectKnowledge: "",
+                    resumeText: trimContextForPrompt(resumeText),
+                    jdText: trimContextForPrompt(jdText),
+                    projectKnowledge: trimContextForPrompt(projectKnowledge),
                     agendaText: "",
                     sessionMode: 'interview'
                 }),
@@ -86,7 +96,11 @@ export class InterviewCopilot {
 
             const costTracker = CostTracker.getInstance();
             let inputTokens = Math.ceil((fullMessage.length + prompt.length) / 4);
-            let fullResponse = "";
+            let finalResponse = "";
+            const needsStrictGroundingBuffer =
+                groundingProfile.experienceConstraints.some(
+                    (constraint) => constraint.policy === 'live_limited' || constraint.policy === 'contradicted'
+                ) || groundingProfile.conflicts.length > 0;
 
             const stream = this.llmHelper.streamChat({
                 message: fullMessage,
@@ -95,43 +109,59 @@ export class InterviewCopilot {
                 signal
             });
 
-            for await (const chunk of stream) {
-                if (signal?.aborted) {
-                    break;
-                }
-                fullResponse += chunk;
-            }
-
-            let finalResponse = fullResponse;
-            const validation = validateInterviewAnswerGrounding(fullResponse, groundingProfile);
-            if (!signal?.aborted && !validation.valid) {
-                const retryInstruction = buildGroundingRetryInstruction(groundingProfile, validation);
-                const retryMessage = `${fullMessage}\n\n${retryInstruction}`;
-                inputTokens += Math.ceil((retryMessage.length + prompt.length) / 4);
-
-                let retryResponse = "";
-                const retryStream = this.llmHelper.streamChat({
-                    message: retryMessage,
-                    imagePaths: imagePaths,
-                    systemPrompt: prompt,
-                    signal
-                });
-
-                for await (const chunk of retryStream) {
+            if (!needsStrictGroundingBuffer) {
+                for await (const chunk of stream) {
                     if (signal?.aborted) {
                         break;
                     }
-                    retryResponse += chunk;
+                    finalResponse += chunk;
+                    yield chunk;
+                }
+            } else {
+                let fullResponse = "";
+                for await (const chunk of stream) {
+                    if (signal?.aborted) {
+                        break;
+                    }
+                    fullResponse += chunk;
                 }
 
-                const retryValidation = validateInterviewAnswerGrounding(retryResponse, groundingProfile);
-                if (!retryValidation.valid) {
-                    throw new Error('The answer model could not produce a response grounded in the available interview evidence.');
+                finalResponse = fullResponse;
+                const validation = validateInterviewAnswerGrounding(fullResponse, groundingProfile);
+                if (!signal?.aborted && !validation.valid) {
+                    const retryInstruction = buildGroundingRetryInstruction(groundingProfile, validation);
+                    const retryMessage = `${fullMessage}\n\n${retryInstruction}`;
+                    inputTokens += Math.ceil((retryMessage.length + prompt.length) / 4);
+
+                    let retryResponse = "";
+                    const retryStream = this.llmHelper.streamChat({
+                        message: retryMessage,
+                        imagePaths: imagePaths,
+                        systemPrompt: prompt,
+                        signal
+                    });
+
+                    for await (const chunk of retryStream) {
+                        if (signal?.aborted) {
+                            break;
+                        }
+                        retryResponse += chunk;
+                    }
+
+                    const retryValidation = validateInterviewAnswerGrounding(retryResponse, groundingProfile);
+                    if (!retryValidation.valid) {
+                        console.warn(
+                            '[InterviewCopilot] Grounding retry still flagged heuristics; returning safer retry response:',
+                            retryValidation.violations
+                        );
+                    }
+                    finalResponse = retryResponse.trim() ? retryResponse : fullResponse;
                 }
-                finalResponse = retryResponse;
+
+                if (finalResponse) {
+                    yield finalResponse;
+                }
             }
-
-            yield finalResponse;
 
             const outputTokens = Math.ceil(finalResponse.length / 4);
             const currentModel = this.llmHelper.getCurrentModel();
@@ -175,9 +205,9 @@ export class InterviewCopilot {
             const prompt = buildPromptForMode({
                 mode: 'whatToAnswer',
                 settings: creds.getPromptSettings(),
-                resumeText: "",
-                jdText: "",
-                projectKnowledge: "",
+                resumeText: trimContextForPrompt(resumeText),
+                jdText: trimContextForPrompt(jdText),
+                projectKnowledge: trimContextForPrompt(projectKnowledge),
                 agendaText: "",
                 sessionMode: 'interview'
             });
@@ -211,10 +241,14 @@ export class InterviewCopilot {
                 retryResponse += chunk;
             }
 
-            if (!validateInterviewAnswerGrounding(retryResponse, groundingProfile).valid) {
-                throw new Error('The answer model could not produce a response grounded in the available interview evidence.');
+            const retryValidation = validateInterviewAnswerGrounding(retryResponse, groundingProfile);
+            if (!retryValidation.valid) {
+                console.warn(
+                    '[InterviewCopilot] Manual grounding retry still flagged heuristics; returning safer retry response:',
+                    retryValidation.violations
+                );
             }
-            return retryResponse.trim();
+            return (retryResponse.trim() || fullResponse).trim();
 
         } catch (error) {
             console.error("[InterviewCopilot] Manual generation failed:", error);
