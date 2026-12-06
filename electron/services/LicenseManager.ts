@@ -29,7 +29,8 @@ export interface LicenseState {
 
 export class LicenseManager {
     private static instance: LicenseManager;
-    private supabase: SupabaseClient | null;
+    private supabase: SupabaseClient | null = null;
+    private supabaseInitialized: boolean = false;
     private credentials: CredentialsManager;
     private machineId: string = '';
     private currentState: LicenseState | null = null;
@@ -38,8 +39,15 @@ export class LicenseManager {
     private onLicenseActivated: ((state: LicenseState) => void) | null = null;
 
     private constructor() {
-        this.supabase = createSupabaseClientForDesktop('LicenseManager');
         this.credentials = CredentialsManager.getInstance();
+    }
+
+    private getSupabaseClient(): SupabaseClient | null {
+        if (!this.supabaseInitialized) {
+            this.supabase = createSupabaseClientForDesktop('LicenseManager');
+            this.supabaseInitialized = true;
+        }
+        return this.supabase;
     }
 
     public static getInstance(): LicenseManager {
@@ -319,11 +327,15 @@ export class LicenseManager {
     }
 
     private async getBetaLaunchState(): Promise<LicenseState> {
-        try {
-            return await this.checkCloudLicense();
-        } catch {
-            return { status: 'beta', remainingDays: 0, isBetaUser: true, betaUsersCount: 0, machineId: this.machineId, isServiceActive: true, maintenanceMessage: '' };
-        }
+        return {
+            status: 'beta',
+            remainingDays: 0,
+            isBetaUser: true,
+            betaUsersCount: 0,
+            machineId: this.machineId,
+            isServiceActive: true,
+            maintenanceMessage: '',
+        };
     }
 
     private async syncCloudUserProfile(profile: {
@@ -358,10 +370,11 @@ export class LicenseManager {
     }
 
     private requireSupabase(operation: string): SupabaseClient {
-        if (!this.supabase) {
+        const supabase = this.getSupabaseClient();
+        if (!supabase) {
             throw new Error(`${operation} is unavailable because Supabase public configuration is missing or unsafe.`);
         }
-        return this.supabase;
+        return supabase;
     }
 
     private verifyGumroadLicense(licenseKey: string): Promise<{ valid: boolean; failureReason?: string }> {
