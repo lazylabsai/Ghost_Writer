@@ -87,7 +87,7 @@ Before making changes, familiarize yourself with the [Architecture](ARCHITECTURE
 | `electron/services/` | Credential management, install tracking |
 | `electron/ipc/` | IPC handler modules |
 | `src/components/` | React UI components |
-| `native-module/src/` | Rust native audio capture |
+| `electron/native/src/` | Rust native audio capture |
 
 ---
 
@@ -120,7 +120,7 @@ When reporting bugs, please include:
 
 We welcome feature ideas! When proposing features:
 
-1. Check existing [issues](https://github.com/Sasidhar-7302/Ghost_Writer/issues) to avoid duplicates
+1. Check existing [issues](https://github.com/lazylabsai/Ghost_Writer/issues) to avoid duplicates
 2. Describe the **use case**, not just the solution
 3. Consider backward compatibility
 4. Note any performance implications

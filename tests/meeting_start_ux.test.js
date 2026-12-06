@@ -21,14 +21,15 @@ assert.ok(
 );
 
 assert.ok(
-  modalSource.includes('readDiarizationMode(localStorage)')
+  modalSource.includes('window.electronAPI.getAppSettings()')
+    && modalSource.includes('setDiarizationMode(settings.diarizationMode)')
     && !modalSource.includes("onClick={() => setDiarizationMode('cloud')}")
     && !modalSource.includes("onClick={() => setDiarizationMode('local')}"),
   'The start modal should read the saved diarization preference without asking again.',
 );
 
 assert.ok(
-  settingsSource.includes('writeDiarizationMode(localStorage, mode)')
+  settingsSource.includes('updateAppSettings({ diarizationMode: mode })')
     && settingsSource.includes('Speaker processing')
     && settingsSource.includes('Cloud')
     && settingsSource.includes('Local'),

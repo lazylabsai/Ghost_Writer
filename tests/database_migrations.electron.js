@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { app } = require('electron');
 const Database = require('better-sqlite3');
 const {
     DATABASE_MIGRATIONS,
@@ -17,6 +18,8 @@ const logger = {
 const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ghost-writer-db-test-'));
 const databasePath = path.join(temporaryDirectory, 'ghost-writer.db');
 const database = new Database(databasePath);
+
+let exitCode = 0;
 
 try {
     database.exec(`
@@ -59,7 +62,11 @@ try {
     ).get());
 
     console.log('[DatabaseMigrations] Electron migration and backup test passed.');
+} catch (error) {
+    exitCode = 1;
+    console.error(error);
 } finally {
     database.close();
     fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    app.exit(exitCode);
 }
