@@ -5,6 +5,7 @@ type ShortcutDefinition = {
   accelerator: string;
   label: string;
   handler: () => void | Promise<void>;
+  optional?: boolean;
 };
 
 export class ShortcutsHelper {
@@ -44,40 +45,54 @@ export class ShortcutsHelper {
     this.performRegistration(false);
   }
 
-  private performRegistration(logFailures: boolean): void {
-    globalShortcut.unregisterAll();
-    const failedLabels: string[] = [];
+  private performRegistration(logFailures: boolean, definitionsToRetry?: ShortcutDefinition[]): void {
+    const failedRequired: ShortcutDefinition[] = [];
 
-    const registerShortcut = ({
-      accelerator,
-      handler,
-      label,
-    }: ShortcutDefinition): boolean => {
+    const registerShortcut = (definition: ShortcutDefinition): boolean => {
+      const { accelerator, handler, label, optional } = definition;
+      if (globalShortcut.isRegistered(accelerator)) {
+        return true;
+      }
+
       try {
         globalShortcut.register(accelerator, handler);
       } catch (error) {
-        if (logFailures) {
+        if (logFailures && !optional) {
           console.warn(`[Shortcuts] Error registering ${label} (${accelerator})`, error);
         }
       }
 
       const registered = globalShortcut.isRegistered(accelerator);
-      if (!registered && logFailures) {
-        console.warn(`[Shortcuts] Failed to register ${label} (${accelerator})`);
-      }
       if (!registered) {
-        failedLabels.push(label);
+        if (logFailures && !optional) {
+          console.warn(`[Shortcuts] Failed to register ${label} (${accelerator})`);
+        }
+        if (!optional) {
+          failedRequired.push(definition);
+        }
       }
 
       return registered;
     };
 
+    if (definitionsToRetry) {
+      for (const definition of definitionsToRetry) {
+        if (definition.label === "screenshot") {
+          this.registerScreenshotShortcuts(registerShortcut, logFailures);
+        } else {
+          registerShortcut(definition);
+        }
+      }
+      return;
+    }
+
+    globalShortcut.unregisterAll();
     this.registerPrimaryShortcuts(registerShortcut, logFailures);
 
-    if (failedLabels.length > 0 && !logFailures) {
+    if (failedRequired.length > 0 && !logFailures) {
       this.retryTimer = setTimeout(() => {
         this.retryTimer = null;
-        this.performRegistration(true);
+        this.performRegistration(true, failedRequired);
       }, 1500);
     }
   }
@@ -142,6 +157,7 @@ export class ShortcutsHelper {
       accelerator: "Alt+G",
       handler: () => this.handleToggleVisibility(),
       label: "toggle visibility alias",
+      optional: true,
     });
 
     registerShortcut({
@@ -185,6 +201,7 @@ export class ShortcutsHelper {
       accelerator: "Alt+C",
       handler: () => this.handleResetSession(),
       label: "reset session alias",
+      optional: true,
     });
   }
 

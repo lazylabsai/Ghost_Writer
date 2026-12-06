@@ -612,8 +612,12 @@ export class CredentialsManager {
     }
 
     public setIsUndetectable(enabled: boolean): void {
+        const current = this.readAppSettingsSnapshot();
+        if (current.undetectableMode === enabled) {
+            return;
+        }
         this.writeAppSettingsSnapshot({
-            ...this.readAppSettingsSnapshot(),
+            ...current,
             undetectableMode: enabled,
         });
         console.log(`[CredentialsManager] Undetectable mode set to: ${enabled}`);

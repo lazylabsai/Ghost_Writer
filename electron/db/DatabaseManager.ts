@@ -675,86 +675,29 @@ Click **Live Insights** during a call to view:
 - Type your question and press **Enter** or click **Submit**
 - Enable **Smart Mode** for advanced reasoning and coding assistance
 
-## Screenshots
-- **Full Screen Screenshot**: Cmd + H
-- **Selective Screenshot**: Cmd + Shift + H
+# Key Shortcuts
+- **Draft Answer**: \`Ctrl + J\` (or **What to answer?**)
+- **Capture Screenshot**: \`Ctrl + H\`
+- **Toggle Overlay**: \`Ctrl + B\`
+- **Start / Stop Meeting**: \`F9\`
 
-# Making the Most of Ghost Writer
+# Privacy & Meeting Modes
+Ghost Writer is local-first and free to use with no account required. Audio, transcripts, and notes stay on your PC unless you choose a cloud AI or speech provider, and telemetry is OFF by default.
+- **This PC**: Captures system loopback audio and your microphone as separate channels with built-in echo suppression.
+- **Another device**: Captures your room microphone and uses speaker processing with your optional local voice profile.
+- **Window Privacy**: Overlay visibility controls can reduce capture in supported screen-sharing setups, though exact behavior depends on your meeting client. Use responsibly with appropriate consent.
 
-### Custom Context
-Upload resumes, project briefs, sales scripts, or other documents to tailor responses to your workflow. (coming soon).
-
-### Language Preferences
-Go to **Settings → Language Preferences** to:
-- Change input and output language
-- Enable real-time translation during calls
-
-### Undetectability
-Visibility controls can reduce capture in supported screen-sharing setups, but no mode is guaranteed to hide the application. Test the exact meeting software and use the application only with appropriate consent.
-
-# Interface Basics
-
-- **Dashboard**: Start meetings and view recent activity
-- **Start Session**: Begin a new meeting instantly
-- **Settings**: Configure API keys, language, and visibility
-- **History**: Review past meetings, notes, and transcripts
-
-# API Setup
+# Quick Setup
 
 1. Open **Settings**
-2. Scroll to **Credentials**
-3. Add your API keys:
-   - **Gemini**
-   - **Groq**
-4. To enable real-time transcription, select the location of your **Google Cloud service account JSON file**.
-
-If you don’t already have one, follow the steps below to create it.
-
-# Creating a Google Speech-to-Text Service Account
-
-## 1. Create or Select a Project
-- Open **Google Cloud Console**
-- Create a new project or select an existing one
-- Ensure billing is enabled
-
-## 2. Enable Speech-to-Text API
-- Go to **APIs & Services → Library**
-- Enable **Speech-to-Text API**
-
-## 3. Create a Service Account
-- Navigate to **IAM & Admin → Service Accounts**
-- Click **Create Service Account**
-- **Name**: ghost-writer-stt
-- **Description**: optional
-
-## 4. Assign Permissions
-- Grant the following role: **Speech-to-Text User** (\`roles/speech.client\`)
-
-## 5. Create a JSON Key
-- Open the service account
-- Go to **Keys → Add Key → Create new key**
-- Select **JSON**
-- Download the file
-
-**Once downloaded, return to Settings → Credentials in Ghost Writer and select this file to complete setup.**
-
-# Free Google Cloud Credit (New Users)
-
-New Google Cloud accounts receive **$300 in free credits**, valid for 90 days.
-
-To activate:
-1. Visit [cloud.google.com](https://cloud.google.com)
-2. Click **Get started for free**
-3. Sign in with a Google account
-4. Add billing details (card required)
-5. Activate the free trial
-
-The credit can be used for Speech-to-Text and is sufficient for extended testing and regular usage.
+2. **AI Models / Credentials**: Connect local **Ollama** for 100% offline inference, or add your own API key (Gemini, Groq, OpenAI, Claude, OpenRouter, NVIDIA, DeepSeek).
+3. **Audio & Speech**: Choose offline **Local Native STT** (1-click Parakeet / Moonshine / Whisper download) or enter a **Deepgram** API key.
+4. **Context Grounding**: Add your Resume, Job Description, Project Knowledge, or Session Agenda to ground every answer in your real background.
 
 # Support
 
-If you need help with setup or usage, contact us anytime at:
-ghostwriter.contact@gmail.com`;
+Report bugs or request features at:
+https://github.com/lazylabsai/Ghost_Writer/issues`;
 
         const demoMeeting: Meeting = {
             id: demoId,

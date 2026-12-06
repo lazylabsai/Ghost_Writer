@@ -26,15 +26,15 @@ assert.equal(isProfileComplete({ fullName: 'Ada Lovelace' }), false);
 assert.equal(isProfileComplete({ fullName: 'Ada Lovelace', email: 'ada@example.com' }), true);
 
 assert.equal(shouldShowSetupWizard(null, null), true);
+assert.equal(shouldShowSetupWizard(null, 'true'), false);
 assert.equal(shouldShowSetupWizard({ fullName: 'Ada Lovelace', email: 'ada@example.com' }, null), true);
 assert.equal(shouldShowSetupWizard({ fullName: 'Ada Lovelace', email: 'ada@example.com' }, 'true'), false);
 
 markOnboardingComplete();
 assert.equal(storage.get('setupComplete'), 'true');
-clearOnboardingComplete();
-assert.equal(storage.get('setupComplete'), undefined);
-
 reconcileOnboardingFlag({ fullName: '', email: '' });
+assert.equal(storage.get('setupComplete'), 'true');
+clearOnboardingComplete();
 assert.equal(storage.get('setupComplete'), undefined);
 
 markOnboardingComplete();

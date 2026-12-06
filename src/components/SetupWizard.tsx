@@ -71,10 +71,10 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     });
 
     const steps = [
-        { id: 'awakening', title: 'Awakening', description: 'Initializing neural core.' },
-        { id: 'identity', title: 'Profile', description: 'Personalizing your workspace.' },
-        { id: 'calibration', title: 'Calibration', description: 'Synchronizing hardware.' },
-        { id: 'activation', title: 'Activation', description: 'Ready for deployment.' }
+        { id: 'welcome', title: 'Welcome', description: 'Private, local-first assistant.' },
+        { id: 'identity', title: 'Profile (Optional)', description: 'Optional local workspace info.' },
+        { id: 'calibration', title: 'Hardware & Speech', description: 'Check models and speech engine.' },
+        { id: 'activation', title: 'Ready', description: 'Ready to start.' }
     ];
 
     const fallbackGpuStatus: SetupWizardGpuStatus = { success: false, error: 'Hardware analysis unavailable' };
@@ -253,38 +253,44 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
     const handleNext = async () => {
         if (currentStep === 1) {
-            if (!profile.fullName.trim()) {
-                setProfileError('Full name is required.');
-                return;
-            }
-            if (!profile.email.trim()) {
-                setProfileError('Email is required.');
-                return;
-            }
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(profile.email.trim().toLowerCase())) {
-                setProfileError('Enter a valid email address.');
-                return;
-            }
-            if (emailAuthEnabled && !emailVerified) {
-                setProfileError('Verify your email with the one-time code before continuing.');
-                return;
-            }
-            try {
-                setSavingProfile(true);
-                setCloudSyncWarning('');
-                const saved = await window.electronAPI.saveUserProfile({ ...profile });
-                if (!saved?.success) {
-                    setProfileError(saved?.error || 'Failed to save profile. Please try again.');
+            const hasAnyProfileInput = Boolean(
+                profile.fullName.trim() || profile.email.trim() || profile.preferredName.trim()
+            );
+
+            if (hasAnyProfileInput) {
+                if (!profile.fullName.trim()) {
+                    setProfileError('Full name is required when saving a profile, or click Skip for now.');
                     return;
                 }
-                if (saved.cloudSync && !saved.cloudSync.success && saved.cloudSync.error) {
-                    setCloudSyncWarning(saved.cloudSync.error);
+                if (!profile.email.trim()) {
+                    setProfileError('Email is required when saving a profile, or click Skip for now.');
+                    return;
                 }
-            } catch (err) {
-                setProfileError('Failed to save your profile locally. Please try again.');
-                return;
-            } finally {
-                setSavingProfile(false);
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(profile.email.trim().toLowerCase())) {
+                    setProfileError('Enter a valid email address.');
+                    return;
+                }
+                if (emailAuthEnabled && !emailVerified) {
+                    setProfileError('Verify your email with the one-time code before continuing.');
+                    return;
+                }
+                try {
+                    setSavingProfile(true);
+                    setCloudSyncWarning('');
+                    const saved = await window.electronAPI.saveUserProfile({ ...profile });
+                    if (!saved?.success) {
+                        setProfileError(saved?.error || 'Failed to save profile. Please try again.');
+                        return;
+                    }
+                    if (saved.cloudSync && !saved.cloudSync.success && saved.cloudSync.error) {
+                        setCloudSyncWarning(saved.cloudSync.error);
+                    }
+                } catch (err) {
+                    setProfileError('Failed to save your profile locally. Please try again.');
+                    return;
+                } finally {
+                    setSavingProfile(false);
+                }
             }
         }
 
@@ -294,6 +300,12 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
             markOnboardingComplete();
             onComplete();
         }
+    };
+
+    const handleSkipProfile = () => {
+        setProfileError('');
+        setCloudSyncWarning('');
+        setCurrentStep(2);
     };
 
     const updateProfileField = (field: keyof UserProfileFormState, value: string) => {
@@ -443,10 +455,10 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
                                         <div className="space-y-4">
                                             <h1 className="text-4xl font-heading font-light tracking-tight text-white leading-tight">
-                                                A professional <span className="italic text-accent-primary">ghost</span> in your machine.
+                                                Your local-first <span className="italic text-accent-primary">meeting &amp; interview</span> copilot.
                                             </h1>
-                                            <p className="text-white/40 leading-relaxed font-light">
-                                                Ghost Writer is a high-performance neural companion designed to ground your professional presence during high-stakes sessions.
+                                            <p className="text-white/50 leading-relaxed font-light">
+                                                No account required. Audio and transcripts stay on your PC unless you configure a cloud provider. Telemetry is OFF by default.
                                             </p>
                                         </div>
 
@@ -463,11 +475,11 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                                     </div>
                                                 </div>
                                                 <div className="text-left">
-                                                    <div className="text-[10px] font-mono uppercase tracking-widest text-white/30 group-hover:text-white/50 transition-colors">Telemetry</div>
-                                                    <div className="text-xs text-white/60 font-medium">Model optimization</div>
+                                                    <div className="text-[10px] font-mono uppercase tracking-widest text-white/30 group-hover:text-white/50 transition-colors">Telemetry (Optional)</div>
+                                                    <div className="text-xs text-white/60 font-medium">{telemetryEnabled ? 'Enabled (diagnostics)' : 'Off by default'}</div>
                                                 </div>
-                                                <p className="text-[9px] leading-relaxed text-white/20 font-sans mt-0.5">
-                                                    We collect basic system diagnostics to optimize neural performance and future system stability. Data is stored securely and used only for internal improvements.
+                                                <p className="text-[9px] leading-relaxed text-white/30 font-sans mt-0.5">
+                                                    Optional anonymous diagnostics to improve stability. Never includes audio or transcripts.
                                                 </p>
                                             </div>
 
@@ -475,7 +487,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                                 <ShieldCheck className="w-4 h-4 text-green-500/60" />
                                                 <div className="text-left">
                                                     <div className="text-[10px] font-mono uppercase tracking-widest text-white/30">Privacy</div>
-                                                    <div className="text-xs text-white/60 font-medium">100% On-device by design</div>
+                                                    <div className="text-xs text-white/60 font-medium">Local-first &amp; free</div>
                                                 </div>
                                             </div>
                                         </div>
@@ -485,15 +497,15 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                 {currentStep === 1 && (
                                     <div className="space-y-8">
                                         <div className="space-y-3">
-                                            <h2 className="text-4xl font-heading font-light text-white tracking-tight">Biological Identity</h2>
-                                            <p className="text-white/40 leading-relaxed font-light">Confirm your professional identity to personalize your neural experience.</p>
+                                            <h2 className="text-4xl font-heading font-light text-white tracking-tight">Profile (Optional)</h2>
+                                            <p className="text-white/40 leading-relaxed font-light">Add your details to personalize your workspace, or skip straight to audio &amp; model setup.</p>
                                         </div>
 
                                         <div className="flex flex-col gap-y-6 max-w-sm mx-auto">
                                             {[
-                                                { id: 'fullName', label: 'FULL_NAME', icon: <User />, placeholder: 'Enter your full name' },
-                                                { id: 'email', label: 'NEURAL_EMAIL', icon: <Mail />, placeholder: 'Enter your professional email' },
-                                                { id: 'preferredName', label: 'NEURAL_HANDLE', icon: <Fingerprint />, placeholder: 'Enter your preferred handle' }
+                                                { id: 'fullName', label: 'FULL NAME (OPTIONAL)', icon: <User />, placeholder: 'Enter your full name' },
+                                                { id: 'email', label: 'EMAIL (OPTIONAL)', icon: <Mail />, placeholder: 'Enter your email' },
+                                                { id: 'preferredName', label: 'PREFERRED NAME (OPTIONAL)', icon: <Fingerprint />, placeholder: 'How Ghost Writer should address you' }
                                             ].map((f) => (
                                                 <div key={f.id} className="space-y-3">
                                                     <div className="flex items-center gap-2 px-1">
@@ -565,8 +577,8 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                         )}
 
                                         <div className="max-w-xs mx-auto text-center space-y-4">
-                                            <p className="text-[10px] text-white/20 leading-relaxed font-light">
-                                                We collect basic identity and performance metrics to personalize your experience and improve our neural engines. Your data is stored securely and never shared with third parties.
+                                            <p className="text-[11px] text-white/40 leading-relaxed font-light">
+                                                Optional — saved locally on your PC to personalize your workspace. You can skip this or update it anytime in Settings.
                                             </p>
                                         </div>
 
@@ -586,8 +598,8 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                 {currentStep === 2 && (
                                     <div className="h-full flex flex-col justify-center space-y-8">
                                         <div className="text-center space-y-3">
-                                            <h2 className="text-4xl font-heading font-light text-white tracking-tight">Silicon Calibration</h2>
-                                            <p className="text-white/40 leading-relaxed font-light max-w-md mx-auto">Analyzing local hardware to optimize neural engine performance.</p>
+                                            <h2 className="text-4xl font-heading font-light text-white tracking-tight">Hardware &amp; Speech</h2>
+                                            <p className="text-white/40 leading-relaxed font-light max-w-md mx-auto">Detecting local Ollama models and configuring fast offline speech-to-text.</p>
                                         </div>
 
                                         <div className="flex flex-col items-center gap-8 py-4">
@@ -661,8 +673,8 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                                             <div className="text-[11px] text-white font-medium mb-1">{systemInfo.gpu.info?.name || 'DirectX/Metal GPU'} detected</div>
                                                             <p className="text-[10px] text-white/50 leading-relaxed">
                                                                 {hasLocalOllamaModel(systemInfo.ollama)
-                                                                    ? "Local Ollama models are available. Ghost Writer will use their exact metadata to assess memory fit; larger models may still require CPU/RAM offload."
-                                                                    : "No local Ollama model is installed. You can continue with cloud providers now and add a local model later."}
+                                                                    ? "Local Ollama models are available for offline AI answers. You can also connect free-tier Gemini or Groq keys later in Settings."
+                                                                    : "No local Ollama model detected. You can use free-tier cloud keys (Gemini / Groq) in Settings, or install Ollama anytime for 100% local AI."}
                                                             </p>
                                                         </div>
 
@@ -723,9 +735,9 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                         </div>
 
                                         <div className="space-y-4">
-                                            <h2 className="text-4xl font-heading font-light text-white tracking-tight">System Online</h2>
+                                            <h2 className="text-4xl font-heading font-light text-white tracking-tight">All Set</h2>
                                             <p className="text-white/40 leading-relaxed font-light max-w-sm mx-auto leading-relaxed">
-                                                Your profile and hardware checks are complete. Ghost Writer is ready for your workspace.
+                                                Ghost Writer is ready. Start a meeting anytime or add your Resume, JD, or API keys in Settings.
                                             </p>
                                         </div>
 
@@ -736,16 +748,16 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                                     <span className="text-[9px] font-mono text-white/20">+</span>
                                                     <span className="text-[9px] font-mono text-white/60">B</span>
                                                 </div>
-                                                <span className="text-[10px] font-mono uppercase tracking-widest text-white/30">Toggle_Interface</span>
+                                                <span className="text-[10px] font-mono uppercase tracking-widest text-white/30">Toggle Overlay</span>
                                             </div>
 
                                             <div className="flex flex-col items-center gap-3 p-4 rounded-[2rem] bg-white/[0.02] border border-white/5">
                                                 <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10">
                                                     <span className="text-[9px] font-mono text-white/60">Ctrl</span>
                                                     <span className="text-[9px] font-mono text-white/20">+</span>
-                                                    <span className="text-[9px] font-mono text-white/60">H</span>
+                                                    <span className="text-[9px] font-mono text-white/60">J</span>
                                                 </div>
-                                                <span className="text-[10px] font-mono uppercase tracking-widest text-white/30">Capture_Screenshot</span>
+                                                <span className="text-[10px] font-mono uppercase tracking-widest text-white/30">Draft Answer</span>
                                             </div>
                                         </div>
                                     </div>
@@ -755,24 +767,43 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                     </div>
 
                     {/* Footer Actions */}
-                    <div className="p-12 pt-0 flex items-center justify-between">
+                    <div className="p-12 pt-0 flex items-center justify-between gap-4">
                         <button
                             onClick={() => currentStep > 0 && setCurrentStep(currentStep - 1)}
-                            className={`text-[10px] font-mono uppercase tracking-[0.3em] transition-all flex items-center gap-2 ${currentStep === 0 ? 'opacity-0 pointer-events-none' : 'text-white/20 hover:text-accent-primary'}`}
+                            className={`text-[10px] font-mono uppercase tracking-[0.3em] transition-all flex items-center gap-2 ${currentStep === 0 ? 'opacity-0 pointer-events-none' : 'text-white/40 hover:text-accent-primary'}`}
                         >
                             <span className="text-lg leading-none">←</span>
-                            <span>BACK_PROTOCOL</span>
+                            <span>Back</span>
                         </button>
-                        
-                        <button
-                            onClick={handleNext}
-                            disabled={savingProfile || installingLocalStt || otpBusy || (currentStep === 1 && (!profile.fullName.trim() || !profile.email.trim() || (emailAuthEnabled && !emailVerified))) || (currentStep === 2 && !canProceedFromDiagnosis(systemInfo))}
-                            className="group relative flex items-center justify-center gap-4 bg-accent-primary text-[#020205] px-12 h-16 rounded-2xl font-mono font-bold text-[10px] uppercase tracking-[0.3em] overflow-hidden transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-20 disabled:grayscale disabled:scale-100"
-                        >
-                            <div className="absolute inset-0 bg-white/30 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700" />
-                            <span className="relative z-10">{savingProfile ? 'SYNCING...' : currentStep === steps.length - 1 ? 'INIT_SEQUENCE' : 'NEXT_PROTOCOL'}</span>
-                            <ChevronRight className="w-4 h-4 relative z-10" />
-                        </button>
+
+                        <div className="flex items-center gap-4">
+                            {currentStep === 1 && (
+                                <button
+                                    type="button"
+                                    onClick={handleSkipProfile}
+                                    disabled={savingProfile || otpBusy}
+                                    className="text-xs font-medium text-white/50 hover:text-white transition-colors px-4 py-2"
+                                >
+                                    Skip for now
+                                </button>
+                            )}
+
+                            <button
+                                onClick={handleNext}
+                                disabled={
+                                    savingProfile
+                                    || installingLocalStt
+                                    || otpBusy
+                                    || (currentStep === 1 && Boolean(profile.fullName.trim() || profile.email.trim()) && (!profile.fullName.trim() || !profile.email.trim() || (emailAuthEnabled && !emailVerified)))
+                                    || (currentStep === 2 && !canProceedFromDiagnosis(systemInfo))
+                                }
+                                className="group relative flex items-center justify-center gap-4 bg-accent-primary text-[#020205] px-12 h-16 rounded-2xl font-mono font-bold text-[10px] uppercase tracking-[0.3em] overflow-hidden transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-20 disabled:grayscale disabled:scale-100"
+                            >
+                                <div className="absolute inset-0 bg-white/30 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700" />
+                                <span className="relative z-10">{savingProfile ? 'Saving...' : currentStep === steps.length - 1 ? 'Finish Setup' : 'Continue'}</span>
+                                <ChevronRight className="w-4 h-4 relative z-10" />
+                            </button>
+                        </div>
                     </div>
                 </div>
             </motion.div>
