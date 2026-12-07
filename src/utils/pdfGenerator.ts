@@ -1,4 +1,6 @@
 import jsPDF from 'jspdf';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('pdfGenerator');
 
 interface Meeting {
     id: string;
@@ -172,7 +174,7 @@ export const generateMeetingPDF = async (meeting: Meeting) => {
                 doc.addImage(preview, imageFormat, margin, y, imageWidth, imageHeight, undefined, 'FAST');
                 y += imageHeight + 6;
             } catch (error) {
-                console.error('Failed to add screenshot to PDF:', error);
+                log.error('Failed to add screenshot to PDF:', error);
                 addText(`Screenshot ${i + 1}: export failed`, 9, false, '#666666');
             }
         }

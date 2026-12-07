@@ -11,6 +11,8 @@ import { APP_VERSION } from '../lib/appVersion';
 import { usePlatform } from '../hooks/usePlatform';
 import type { MeetingStartMetadata } from '../../shared/meetingTypes';
 import type { CalendarEventSummary } from '../../shared/ipcTypes';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('Launcher');
 
 interface Meeting {
     id: string;
@@ -92,7 +94,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
 
     const fetchMeetings = () => {
         if (window.electronAPI && window.electronAPI.getRecentMeetings) {
-            window.electronAPI.getRecentMeetings().then(setMeetings).catch(err => console.error("Failed to fetch meetings:", err));
+            window.electronAPI.getRecentMeetings().then(setMeetings).catch(err => log.error("Failed to fetch meetings:", err));
         }
     };
 
@@ -110,7 +112,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                 setShowNotification(false);
             }, 3000);
         } catch (e) {
-            console.error("Refresh failed in handleRefresh:", e);
+            log.error("Refresh failed in handleRefresh:", e);
         } finally {
             // Ensure distinct feedback provided (min 500ms spin)
             setTimeout(() => setIsRefreshing(false), 500);
@@ -122,7 +124,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
         if (window.electronAPI && window.electronAPI.invoke) {
             window.electronAPI.invoke('seed-demo')
                 .then(() => fetchMeetings())
-                .catch(err => console.error("Failed to seed demo:", err));
+                .catch(err => log.error("Failed to seed demo:", err));
         } else {
             fetchMeetings();
         }
@@ -159,7 +161,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
 
         // Listen for background updates (e.g. after meeting processing finishes)
         const removeMeetingsListener = window.electronAPI.onMeetingsUpdated(() => {
-            console.log("Received meetings-updated event");
+            log.info("Received meetings-updated event");
             fetchMeetings();
         });
 
@@ -168,7 +170,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
 
         // Listen for screenshots
         const removeScreenshotListener = window.electronAPI.onScreenshotTaken((data) => {
-            console.log('[Launcher] Screenshot captured:', data.path);
+            log.info('Screenshot captured:', data.path);
             setNotificationConfig({
                 title: 'Image Attached',
                 sub: 'Ready for Global Intelligence'
@@ -269,26 +271,26 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
 
     const handleOpenMeeting = async (meeting: Meeting) => {
         setForwardMeeting(null); // Clear forward history on new navigation
-        console.log("[Launcher] Opening meeting:", meeting.id);
+        log.info("Opening meeting:", meeting.id);
         analytics.trackCommandExecuted('open_meeting_details');
 
         // Fetch full meeting details including transcript and usage
         if (window.electronAPI && window.electronAPI.getMeetingDetails) {
             try {
-                console.log("[Launcher] Fetching full meeting details...");
+                log.info("Fetching full meeting details...");
                 const fullMeeting = await window.electronAPI.getMeetingDetails(meeting.id);
-                console.log("[Launcher] Got meeting details:", fullMeeting);
-                console.log("[Launcher] Transcript count:", fullMeeting?.transcript?.length);
-                console.log("[Launcher] Usage count:", fullMeeting?.usage?.length);
+                log.info("Got meeting details:", fullMeeting);
+                log.info("Transcript count:", fullMeeting?.transcript?.length);
+                log.info("Usage count:", fullMeeting?.usage?.length);
                 if (fullMeeting) {
                     setSelectedMeeting(fullMeeting);
                     return;
                 }
             } catch (err) {
-                console.error("[Launcher] Failed to fetch meeting details:", err);
+                log.error("Failed to fetch meeting details:", err);
             }
         } else {
-            console.warn("[Launcher] getMeetingDetails not available on electronAPI");
+            log.warn("getMeetingDetails not available on electronAPI");
         }
         // Fallback to list-view data if fetch fails
         setSelectedMeeting(meeting);
@@ -749,7 +751,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                                                                                      await generateMeetingPDF(m);
                                                                                                  }
                                                                                              } catch (e) {
-                                                                                                 console.error("Failed to fetch details for PDF", e);
+                                                                                                 log.error("Failed to fetch details for PDF", e);
                                                                                                  await generateMeetingPDF(m);
                                                                                              }
                                                                                          } else {

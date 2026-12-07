@@ -4,6 +4,8 @@ import fs from 'fs';
 import https from 'https';
 import { exec } from 'child_process';
 import util from 'util';
+import { logger } from '../utils/logger';
+const log = logger.createChild('AIRuntimeManager');
 
 const execPromise = util.promisify(exec);
 
@@ -77,7 +79,7 @@ export class AIRuntimeManager {
 
             window.webContents.send('ai-download-complete', { success: true });
         } catch (error) {
-            console.error('[AIRuntimeManager] Installation failed:', error);
+            log.error('Installation failed:', error);
             window.webContents.send('ai-download-complete', { success: false, error: (error as Error).message });
 
             // Cleanup failed attempt

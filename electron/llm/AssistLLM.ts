@@ -7,6 +7,8 @@ import { LLMHelper } from "../LLMHelper";
 import { buildPromptForMode } from "./promptRegistry";
 import { ContextDocumentManager } from "../services/ContextDocumentManager";
 import { CredentialsManager } from "../services/CredentialsManager";
+import { logger } from '../utils/logger';
+const log = logger.createChild('AssistLLM');
 
 export class AssistLLM {
     private llmHelper: LLMHelper;
@@ -56,7 +58,7 @@ export class AssistLLM {
             });
 
         } catch (error) {
-            console.error("[AssistLLM] Generation failed:", error);
+            log.error("Generation failed:", error);
             return "";
         }
     }

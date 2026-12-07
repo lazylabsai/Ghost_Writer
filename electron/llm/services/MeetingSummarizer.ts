@@ -1,5 +1,7 @@
 import { LLMHelper } from '../../LLMHelper';
 import { TranscriptSegment } from '../../IntelligenceManager';
+import { logger } from '../../utils/logger';
+const log = logger.createChild('MeetingSummarizer');
 
 export interface MeetingSummary {
     context: string;
@@ -51,7 +53,7 @@ export class MeetingSummarizer {
             return this.normalizeSummary(JSON.parse(cleaned));
             
         } catch (error) {
-            console.error("[MeetingSummarizer] Error summarizing meeting:", error);
+            log.error("Error summarizing meeting:", error);
             return null;
         }
     }
@@ -72,7 +74,7 @@ export class MeetingSummarizer {
             });
             return responseText.replace(/["*]/g, '').trim();
         } catch (error) {
-            console.error("[MeetingSummarizer] Title generation failed:", error);
+            log.error("Title generation failed:", error);
             return null;
         }
     }

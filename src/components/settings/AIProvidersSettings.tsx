@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Edit2, AlertCircle, CheckCircle, Save, ChevronDown, Check, RefreshCw, Zap } from 'lucide-react';
 import { validateCurl } from '../../lib/curl-validator';
 import { ConnectionDebugDetails, type ConnectionTestResult } from '../ui/ConnectionDebugDetails';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('AIProvidersSettings');
 
 interface CustomProvider {
     id: string;
@@ -76,7 +78,7 @@ export const AIProvidersSettings: React.FC = () => {
                 checkOllama();
 
             } catch (e) {
-                console.error("Failed to load settings:", e);
+                log.error("Failed to load settings:", e);
             }
         };
         loadCredentials();
@@ -97,7 +99,7 @@ export const AIProvidersSettings: React.FC = () => {
                 }
             }
         } catch (e) {
-            console.warn("Ollama check failed:", e);
+            log.warn("Ollama check failed:", e);
             if (isInitial && !ollamaRestarted) {
                 handleFixOllama();
             } else {
@@ -118,7 +120,7 @@ export const AIProvidersSettings: React.FC = () => {
                 setOllamaStatus('not-found');
             }
         } catch (e) {
-            console.error("Fix failed", e);
+            log.error("Fix failed", e);
             setOllamaStatus('not-found');
         }
     };
@@ -146,7 +148,7 @@ export const AIProvidersSettings: React.FC = () => {
                 setTimeout(() => setSavedStatus(prev => ({ ...prev, [provider]: false })), 2000);
             }
         } catch (e) {
-            console.error(`Failed to save ${provider} key:`, e);
+            log.error(`Failed to save ${provider} key:`, e);
         } finally {
             setSavingStatus(prev => ({ ...prev, [provider]: false }));
         }
@@ -170,7 +172,7 @@ export const AIProvidersSettings: React.FC = () => {
                 setHasStoredKey(prev => ({ ...prev, [provider]: false }));
             }
         } catch (e) {
-            console.error(`Failed to delete ${provider} key:`, e);
+            log.error(`Failed to delete ${provider} key:`, e);
         }
     };
 
@@ -254,7 +256,7 @@ export const AIProvidersSettings: React.FC = () => {
                 setCustomProviders(updated);
             }
         } catch (e) {
-            console.error("Failed to delete provider:", e);
+            log.error("Failed to delete provider:", e);
         }
     };
 

@@ -130,8 +130,8 @@ export class CredentialsManager {
      * Must be called after app.whenReady()
      */
     public init(): void {
-        console.log(`[CredentialsManager] Data path: ${app.getPath('userData')}`);
-        console.log(`[CredentialsManager] Loading from: ${getCredentialsPath()}`);
+        log.info(`Data path: ${app.getPath('userData')}`);
+        log.info(`Loading from: ${getCredentialsPath()}`);
         this.loadCredentials();
         if ((this.credentials.sttProvider as string | undefined) === 'google') {
             this.credentials.sttProvider = 'deepgram';
@@ -372,73 +372,73 @@ export class CredentialsManager {
     public setGeminiApiKey(key: string): void {
         this.credentials.geminiApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] Gemini API Key updated');
+        log.info('Gemini API Key updated');
     }
 
     public setGroqApiKey(key: string): void {
         this.credentials.groqApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] Groq API Key updated');
+        log.info('Groq API Key updated');
     }
 
     public setOpenaiApiKey(key: string): void {
         this.credentials.openaiApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] OpenAI API Key updated');
+        log.info('OpenAI API Key updated');
     }
 
     public setClaudeApiKey(key: string): void {
         this.credentials.claudeApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] Claude API Key updated');
+        log.info('Claude API Key updated');
     }
 
     public setNvidiaApiKey(key: string): void {
         this.credentials.nvidiaApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] NVIDIA API Key updated');
+        log.info('NVIDIA API Key updated');
     }
 
     public setDeepseekApiKey(key: string): void {
         this.credentials.deepseekApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] DeepSeek API Key updated');
+        log.info('DeepSeek API Key updated');
     }
 
     public setOllamaModel(model: string): void {
         this.credentials.ollamaModel = model;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Ollama model set to: ${model}`);
+        log.info(`Ollama model set to: ${model}`);
     }
 
     public setModelPreference(modelId: string): void {
         this.credentials.modelPreference = modelId;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Model preference set to: ${modelId}`);
+        log.info(`Model preference set to: ${modelId}`);
     }
 
     public setOpenrouterApiKey(key: string): void {
         this.credentials.openrouterApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] OpenRouter API Key updated');
+        log.info('OpenRouter API Key updated');
     }
 
     public setRemoteDisplayPin(pin: string): void {
         this.credentials.remoteDisplayPin = pin;
         this.saveCredentials();
-        console.log('[CredentialsManager] Remote Display PIN updated');
+        log.info('Remote Display PIN updated');
     }
 
     public setRemoteDisplayPort(port: number): void {
         this.credentials.remoteDisplayPort = port;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Remote Display Port updated to: ${port}`);
+        log.info(`Remote Display Port updated to: ${port}`);
     }
 
     public setRemoteDisplayEnabled(enabled: boolean): void {
         this.credentials.remoteDisplayEnabled = enabled;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Remote Display enabled set to: ${enabled}`);
+        log.info(`Remote Display enabled set to: ${enabled}`);
     }
 
     public setMeetingAudioMode(mode: MeetingAudioMode): void {
@@ -470,119 +470,119 @@ export class CredentialsManager {
     public setResumePath(filePath: string): void {
         this.credentials.resumePath = filePath;
         this.saveCredentials();
-        console.log('[CredentialsManager] Resume path updated');
+        log.info('Resume path updated');
     }
 
     public setJobDescriptionText(text: string): void {
         this.credentials.jobDescriptionText = text;
         this.saveCredentials();
-        console.log('[CredentialsManager] Job Description updated');
+        log.info('Job Description updated');
     }
 
     public setInterviewPrompt(prompt: string): void {
         this.updatePromptSetting('whatToAnswer', { fullOverride: prompt.trim() });
-        console.log('[CredentialsManager] Interview Prompt updated');
+        log.info('Interview Prompt updated');
     }
 
     public setMeetingPrompt(prompt: string): void {
         this.updatePromptSetting('answer', { fullOverride: prompt.trim() });
-        console.log('[CredentialsManager] Meeting Prompt updated');
+        log.info('Meeting Prompt updated');
     }
 
     public setIsMeetingMode(isMeeting: boolean): void {
         this.credentials.isMeetingMode = isMeeting;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Meeting Mode set to: ${isMeeting}`);
+        log.info(`Meeting Mode set to: ${isMeeting}`);
     }
 
     public setTelemetryEnabled(enabled: boolean): void {
         this.credentials.telemetryEnabled = enabled;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Telemetry enabled set to: ${enabled}`);
+        log.info(`Telemetry enabled set to: ${enabled}`);
     }
 
     public clearResume(): void {
         this.credentials.resumePath = undefined;
         this.saveCredentials();
-        console.log('[CredentialsManager] Resume cleared');
+        log.info('Resume cleared');
     }
 
     public clearJobDescription(): void {
         this.credentials.jobDescriptionText = undefined;
         this.saveCredentials();
-        console.log('[CredentialsManager] Job Description cleared');
+        log.info('Job Description cleared');
     }
 
     public setGoogleServiceAccountPath(filePath: string): void {
         this.credentials.googleServiceAccountPath = filePath;
         this.saveCredentials();
-        console.log('[CredentialsManager] Google Service Account path updated');
+        log.info('Google Service Account path updated');
     }
 
     public setSttProvider(provider: SttProvider): void {
         this.credentials.sttProvider = provider;
         this.saveCredentials();
-        console.log(`[CredentialsManager] STT Provider set to: ${provider}`);
+        log.info(`STT Provider set to: ${provider}`);
     }
 
     public setDeepgramApiKey(key: string): void {
         this.credentials.deepgramApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] Deepgram API Key updated');
+        log.info('Deepgram API Key updated');
     }
 
     public setGroqSttApiKey(key: string): void {
         this.credentials.groqSttApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] Groq STT API Key updated');
+        log.info('Groq STT API Key updated');
     }
 
     public setOpenAiSttApiKey(key: string): void {
         this.credentials.openAiSttApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] OpenAI STT API Key updated');
+        log.info('OpenAI STT API Key updated');
     }
 
     public setGroqSttModel(model: string): void {
         this.credentials.groqSttModel = model;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Groq STT Model set to: ${model}`);
+        log.info(`Groq STT Model set to: ${model}`);
     }
 
     public setElevenLabsApiKey(key: string): void {
         this.credentials.elevenLabsApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] ElevenLabs API Key updated');
+        log.info('ElevenLabs API Key updated');
     }
 
     public setAzureApiKey(key: string): void {
         this.credentials.azureApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] Azure API Key updated');
+        log.info('Azure API Key updated');
     }
 
     public setAzureRegion(region: string): void {
         this.credentials.azureRegion = region;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Azure Region set to: ${region}`);
+        log.info(`Azure Region set to: ${region}`);
     }
 
     public setIbmWatsonApiKey(key: string): void {
         this.credentials.ibmWatsonApiKey = key;
         this.saveCredentials();
-        console.log('[CredentialsManager] IBM Watson API Key updated');
+        log.info('IBM Watson API Key updated');
     }
 
     public setIbmWatsonRegion(region: string): void {
         this.credentials.ibmWatsonRegion = region;
         this.saveCredentials();
-        console.log(`[CredentialsManager] IBM Watson Region set to: ${region}`);
+        log.info(`IBM Watson Region set to: ${region}`);
     }
 
     public setAirGapMode(enabled: boolean): void {
         this.credentials.airGapMode = enabled;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Full Privacy Mode set to: ${enabled} (STT: ${this.credentials.sttProvider})`);
+        log.info(`Full Privacy Mode set to: ${enabled} (STT: ${this.credentials.sttProvider})`);
 
         const { BrowserWindow } = require('electron') as { BrowserWindow: typeof import('electron').BrowserWindow };
         BrowserWindow.getAllWindows().forEach((win) => {
@@ -615,7 +615,7 @@ export class CredentialsManager {
             ...current,
             undetectableMode: enabled,
         });
-        console.log(`[CredentialsManager] Undetectable mode set to: ${enabled}`);
+        log.info(`Undetectable mode set to: ${enabled}`);
     }
 
     public readAppSettingsSnapshot(): AppSettings {
@@ -658,7 +658,7 @@ export class CredentialsManager {
     public setDisguiseMode(mode: string): void {
         this.credentials.disguiseMode = mode;
         this.saveCredentials();
-        console.log(`[CredentialsManager] Disguise mode set to: ${mode}`);
+        log.info(`Disguise mode set to: ${mode}`);
     }
 
     // License setters
@@ -670,7 +670,7 @@ export class CredentialsManager {
     public setLicenseStatus(status: 'beta' | 'trial' | 'paid' | 'expired'): void {
         this.credentials.licenseStatus = status;
         this.saveCredentials();
-        console.log(`[CredentialsManager] License status set to: ${status}`);
+        log.info(`License status set to: ${status}`);
     }
 
     public setBetaRegisteredAt(date: string): void {
@@ -753,14 +753,14 @@ export class CredentialsManager {
             this.credentials.customProviders.push(provider);
         }
         this.saveCredentials();
-        console.log(`[CredentialsManager] Custom Provider '${provider.name}' saved`);
+        log.info(`Custom Provider '${provider.name}' saved`);
     }
 
     public deleteCustomProvider(id: string): void {
         if (!this.credentials.customProviders) return;
         this.credentials.customProviders = this.credentials.customProviders.filter(p => p.id !== id);
         this.saveCredentials();
-        console.log(`[CredentialsManager] Custom Provider '${id}' deleted`);
+        log.info(`Custom Provider '${id}' deleted`);
     }
 
     public clearAll(): void {
@@ -772,7 +772,7 @@ export class CredentialsManager {
         if (fs.existsSync(credentialsPath + '.json')) {
             fs.unlinkSync(credentialsPath + '.json');
         }
-        console.log('[CredentialsManager] All credentials cleared');
+        log.info('All credentials cleared');
     }
 
     private saveCredentials(): void {
@@ -806,8 +806,8 @@ export class CredentialsManager {
                 const decrypted = safeStorage.decryptString(encrypted);
                 this.credentials = JSON.parse(decrypted);
                 this.migrateCredentials();
-                console.log(`[CredentialsManager] Model preference loaded: ${this.credentials.modelPreference || 'none'}`);
-                console.log(`[CredentialsManager] Ollama model loaded: ${this.credentials.ollamaModel || 'none'}`);
+                log.info(`Model preference loaded: ${this.credentials.modelPreference || 'none'}`);
+                log.info(`Ollama model loaded: ${this.credentials.ollamaModel || 'none'}`);
                 log.info('Loaded encrypted credentials');
                 return;
             }
@@ -883,9 +883,9 @@ export class CredentialsManager {
         if (migratedAny) {
             try {
                 this.saveCredentials();
-                console.log('[CredentialsManager] Successfully migrated legacy Chintu branding in prompt overrides to LaZy Labs and saved');
+                log.info('Successfully migrated legacy Chintu branding in prompt overrides to LaZy Labs and saved');
             } catch (err) {
-                console.error('[CredentialsManager] Failed to auto-save migrated credentials:', err);
+                log.error('Failed to auto-save migrated credentials:', err);
             }
         }
 
@@ -896,7 +896,7 @@ export class CredentialsManager {
             let clearedAny = false;
             for (const mode of interviewModes) {
                 if (promptSettings[mode]?.fullOverride?.trim()) {
-                    console.log(`[CredentialsManager] Clearing stale fullOverride for "${mode}" to use updated default prompt`);
+                    log.info(`Clearing stale fullOverride for "${mode}" to use updated default prompt`);
                     promptSettings[mode].fullOverride = '';
                     clearedAny = true;
                 }
@@ -906,9 +906,9 @@ export class CredentialsManager {
             if (clearedAny) {
                 try {
                     this.saveCredentials();
-                    console.log('[CredentialsManager] V2 migration: cleared stale prompt overrides and saved');
+                    log.info('V2 migration: cleared stale prompt overrides and saved');
                 } catch (err) {
-                    console.error('[CredentialsManager] Failed to save V2 migration:', err);
+                    log.error('Failed to save V2 migration:', err);
                 }
             }
         }

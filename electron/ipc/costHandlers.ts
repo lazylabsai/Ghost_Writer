@@ -2,6 +2,8 @@ import { ipcMain } from 'electron';
 import { CostTracker } from '../utils/costTracker';
 import { AppState } from '../main';
 import { getErrorMessage } from '../../shared/errorUtils';
+import { logger } from '../utils/logger';
+const log = logger.createChild('costHandlers');
 
 export function registerCostHandlers(_appState: AppState): void {
     ipcMain.handle('get-usage-stats', async (_, days?: number) => {
@@ -10,7 +12,7 @@ export function registerCostHandlers(_appState: AppState): void {
             const stats = await costTracker.getUsageStats(days || 30);
             return { success: true, stats };
         } catch (error: unknown) {
-            console.error('Error getting usage stats:', error);
+            log.error('Error getting usage stats:', error);
             return { success: false, error: getErrorMessage(error) };
         }
     });
@@ -21,7 +23,7 @@ export function registerCostHandlers(_appState: AppState): void {
             const cost = await costTracker.getSessionCost(sessionId);
             return { success: true, cost };
         } catch (error: unknown) {
-            console.error('Error getting session cost:', error);
+            log.error('Error getting session cost:', error);
             return { success: false, error: getErrorMessage(error) };
         }
     });
@@ -32,7 +34,7 @@ export function registerCostHandlers(_appState: AppState): void {
             const formatted = costTracker.formatCost(cost, currency);
             return { success: true, formatted };
         } catch (error: unknown) {
-            console.error('Error formatting cost:', error);
+            log.error('Error formatting cost:', error);
             return { success: false, error: getErrorMessage(error) };
         }
     });

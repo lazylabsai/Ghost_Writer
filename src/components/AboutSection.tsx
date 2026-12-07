@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Cpu, Github, Heart, Mail, Shield, Star, User, Briefcase, Building2, AtSign, Edit2, Check, X, Loader2 } from 'lucide-react';
 import evinProfile from './icon.ico';
 import { APP_VERSION } from '../lib/appVersion';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('AboutSection');
 
 interface UserProfile {
     fullName: string;
@@ -87,11 +89,11 @@ export const AboutSection: React.FC = () => {
                 setTimeout(() => setSaveSuccess(false), 3000);
             } else {
                 setSaveError(result.error || 'Failed to save profile.');
-                console.error('Failed to save profile:', result.error);
+                log.error('Failed to save profile:', result.error);
             }
         } catch (error) {
             setSaveError('Failed to save profile.');
-            console.error('Error saving profile:', error);
+            log.error('Error saving profile:', error);
         } finally {
             setIsSaving(false);
         }

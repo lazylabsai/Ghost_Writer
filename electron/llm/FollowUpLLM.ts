@@ -2,6 +2,8 @@ import { LLMHelper } from "../LLMHelper";
 import { buildPromptForMode } from "./promptRegistry";
 import { ContextDocumentManager } from "../services/ContextDocumentManager";
 import { CredentialsManager } from "../services/CredentialsManager";
+import { logger } from '../utils/logger';
+const log = logger.createChild('FollowUpLLM');
 
 export class FollowUpLLM {
     private llmHelper: LLMHelper;
@@ -24,7 +26,7 @@ export class FollowUpLLM {
             for await (const chunk of stream) full += chunk;
             return full;
         } catch (e) {
-            console.error("[FollowUpLLM] Failed:", e);
+            log.error("Failed:", e);
             return "";
         }
     }
@@ -40,7 +42,7 @@ export class FollowUpLLM {
                 systemPrompt: prompt
             });
         } catch (e) {
-            console.error("[FollowUpLLM] Stream Failed:", e);
+            log.error("Stream Failed:", e);
         }
     }
 

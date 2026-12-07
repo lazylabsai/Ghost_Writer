@@ -6,6 +6,8 @@ import { IntentResult } from "../IntentClassifier";
 import { ContextDocumentManager } from "../../services/ContextDocumentManager";
 import { CostTracker } from "../../utils/costTracker";
 import { sanitizeTranscriptBlock, sanitizeUserContent } from "../promptSanitizer";
+import { logger } from '../../utils/logger';
+const log = logger.createChild('MeetingCopilot');
 
 export class MeetingCopilot {
     private llmHelper: LLMHelper;
@@ -82,12 +84,12 @@ export class MeetingCopilot {
             const provider = this.llmHelper.getCurrentProvider();
             if (currentModel && provider) {
                 costTracker.trackUsage(provider, currentModel, inputTokens, outputTokens).catch(err => {
-                    console.error("Failed to track cost:", err);
+                    log.error("Failed to track cost:", err);
                 });
             }
 
         } catch (error) {
-            console.error("[MeetingCopilot] Stream failed:", error);
+            log.error("Stream failed:", error);
             throw error;
         }
     }
@@ -122,7 +124,7 @@ export class MeetingCopilot {
             return fullResponse.trim();
 
         } catch (error) {
-            console.error("[MeetingCopilot] Manual generation failed:", error);
+            log.error("Manual generation failed:", error);
             throw error;
         }
     }

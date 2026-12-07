@@ -12,6 +12,8 @@ import { reconcileOnboardingFlag, shouldShowSetupWizard } from "./lib/onboarding
 import { WebAudioFallback } from "./lib/audio/WebAudioFallback"
 import type { MeetingAudioMode, MeetingStartMetadata } from "../shared/meetingTypes"
 import { migrateLegacyRendererSettings } from "./lib/appSettingsClient"
+import { createRendererLogger } from './lib/logger';
+const log = createRendererLogger('App');
 
 const queryClient = new QueryClient()
 const GhostWriterInterface = lazy(() => import("./components/GhostWriterInterface"))
@@ -40,7 +42,7 @@ const App: React.FC = () => {
 
   useEffect(() => {
     migrateLegacyRendererSettings(localStorage).catch((error) => {
-      console.error('[App] Failed to migrate legacy renderer preferences:', error);
+      log.error('Failed to migrate legacy renderer preferences:', error);
     });
   }, []);
 
@@ -61,7 +63,7 @@ const App: React.FC = () => {
           setTelemetryEnabled(!!settings.enabled);
         }
       } catch (error) {
-        console.error('[App] Failed to load telemetry settings:', error);
+        log.error('Failed to load telemetry settings:', error);
       }
     };
 
@@ -136,7 +138,7 @@ const App: React.FC = () => {
           await fallback.startMicCapture(inputDeviceId, inputDeviceName);
         }
       } catch (error) {
-        console.error('[App] Web Audio fallback failed:', error);
+        log.error('Web Audio fallback failed:', error);
       }
     });
     const unsubscribeStop = window.electronAPI.onStopAudioCaptureFallback?.(() => fallback.stop());
@@ -168,7 +170,7 @@ const App: React.FC = () => {
         setIsServiceActive(state?.isServiceActive ?? true);
         setMaintenanceMessage(state?.maintenanceMessage || '');
       } catch (err) {
-        console.error('[App] Status check failed:', err);
+        log.error('Status check failed:', err);
       }
     };
     if (!showStartup) {
@@ -183,7 +185,7 @@ const App: React.FC = () => {
       setIsServiceActive(state?.isServiceActive ?? true);
       setMaintenanceMessage(state?.maintenanceMessage || '');
     } catch (err) {
-      console.error('[App] onboarding status sync failed:', err);
+      log.error('onboarding status sync failed:', err);
     }
   };
 
@@ -201,7 +203,7 @@ const App: React.FC = () => {
             return;
           }
         } catch (error) {
-          console.error('[App] Failed to load user profile for onboarding check:', error);
+          log.error('Failed to load user profile for onboarding check:', error);
           setShowSetupWizard(true);
         }
       };
@@ -287,12 +289,12 @@ const App: React.FC = () => {
         // Let's explicitly request mode change.
         await window.electronAPI.setWindowMode('overlay');
       } else {
-        console.error("Failed to start meeting:", result.error);
+        log.error("Failed to start meeting:", result.error);
         setMeetingStartError(result.error || 'Meeting preflight failed.');
         setShowMeetingStart(true);
       }
     } catch (err) {
-      console.error("Failed to start meeting:", err);
+      log.error("Failed to start meeting:", err);
       setMeetingStartError(err instanceof Error ? err.message : String(err));
       setShowMeetingStart(true);
     }
@@ -320,21 +322,21 @@ const App: React.FC = () => {
   };
 
   const handleEndMeeting = async () => {
-    console.log("[App.tsx] handleEndMeeting triggered");
+    log.info("[App.tsx] handleEndMeeting triggered");
     analytics.trackMeetingEnded();
     try {
       await window.electronAPI.endMeeting();
-      console.log("[App.tsx] endMeeting IPC completed");
+      log.info("[App.tsx] endMeeting IPC completed");
       // Switch back to Native Launcher Mode
       await window.electronAPI.setWindowMode('launcher');
     } catch (err) {
-      console.error("Failed to end meeting:", err);
+      log.error("Failed to end meeting:", err);
       window.electronAPI.setWindowMode('launcher');
     }
   };
 
   const handleRefreshApp = async () => {
-    console.log('[App] 🔄 Manual refresh triggered');
+    log.info('🔄 Manual refresh triggered');
     try {
       const state = await window.electronAPI.invoke<import('../shared/ipcTypes').LicenseStatusState>('get-license-status');
       setIsServiceActive(state?.isServiceActive ?? true);
@@ -345,7 +347,7 @@ const App: React.FC = () => {
         await window.electronAPI.calendarRefresh();
       }
     } catch (err) {
-      console.error('[App] Refresh failed:', err);
+      log.error('Refresh failed:', err);
     }
   };
 

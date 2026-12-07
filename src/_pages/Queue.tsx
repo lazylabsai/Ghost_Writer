@@ -14,6 +14,8 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('Queue');
 
 interface QueueProps {
   setView: React.Dispatch<React.SetStateAction<"queue" | "solutions" | "debug">>
@@ -49,7 +51,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
         const existing = await window.electronAPI.getScreenshots()
         return existing
       } catch (error) {
-        console.error("Error loading screenshots:", error)
+        log.error("Error loading screenshots:", error)
         showToast("Error", "Failed to load existing screenshots", "error")
         return []
       }
@@ -144,7 +146,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
         const config = await window.electronAPI.getCurrentLlmConfig();
         if (config && config.model) setCurrentModel(config.model);
       } catch (error) {
-        console.error('Error loading current model config:', error);
+        log.error('Error loading current model config:', error);
       }
     };
     loadCurrentModel();
@@ -181,7 +183,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
           "error"
         )
         setView("queue")
-        console.error("Processing error:", error)
+        log.error("Processing error:", error)
       }),
       window.electronAPI.onProcessingNoScreenshots(() => {
         showToast(
@@ -242,7 +244,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
   const handleModelChange = (modelId: string) => {
     setCurrentModel(modelId)
-    window.electronAPI.invoke('set-model', modelId).catch(console.error);
+    window.electronAPI.invoke('set-model', modelId).catch((err: unknown) => log.error('Failed to switch model:', err));
     setChatMessages((msgs) => [...msgs, {
       role: "gemini",
       text: `🔄 Switched to ${modelId}. Ready for your questions!`

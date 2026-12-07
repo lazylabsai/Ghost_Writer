@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Check, Cloud, Terminal, Monitor, Server, Plus, RefreshCw, AlertCircle } from 'lucide-react';
 import type { OllamaModelCatalogEntry, OpenRouterModelEntry, StoredCredentialsSummary } from '../../../shared/ipcTypes';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('ModelSelector');
 
 interface ModelSelectorProps {
     currentModel: string;
@@ -31,7 +33,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
         const unsubs: (() => void)[] = [];
 
         unsubs.push(window.electronAPI.on<[ { model: string; status: 'loading' | 'ready' | 'error' } ]>('model-status', (info) => {
-            console.log('[ModelSelector] Status update:', info);
+            log.info('Status update:', info);
             setLoadingStatus(info);
 
             // Clear status after 3 seconds if ready
@@ -43,7 +45,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
         }));
 
         unsubs.push(window.electronAPI.on<[ { model: string; provider: string } ]>('active-model', (info) => {
-            console.log('[ModelSelector] Active model:', info);
+            log.info('Active model:', info);
             setActiveUsage(info);
             // Show for 5 seconds when an answer starts
             setTimeout(() => {
@@ -89,7 +91,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
                     }
                 }
             } catch (e) {
-                console.error("Failed to load models or credentials:", e);
+                log.error("Failed to load models or credentials:", e);
             }
         };
         loadData();

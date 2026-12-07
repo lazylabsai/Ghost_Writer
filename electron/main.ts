@@ -69,7 +69,7 @@ normalizeUserDataPath();
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
-  console.log("[Main] Another instance is already running. Signals sent to focus it. Exiting.");
+  logger.createChild('Main').info("Another instance is already running. Signals sent to focus it. Exiting.");
   app.quit();
 } else {
   app.on('second-instance', () => {
@@ -157,6 +157,7 @@ import type {
   SpeakerRole,
   TranscriptEvent,
 } from "../shared/meetingTypes"
+const log = logger.createChild('Main');
 
 let pendingMeetingStartMetadata: MeetingStartMetadata | null = null;
 
@@ -240,7 +241,7 @@ export class AppState {
     // Native Detection
     this.isNativeAudioAvailable = SystemAudioCapture.isAvailable() && MicrophoneCapture.isAvailable();
     if (!this.isNativeAudioAvailable) {
-      console.warn('[AppState] Native Audio Module not available. Web Audio Fallback enabled.');
+      log.warn('[AppState] Native Audio Module not available. Web Audio Fallback enabled.');
     }
 
     // Initialize RAG
@@ -285,19 +286,19 @@ export class AppState {
       if (sqliteDb) {
         this.ragManager = new RAGManager({ db: sqliteDb });
         this.ragManager.setLLMHelper(this.processingHelper.getLLMHelper());
-        console.log('[AppState] RAGManager initialized');
+        log.info('[AppState] RAGManager initialized');
         setTimeout(() => {
           this.ragManager?.processUnindexedRecentMeetings(100)
             .then(result => {
               if (result.processed > 0) {
-                console.log(`[AppState] RAG backfilled ${result.processed} recent meetings (${result.skipped} already indexed)`);
+                log.info(`[AppState] RAG backfilled ${result.processed} recent meetings (${result.skipped} already indexed)`);
               }
             })
-            .catch(error => console.error('[AppState] Failed to backfill recent meetings for RAG:', error));
+            .catch(error => log.error('[AppState] Failed to backfill recent meetings for RAG:', error));
         }, 5000);
       }
     } catch (error) {
-      console.error('[AppState] Failed to initialize RAGManager:', error);
+      log.error('[AppState] Failed to initialize RAGManager:', error);
     }
   }
 
@@ -309,24 +310,24 @@ export class AppState {
     autoUpdater.autoInstallOnAppQuit = false  // Manual install only via button
 
     autoUpdater.on("checking-for-update", () => {
-      console.log("[AutoUpdater] Checking for update...")
+      log.info("[AutoUpdater] Checking for update...")
       this.getMainWindow()?.webContents.send("update-checking")
     })
 
     autoUpdater.on("update-available", (info) => {
-      console.log("[AutoUpdater] Update available:", info.version)
+      log.info("[AutoUpdater] Update available:", info.version)
       this.updateAvailable = true
       // Notify renderer that an update is available (for optional UI signal)
       this.getMainWindow()?.webContents.send("update-available", info)
     })
 
     autoUpdater.on("update-not-available", (info) => {
-      console.log("[AutoUpdater] Update not available:", info.version)
+      log.info("[AutoUpdater] Update not available:", info.version)
       this.getMainWindow()?.webContents.send("update-not-available", info)
     })
 
     autoUpdater.on("error", (err) => {
-      console.error("[AutoUpdater] Error:", err)
+      log.error("[AutoUpdater] Error:", err)
       this.getMainWindow()?.webContents.send("update-error", err.message)
     })
 
@@ -334,38 +335,38 @@ export class AppState {
       let log_message = "Download speed: " + progressObj.bytesPerSecond
       log_message = log_message + " - Downloaded " + progressObj.percent + "%"
       log_message = log_message + " (" + progressObj.transferred + "/" + progressObj.total + ")"
-      console.log("[AutoUpdater] " + log_message)
+      log.info("[AutoUpdater] " + log_message)
       this.getMainWindow()?.webContents.send("download-progress", progressObj)
     })
 
     autoUpdater.on("update-downloaded", (info) => {
-      console.log("[AutoUpdater] Update downloaded:", info.version)
+      log.info("[AutoUpdater] Update downloaded:", info.version)
       // Notify renderer that update is ready to install
       this.getMainWindow()?.webContents.send("update-downloaded", info)
     })
 
     // Only skip the automatic check in development
     if (process.env.NODE_ENV === "development") {
-      console.log("[AutoUpdater] Skipping automatic update check in development mode")
+      log.info("[AutoUpdater] Skipping automatic update check in development mode")
       return
     }
 
     // Start checking for updates
     autoUpdater.checkForUpdatesAndNotify().catch(err => {
-      console.error("[AutoUpdater] Failed to check for updates:", err)
+      log.error("[AutoUpdater] Failed to check for updates:", err)
     })
   }
 
 
   public async quitAndInstallUpdate(): Promise<void> {
-    console.log('[AutoUpdater] quitAndInstall called - applying update...')
+    log.info('[AutoUpdater] quitAndInstall called - applying update...')
 
     // Windows: use standard quitAndInstall directly
     setImmediate(() => {
       try {
         autoUpdater.quitAndInstall(false, true)
       } catch (err) {
-        console.error('[AutoUpdater] quitAndInstall failed:', err)
+        log.error('[AutoUpdater] quitAndInstall failed:', err)
         app.exit(0)
       }
     })
@@ -535,7 +536,7 @@ export class AppState {
         if (echoCheck.isEcho) {
           this.echoSuppressedCount += 1;
           this.updateAudioHealth({ echoSuppressedCount: this.echoSuppressedCount });
-          console.log(
+          log.info(
             `[EchoGuard] Suppressed speaker bleed (${echoCheck.reason}, corr=${echoCheck.maxCorrelation.toFixed(2)}, lag=${echoCheck.bestLagMs}ms)`,
           );
           continue;
@@ -728,7 +729,7 @@ export class AppState {
       });
     });
     stt.on('error', (err: Error) => {
-      console.error(`[Main] STT (${streamRole}) Error:`, err);
+      log.error(`STT (${streamRole}) Error:`, err);
       this.updateAudioHealth({
         status: this.isMeetingActive ? 'degraded' : 'failed',
         sttStatus: 'failed',
@@ -878,7 +879,7 @@ export class AppState {
             helper.getLauncherWindow()?.webContents.send('native-audio-transcript', retractionPayload);
             helper.getOverlayWindow()?.webContents.send('native-audio-transcript', retractionPayload);
           }
-          console.log(`[EchoGuard] Retroactively retracted ${toRetract.length} echoed user segment(s).`);
+          log.info(`[EchoGuard] Retroactively retracted ${toRetract.length} echoed user segment(s).`);
         }
       }
     } else if (streamRole === 'user' && this.shouldSuppressUserEcho(segment.text, timestamp, hadActiveSystemAudio)) {
@@ -984,7 +985,7 @@ export class AppState {
       return;
     }
 
-    console.log(`[Main] Configuring ${label} STT to ${sampleRate}Hz`);
+    log.info(`Configuring ${label} STT to ${sampleRate}Hz`);
     stt.setSampleRate?.(sampleRate);
     stt.setAudioChannelCount?.(1);
   }
@@ -1011,7 +1012,7 @@ export class AppState {
     try {
       await stt.stop();
     } catch (error) {
-      console.warn('[Main] Failed to stop old STT instance:', error);
+      log.warn('Failed to stop old STT instance:', error);
     } finally {
       stt.removeAllListeners();
     }
@@ -1020,7 +1021,7 @@ export class AppState {
   private async setupSystemAudioPipeline(): Promise<void> {
 
     if (!this.isNativeAudioAvailable) {
-      console.log('[Main] Skipping native pipeline setup - Falling back to Web Audio');
+      log.info('Skipping native pipeline setup - Falling back to Web Audio');
       this.fallbackToWebAudio = true;
       // Notify renderer to start Web Audio capture
       this.getMainWindow()?.webContents.send('audio-capture-fallback', { reason: 'Native module missing' });
@@ -1053,10 +1054,10 @@ export class AppState {
           this.googleSTT?.write(chunk);
         });
         this.systemAudioCapture.on('error', (err: Error) => {
-          console.error('[Main] SystemAudioCapture Error:', err);
+          log.error('SystemAudioCapture Error:', err);
           // Mid-session production hardening: If native capture dies, trigger Web Audio fallback
           if (this.isMeetingActive && !this.fallbackToWebAudio) {
-            console.warn('[Main] Native System Capture failed mid-meeting. Attempting Web Audio fallback...');
+            log.warn('Native System Capture failed mid-meeting. Attempting Web Audio fallback...');
             this.fallbackToWebAudio = true;
             this.getMainWindow()?.webContents.send('audio-capture-fallback', { reason: 'Native capture error: ' + err.message });
           }
@@ -1070,7 +1071,7 @@ export class AppState {
           this.googleSTT_User?.write(chunk);
         });
         this.microphoneCapture.on('error', (err: Error) => {
-          console.error('[Main] MicrophoneCapture Error:', err);
+          log.error('MicrophoneCapture Error:', err);
         });
       }
 
@@ -1096,14 +1097,14 @@ export class AppState {
       const micRate = this.microphoneCapture?.getSampleRate() || 16000;
       this.syncSttAudioFormat(this.googleSTT_User, micRate, 'User');
 
-      console.log('[Main] Full Audio Pipeline (System + Mic) Initialized (Ready)');
+      log.info('Full Audio Pipeline (System + Mic) Initialized (Ready)');
 
     } catch (err) {
-      console.error('[Main] Failed to setup System Audio Pipeline:', err);
+      log.error('Failed to setup System Audio Pipeline:', err);
     }
   }
   private async reconfigureAudio(inputDeviceId?: string, outputDeviceId?: string): Promise<void> {
-    console.log(`[Main] Reconfiguring Audio: Input=${inputDeviceId}, Output=${outputDeviceId}`);
+    log.info(`Reconfiguring Audio: Input=${inputDeviceId}, Output=${outputDeviceId}`);
 
     // 1. System Audio (Output Capture)
     if (this.systemAudioCapture) {
@@ -1112,20 +1113,20 @@ export class AppState {
     }
 
     try {
-      console.log('[Main] Initializing SystemAudioCapture...');
+      log.info('Initializing SystemAudioCapture...');
       this.systemAudioCapture = new SystemAudioCapture(outputDeviceId || undefined);
       const rate = this.systemAudioCapture.getSampleRate();
-      console.log(`[Main] SystemAudioCapture rate: ${rate}Hz`);
+      log.info(`SystemAudioCapture rate: ${rate}Hz`);
       this.googleSTT?.setSampleRate(rate);
 
       this.systemAudioCapture.on('data', (chunk: Buffer) => {
         this.googleSTT?.write(chunk);
       });
       this.systemAudioCapture.on('error', (err: Error) => {
-        console.error('[Main] SystemAudioCapture Error:', err);
+        log.error('SystemAudioCapture Error:', err);
         // Auto-retry with default device if a specific device was requested
         if (outputDeviceId && outputDeviceId !== 'default') {
-          console.log('[Main] Retrying SystemAudioCapture with default device...');
+          log.info('Retrying SystemAudioCapture with default device...');
           try {
             this.systemAudioCapture?.stop();
             this.systemAudioCapture = new SystemAudioCapture();
@@ -1133,32 +1134,32 @@ export class AppState {
               this.googleSTT?.write(chunk);
             });
             this.systemAudioCapture.on('error', (err2: Error) => {
-              console.error('[Main] SystemAudioCapture (Default) Error:', err2);
+              log.error('SystemAudioCapture (Default) Error:', err2);
             });
             this.systemAudioCapture.start();
-            console.log('[Main] SystemAudioCapture restarted with default device');
+            log.info('SystemAudioCapture restarted with default device');
           } catch (retryErr) {
-            console.error('[Main] SystemAudioCapture default device retry also failed:', retryErr);
+            log.error('SystemAudioCapture default device retry also failed:', retryErr);
           }
         }
       });
-      console.log('[Main] SystemAudioCapture initialized.');
+      log.info('SystemAudioCapture initialized.');
     } catch (err) {
-      console.warn('[Main] Failed to initialize SystemAudioCapture with preferred ID. Falling back to default.', err);
+      log.warn('Failed to initialize SystemAudioCapture with preferred ID. Falling back to default.', err);
       try {
         this.systemAudioCapture = new SystemAudioCapture(); // Default
         const rate = this.systemAudioCapture.getSampleRate();
-        console.log(`[Main] SystemAudioCapture (Default) rate: ${rate}Hz`);
+        log.info(`SystemAudioCapture (Default) rate: ${rate}Hz`);
         this.googleSTT?.setSampleRate(rate);
 
         this.systemAudioCapture.on('data', (chunk: Buffer) => {
           this.googleSTT?.write(chunk);
         });
         this.systemAudioCapture.on('error', (err: Error) => {
-          console.error('[Main] SystemAudioCapture (Default) Error:', err);
+          log.error('SystemAudioCapture (Default) Error:', err);
         });
       } catch (err2) {
-        console.error('[Main] Failed to initialize SystemAudioCapture (Default):', err2);
+        log.error('Failed to initialize SystemAudioCapture (Default):', err2);
       }
     }
 
@@ -1169,41 +1170,41 @@ export class AppState {
     }
 
     try {
-      console.log('[Main] Initializing MicrophoneCapture...');
+      log.info('Initializing MicrophoneCapture...');
       this.microphoneCapture = new MicrophoneCapture(inputDeviceId || undefined);
       const rate = this.microphoneCapture.getSampleRate();
-      console.log(`[Main] MicrophoneCapture rate: ${rate}Hz`);
+      log.info(`MicrophoneCapture rate: ${rate}Hz`);
       this.googleSTT_User?.setSampleRate(rate);
 
       this.microphoneCapture.on('data', (chunk: Buffer) => {
         this.googleSTT_User?.write(chunk);
       });
       this.microphoneCapture.on('error', (err: Error) => {
-        console.error('[Main] MicrophoneCapture Error:', err);
+        log.error('MicrophoneCapture Error:', err);
         // Mid-session production hardening: If native capture dies, trigger Web Audio fallback
         if (this.isMeetingActive && !this.fallbackToWebAudio) {
-          console.warn('[Main] Native Mic Capture failed mid-meeting. Attempting Web Audio fallback...');
+          log.warn('Native Mic Capture failed mid-meeting. Attempting Web Audio fallback...');
           this.fallbackToWebAudio = true;
           this.getMainWindow()?.webContents.send('audio-capture-fallback', { reason: 'Native mic error: ' + err.message });
         }
       });
-      console.log('[Main] MicrophoneCapture initialized.');
+      log.info('MicrophoneCapture initialized.');
     } catch (err) {
-      console.warn('[Main] Failed to initialize MicrophoneCapture with preferred ID. Falling back to default.', err);
+      log.warn('Failed to initialize MicrophoneCapture with preferred ID. Falling back to default.', err);
       try {
         this.microphoneCapture = new MicrophoneCapture(); // Default
         const rate = this.microphoneCapture.getSampleRate();
-        console.log(`[Main] MicrophoneCapture (Default) rate: ${rate}Hz`);
+        log.info(`MicrophoneCapture (Default) rate: ${rate}Hz`);
         this.googleSTT_User?.setSampleRate(rate);
 
         this.microphoneCapture.on('data', (chunk: Buffer) => {
           this.googleSTT_User?.write(chunk);
         });
         this.microphoneCapture.on('error', (err: Error) => {
-          console.error('[Main] MicrophoneCapture (Default) Error:', err);
+          log.error('MicrophoneCapture (Default) Error:', err);
         });
       } catch (err2) {
-        console.error('[Main] Failed to initialize MicrophoneCapture (Default):', err2);
+        log.error('Failed to initialize MicrophoneCapture (Default):', err2);
       }
     }
   }
@@ -1222,7 +1223,7 @@ export class AppState {
   }
 
   private async reconfigureSttProviderNow(): Promise<void> {
-    console.log('[Main] Reconfiguring STT Provider...');
+    log.info('Reconfiguring STT Provider...');
 
     const nextStt = await this.createConfiguredSttPair();
     const interviewerRate = this.systemAudioCapture?.getSampleRate() || 16000;
@@ -1260,12 +1261,12 @@ export class AppState {
       this.getMainWindow()?.webContents.send('audio-capture-fallback', { reason: 'Native module missing' });
     }
 
-    console.log('[Main] STT Provider reconfigured');
+    log.info('STT Provider reconfigured');
   }
 
 
   public startAudioTest(deviceId?: string): void {
-    console.log(`[Main] Starting Audio Test on device: ${deviceId || 'default'}`);
+    log.info(`Starting Audio Test on device: ${deviceId || 'default'}`);
     this.stopAudioTest(); // Stop any existing test
 
     try {
@@ -1298,17 +1299,17 @@ export class AppState {
       });
 
       this.audioTestCapture.on('error', (err: Error) => {
-        console.error('[Main] AudioTest Error:', err);
+        log.error('AudioTest Error:', err);
       });
 
     } catch (err) {
-      console.error('[Main] Failed to start audio test:', err);
+      log.error('Failed to start audio test:', err);
     }
   }
 
   public stopAudioTest(): void {
     if (this.audioTestCapture) {
-      console.log('[Main] Stopping Audio Test');
+      log.info('Stopping Audio Test');
       this.audioTestCapture.stop();
       this.audioTestCapture = null;
     }
@@ -1422,7 +1423,7 @@ export class AppState {
       }
       this.processingHelper.getLLMHelper().prewarmSelectedModel();
     } catch (error) {
-      console.warn('[Main] Background pipeline prewarm skipped:', error);
+      log.warn('Background pipeline prewarm skipped:', error);
     }
   }
 
@@ -1688,7 +1689,7 @@ export class AppState {
 
   public async startMeeting(metadata?: MeetingStartMetadata): Promise<void> {
     if (this.isMeetingActive) {
-      console.log('[Main] Meeting is already active. Ignoring duplicate start request.');
+      log.info('Meeting is already active. Ignoring duplicate start request.');
       return;
     }
     this.meetingAudioConfig = this.resolveMeetingAudioConfiguration(metadata);
@@ -1779,10 +1780,10 @@ export class AppState {
 
   public async endMeeting(): Promise<void> {
     if (!this.isMeetingActive) {
-      console.log('[Main] Meeting is already ended or not active. Ignoring duplicate end request.');
+      log.info('Meeting is already ended or not active. Ignoring duplicate end request.');
       return;
     }
-    console.log('[Main] Ending Meeting...');
+    log.info('Ending Meeting...');
     this.isMeetingActive = false; // Block new data immediately
     this.recentInterviewerTranscripts = [];
     this.recentUserTranscripts = [];
@@ -1835,10 +1836,10 @@ export class AppState {
 
       // Process meeting for RAG
       const result = await this.ragManager.processMeeting(meeting.id, segments, summary);
-      console.log(`[AppState] RAG processed meeting ${meeting.id}: ${result.chunkCount} chunks`);
+      log.info(`[AppState] RAG processed meeting ${meeting.id}: ${result.chunkCount} chunks`);
 
     } catch (error) {
-      console.error('[AppState] Failed to process meeting for RAG:', error);
+      log.error('[AppState] Failed to process meeting for RAG:', error);
     }
   }
 
@@ -1954,7 +1955,7 @@ export class AppState {
     })
 
     this.intelligenceManager.on('error', (error: Error, mode: string) => {
-      console.error(`[IntelligenceManager] Error in ${mode}:`, error)
+      log.error(`[IntelligenceManager] Error in ${mode}:`, error)
       const win = mainWindow()
       if (win) {
         win.webContents.send('intelligence-error', { error: error.message, mode })
@@ -1964,8 +1965,8 @@ export class AppState {
     this.intelligenceManager.on('meeting_processed', (meetingId: string) => {
       if (!this.ragManager) return;
       this.ragManager.reprocessMeeting(meetingId)
-        .then(() => console.log(`[AppState] RAG refreshed processed meeting ${meetingId}`))
-        .catch(error => console.error(`[AppState] Failed to refresh RAG for processed meeting ${meetingId}:`, error));
+        .then(() => log.info(`[AppState] RAG refreshed processed meeting ${meetingId}`))
+        .catch(error => log.error(`[AppState] Failed to refresh RAG for processed meeting ${meetingId}:`, error));
     })
 
     this.intelligenceManager.on('model-status', (info) => {
@@ -1988,7 +1989,7 @@ export class AppState {
 
 
   public updateGoogleCredentials(keyPath: string): void {
-    console.log(`[AppState] Updating Google Credentials to: ${keyPath}`);
+    log.info(`[AppState] Updating Google Credentials to: ${keyPath}`);
     // Set global environment variable so new instances pick it up
     process.env.GOOGLE_APPLICATION_CREDENTIALS = keyPath;
 
@@ -2002,7 +2003,7 @@ export class AppState {
   }
 
   public setRecognitionLanguage(key: string): void {
-    console.log(`[AppState] Setting recognition language to: ${key}`);
+    log.info(`[AppState] Setting recognition language to: ${key}`);
     this.googleSTT?.setRecognitionLanguage(key);
     this.googleSTT_User?.setRecognitionLanguage(key);
   }
@@ -2118,7 +2119,7 @@ export class AppState {
   }
 
   public toggleMainWindow(): void {
-    console.log(
+    log.info(
       "Screenshots: ",
       this.screenshotHelper.getScreenshotQueue().length,
       "Extra screenshots: ",
@@ -2249,16 +2250,16 @@ export class AppState {
       try {
         if (require('fs').existsSync(templatePath)) {
           iconToUse = templatePath;
-          console.log('[Tray] Using template icon:', templatePath);
+          log.info('[Tray] Using template icon:', templatePath);
         } else {
           const devTemplatePath = path.join(__dirname, '../src/components/iconTemplate.png');
           if (require('fs').existsSync(devTemplatePath)) {
             iconToUse = devTemplatePath;
-            console.log('[Tray] Using dev template icon:', devTemplatePath);
+            log.info('[Tray] Using dev template icon:', devTemplatePath);
           }
         }
       } catch (e) {
-        console.error('[Tray] Error checking for icon:', e);
+        log.error('[Tray] Error checking for icon:', e);
       }
     }
 
@@ -2298,7 +2299,7 @@ export class AppState {
               })
             }
           } catch (error) {
-            console.error("Error taking screenshot from tray:", error)
+            log.error("Error taking screenshot from tray:", error)
           }
         }
       },
@@ -2435,7 +2436,7 @@ export class AppState {
         break;
     }
 
-    console.log(`[AppState] Applying disguise: ${mode} (${appName})`);
+    log.info(`[AppState] Applying disguise: ${mode} (${appName})`);
 
     // 1. Update process title and App Name (affects Task Manager / Taskbar)
     // DANGER: Changing process identity at runtime on macOS causes phantom dock icons!
@@ -2455,7 +2456,7 @@ export class AppState {
       this.windowHelper.getOverlayWindow()?.setIcon(image);
       this.settingsWindowHelper.getSettingsWindow()?.setIcon(image);
     } else {
-      console.warn(`[AppState] Disguise icon not found: ${iconPath}`);
+      log.warn(`[AppState] Disguise icon not found: ${iconPath}`);
     }
 
     // 5. Update Window Titles
@@ -2502,16 +2503,16 @@ let appInitialized = false;
 
 async function initializeApp() {
   if (appInitialized) {
-    console.log('[Main] App already initialized, skipping');
+    log.info('App already initialized, skipping');
     return;
   }
   appInitialized = true;
 
   // CRITICAL: Set app name BEFORE any paths are resolved or services initialized
   app.setName(APP_NAME);
-  console.log('[Main] App Name set to:', app.getName());
+  log.info('App Name set to:', app.getName());
 
-  console.log('[Main] initializeApp called at', new Date().toISOString());
+  log.info('initializeApp called at', new Date().toISOString());
   await app.whenReady()
   
   if (process.platform === 'darwin' && !app.isPackaged) {
@@ -2546,18 +2547,18 @@ async function initializeApp() {
   // Load stored Google Service Account path (for Speech-to-Text)
   const storedServiceAccountPath = CredentialsManager.getInstance().getGoogleServiceAccountPath();
   if (storedServiceAccountPath) {
-    console.log("[Init] Loading stored Google Service Account path");
+    log.info("[Init] Loading stored Google Service Account path");
     appState.updateGoogleCredentials(storedServiceAccountPath);
   }
 
-  console.log("App is ready")
+  log.info("App is ready")
 
   // 5. UI and System Integration
   appState.createWindow()
 
   if (process.env.GHOST_WRITER_PACKAGED_SMOKE_TEST === '1') {
     setTimeout(() => {
-      console.log('[SmokeTest] Packaged app reached ready state.');
+      logger.createChild('SmokeTest').info('Packaged app reached ready state.');
       app.exit(0);
     }, 3000);
   } else {
@@ -2573,7 +2574,7 @@ async function initializeApp() {
   }
 
   if (persistedUndetectable) {
-    console.log('[Init] Restoring Undetectable Mode');
+    log.info('[Init] Restoring Undetectable Mode');
     appState.setUndetectable(true);
   } else {
     appState.showTray();
@@ -2593,7 +2594,7 @@ async function initializeApp() {
       calMgr.init();
 
       calMgr.on('start-meeting-requested', (event: { id: string; title: string }) => {
-        console.log('[Main] Start meeting requested from calendar notification', event);
+        log.info('Start meeting requested from calendar notification', event);
         appState.centerAndShowWindow();
         const metadata: MeetingStartMetadata = {
           title: event.title,
@@ -2619,22 +2620,22 @@ async function initializeApp() {
         appState.centerAndShowWindow();
       });
 
-      console.log('[Main] CalendarManager initialized');
+      log.info('CalendarManager initialized');
     } else {
-      console.log('[Main] Calendar integration disabled (no Google OAuth credentials configured)');
+      log.info('Calendar integration disabled (no Google OAuth credentials configured)');
     }
   } catch (e) {
-    console.error('[Main] Failed to initialize CalendarManager:', e);
+    log.error('Failed to initialize CalendarManager:', e);
   }
 
   // Recover unprocessed meetings (persistence check)
   appState.getIntelligenceManager().recoverUnprocessedMeetings().catch(err => {
-    console.error('[Main] Failed to recover unprocessed meetings:', err);
+    log.error('Failed to recover unprocessed meetings:', err);
   });
 
 
   app.on("activate", () => {
-    console.log("App activated")
+    log.info("App activated")
     if (appState.getMainWindow() === null) {
       appState.createWindow()
     }
@@ -2661,14 +2662,14 @@ if (gotSingleInstanceLock) {
   });
 
   // Start the application
-  initializeApp().catch(console.error);
+  initializeApp().catch((err: unknown) => log.error('Failed to initialize application:', err));
 }
 
 // Ensure meeting is ended and saved when app is quitting
 app.on('will-quit', async () => {
   const appState = AppState.getInstance();
   if (appState.getIsMeetingActive()) {
-    console.log('[Main] App quitting during active meeting. Triggering save...');
+    log.info('App quitting during active meeting. Triggering save...');
     // We don't preventDefault here because endMeeting should be fast enough 
     // to snapshot data. However, for full reliability of generated summaries,
     // we might want to ensure processAndSaveMeeting finishes.

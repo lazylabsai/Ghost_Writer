@@ -1,4 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('ErrorBoundary');
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -29,7 +31,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
     this.setState({ errorInfo });
-    console.error('[ErrorBoundary] Uncaught error:', error.message, errorInfo.componentStack);
+    log.error('Uncaught error:', error.message, errorInfo.componentStack);
   }
 
   handleReset = (): void => {

@@ -4,6 +4,8 @@ import path from 'path';
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import os from 'os';
 import crypto from 'crypto';
+import { logger } from '../utils/logger';
+const log = logger.createChild('RemoteServer');
 
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
 const MAX_AUTH_ATTEMPTS = 5;
@@ -71,7 +73,7 @@ export class RemoteServer {
                     });
                     res.end(fs.readFileSync(filePath));
                 } else {
-                    console.error('[RemoteServer] Mobile view not found in any of:', possiblePaths);
+                    log.error('Mobile view not found in any of:', possiblePaths);
                     res.writeHead(404);
                     res.end('Mobile view not found');
                 }
@@ -127,7 +129,7 @@ export class RemoteServer {
             });
 
             ws.on('close', () => {
-                console.log('[RemoteServer] Mobile client disconnected');
+                log.info('Mobile client disconnected');
                 this.clients.delete(ws);
                 this.authenticatedClients.delete(ws);
                 const timer = this.sessionTimers.get(ws);
@@ -140,11 +142,11 @@ export class RemoteServer {
         });
 
         this.server.on('error', (error) => {
-            console.error('[RemoteServer] Server error:', error);
+            log.error('Server error:', error);
             this.stop();
         });
         this.server.listen(this.port, '0.0.0.0', () => {
-            console.log(`[RemoteServer] Running at http://${this.getLocalIP()}:${this.port}`);
+            log.info(`Running at http://${this.getLocalIP()}:${this.port}`);
         });
     }
 

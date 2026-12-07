@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { X, RotateCcw } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('FollowUpEmailModal');
 
 interface Meeting {
     id: string;
@@ -76,7 +78,7 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
                 }
             }
         } catch (e) {
-            console.error(e);
+            log.error('Failed to load recipient context:', e);
         }
 
         if (loadedRecipientEmail) setRecipientEmail(loadedRecipientEmail);
@@ -107,7 +109,7 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
                 setEmailBody(generatedBody);
             }
         } catch (error) {
-            console.error('Failed to generate email:', error);
+            log.error('Failed to generate email:', error);
             setEmailBody('Hi there,\n\nI enjoyed our conversation. Let me know if you have any questions.\n\nBest,');
         } finally {
             setIsGenerating(false);

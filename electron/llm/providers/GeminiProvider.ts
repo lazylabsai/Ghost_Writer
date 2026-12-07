@@ -3,6 +3,8 @@ import fs from "fs";
 import { DEFAULT_MAX_OUTPUT_TOKENS, ILLMProvider, ChatPayload } from "./ILLMProvider";
 import { GEMINI_FLASH_MODEL, GEMINI_PRO_MODEL } from "../prompts";
 import { getErrorMessage } from "../../../shared/errorUtils";
+import { logger } from '../../utils/logger';
+const log = logger.createChild('GeminiProvider');
 
 // Re-export model constants for use by LLMHelper orchestrator
 export { GEMINI_PRO_MODEL, GEMINI_FLASH_MODEL } from "../prompts";
@@ -82,7 +84,7 @@ export class GeminiProvider implements ILLMProvider {
     }
 
     public async generateContent(contents: ContentListUnion, model: string): Promise<string> {
-        console.log(`[GeminiProvider] Calling ${model}...`);
+        log.info(`Calling ${model}...`);
         const response = await this.client.models.generateContent({
             model: model,
             contents: contents,

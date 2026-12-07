@@ -3,6 +3,8 @@ import { launchConfig } from '../config/launchConfig';
 import { CredentialsManager } from './CredentialsManager';
 import { LicenseManager } from './LicenseManager';
 import { createSupabaseClientForDesktop } from './SupabaseClientFactory';
+import { logger } from '../utils/logger';
+const log = logger.createChild('AnalyticsManager');
 
 const HEARTBEAT_INTERVAL_MS = 1000 * 60 * 5; // 5 minutes
 
@@ -48,7 +50,7 @@ export class AnalyticsManager {
 
         if (this.heartbeatInterval) return;
 
-        console.log('[AnalyticsManager] Starting usage tracking heartbeat...');
+        log.info('Starting usage tracking heartbeat...');
 
         // Initial heartbeat (doesn't add time, just updates last_seen)
         this.sendHeartbeat(0);
@@ -78,7 +80,7 @@ export class AnalyticsManager {
         this.isMeetingInProgress = true;
         this.currentMode = mode;
         this.meetingStartTime = Date.now();
-        console.log(`[AnalyticsManager] ${mode} started tracking...`);
+        log.info(`${mode} started tracking...`);
     }
 
     /**
@@ -91,7 +93,7 @@ export class AnalyticsManager {
         const durationSeconds = (Date.now() - this.meetingStartTime) / 1000;
         const durationMinutes = Math.round(durationSeconds / 60);
 
-        console.log(`[AnalyticsManager] ${this.currentMode} ended. Duration: ${durationMinutes} minutes.`);
+        log.info(`${this.currentMode} ended. Duration: ${durationMinutes} minutes.`);
 
         // Report to Enterprise Analytics (metadata only)
         this.reportMeetingSession({
@@ -138,14 +140,14 @@ export class AnalyticsManager {
 
             if (error) {
                 if (error.code === 'P0001' || error.message.includes('function does not exist')) {
-                    console.warn('[AnalyticsManager] log_enterprise_interaction RPC not found. Skipping.');
+                    log.warn('log_enterprise_interaction RPC not found. Skipping.');
                 } else {
-                    console.error('[AnalyticsManager] Interaction logging failed:', error.message);
+                    log.error('Interaction logging failed:', error.message);
                 }
             }
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
-            console.error('[AnalyticsManager] Interaction logging error:', message);
+            log.error('Interaction logging error:', message);
         }
     }
 
@@ -205,7 +207,7 @@ export class AnalyticsManager {
                 p_duration_ms: 0,
                 p_metadata: metadata || {}
             });
-            console.log(`[AnalyticsManager] Business event reported: ${eventType}`);
+            log.info(`Business event reported: ${eventType}`);
         } catch {
             // Silently fail to protect user experience
         }
@@ -232,13 +234,13 @@ export class AnalyticsManager {
             });
 
             if (error) {
-                console.error('[AnalyticsManager] Heartbeat failed:', error.message);
+                log.error('Heartbeat failed:', error.message);
             } else {
-                console.log(`[AnalyticsManager] Heartbeat sent (+${minutes}m${mode ? `, mode: ${mode}` : ''})`);
+                log.info(`Heartbeat sent (+${minutes}m${mode ? `, mode: ${mode}` : ''})`);
             }
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
-            console.error('[AnalyticsManager] Heartbeat error:', message);
+            log.error('Heartbeat error:', message);
         }
     }
 

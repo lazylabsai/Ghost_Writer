@@ -1,6 +1,8 @@
 import Groq from "groq-sdk";
 import { ILLMProvider, ChatPayload } from "./ILLMProvider";
 import { getErrorMessage } from "../../../shared/errorUtils";
+import { logger } from '../../utils/logger';
+const log = logger.createChild('GroqProvider');
 
 let GROQ_MODEL = "llama-3.3-70b-versatile";
 
@@ -71,7 +73,7 @@ export class GroqProvider implements ILLMProvider {
                 } else if (models.length > 0) {
                     GROQ_MODEL = models[0].id;
                 }
-                console.log(`[GroqProvider] Dynamically resolved model: ${GROQ_MODEL}`);
+                log.info(`Dynamically resolved model: ${GROQ_MODEL}`);
             }
         } catch { /* Silent fallback to default */ }
     }
@@ -140,9 +142,9 @@ export class GroqProvider implements ILLMProvider {
             }
 
             if (hasContent) return;
-            console.warn("[GroqProvider] Groq stream returned empty. Falling back to Gemini...");
+            log.warn("Groq stream returned empty. Falling back to Gemini...");
         } catch (e: unknown) {
-            console.warn(`[GroqProvider] Groq stream failed: ${getErrorMessage(e)}. Falling back to Gemini...`);
+            log.warn(`Groq stream failed: ${getErrorMessage(e)}. Falling back to Gemini...`);
         }
 
         // Fallback to Gemini

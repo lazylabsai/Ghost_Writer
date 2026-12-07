@@ -4,6 +4,8 @@ import curl2Json from "@bany/curl-to-json";
 import { CustomProvider } from '../../services/CredentialsManager';
 import { ILLMProvider, ChatPayload } from "./ILLMProvider";
 import { getErrorMessage } from "../../../shared/errorUtils";
+import { logger } from '../../utils/logger';
+const log = logger.createChild('CustomCurlProvider');
 
 export class CustomCurlProvider implements ILLMProvider {
     readonly name = "Custom";
@@ -48,7 +50,7 @@ export class CustomCurlProvider implements ILLMProvider {
                 const imageData = await fs.promises.readFile(payload.imagePath);
                 base64Image = imageData.toString("base64");
             } catch (e) {
-                console.warn("[CustomCurlProvider] Failed to read image:", e);
+                log.warn("Failed to read image:", e);
             }
         }
 
@@ -83,7 +85,7 @@ export class CustomCurlProvider implements ILLMProvider {
 
             return extractFromCommonFormats(data);
         } catch (error) {
-            console.error("[CustomCurlProvider] Error:", error);
+            log.error("Error:", error);
             throw error;
         }
     }

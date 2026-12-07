@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { RefreshCw } from 'lucide-react';
 import { APP_VERSION } from '../lib/appVersion';
 import type { AppUpdateInfo } from '../../shared/ipcTypes';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('UpdateBanner');
 
 const UpdateBanner: React.FC = () => {
     const [, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
@@ -20,7 +22,7 @@ const UpdateBanner: React.FC = () => {
 
         // Listen for update-downloaded event
         const unsubDownloaded = window.electronAPI.onUpdateDownloaded((info) => {
-            console.log('[UpdateBanner] Update ready:', info);
+            log.info('Update ready:', info);
             setUpdateInfo(info);
             setStatus('ready');
             setIsVisible(true);
@@ -47,12 +49,12 @@ const UpdateBanner: React.FC = () => {
     }, []);
 
     const handleRestart = async () => {
-        console.log('[UpdateBanner] Restart button clicked - calling restartAndInstall...');
+        log.info('Restart button clicked - calling restartAndInstall...');
         try {
             await window.electronAPI.restartAndInstall();
-            console.log('[UpdateBanner] restartAndInstall call completed');
+            log.info('restartAndInstall call completed');
         } catch (err) {
-            console.error('[UpdateBanner] restartAndInstall failed:', err);
+            log.error('restartAndInstall failed:', err);
         }
     };
 

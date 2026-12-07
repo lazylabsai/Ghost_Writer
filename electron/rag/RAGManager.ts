@@ -10,6 +10,8 @@ import { VectorStore } from './VectorStore';
 import { EmbeddingPipeline } from './EmbeddingPipeline';
 import { RAGRetriever } from './RAGRetriever';
 import { buildRAGPrompt, NO_GLOBAL_CONTEXT_FALLBACK } from './prompts';
+import { logger } from '../utils/logger';
+const log = logger.createChild('RAGManager');
 
 export interface RAGManagerConfig {
     db: Database.Database;
@@ -78,7 +80,7 @@ export class RAGManager {
         const chunks = chunkTranscript(meetingId, cleaned);
 
         if (chunks.length === 0) {
-            console.log(`[RAGManager] No chunks to save for meeting ${meetingId}`);
+            log.info(`No chunks to save for meeting ${meetingId}`);
             return { chunkCount: 0 };
         }
 
@@ -94,7 +96,7 @@ export class RAGManager {
         if (this.embeddingPipeline.isReady()) {
             await this.embeddingPipeline.queueMeeting(meetingId);
         } else {
-            console.log(`[RAGManager] Embeddings not ready, chunks saved without embeddings`);
+            log.info(`Embeddings not ready, chunks saved without embeddings`);
         }
 
         return { chunkCount: chunks.length };
@@ -239,12 +241,12 @@ export class RAGManager {
         const meeting = DatabaseManager.getInstance().getMeetingDetails(meetingId);
 
         if (!meeting) {
-            console.error(`[RAGManager] Meeting ${meetingId} not found for reprocessing`);
+            log.error(`Meeting ${meetingId} not found for reprocessing`);
             return;
         }
 
         if (!meeting.transcript || meeting.transcript.length === 0) {
-            console.log(`[RAGManager] Meeting ${meetingId} has no transcript, skipping`);
+            log.info(`Meeting ${meetingId} has no transcript, skipping`);
             return;
         }
 
@@ -308,7 +310,7 @@ export class RAGManager {
      */
     async processUnindexedRecentMeetings(limit: number = 100): Promise<{ processed: number; skipped: number }> {
         if (!this.embeddingPipeline.isReady()) {
-            console.log('[RAGManager] Embeddings not ready; skipping recent meeting backfill for now');
+            log.info('Embeddings not ready; skipping recent meeting backfill for now');
             return { processed: 0, skipped: 0 };
         }
 
@@ -343,7 +345,7 @@ export class RAGManager {
                 // console.log(`[RAGManager] Cleaned up ${info.changes} stale queue items`);
             }
         } catch (error) {
-            console.error('[RAGManager] Failed to cleanup stale queue items:', error);
+            log.error('Failed to cleanup stale queue items:', error);
         }
     }
 }

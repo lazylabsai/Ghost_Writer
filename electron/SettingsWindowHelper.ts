@@ -1,5 +1,7 @@
 import { BrowserWindow, screen } from "electron"
 import path from "node:path"
+import { logger } from './utils/logger';
+const log = logger.createChild('SettingsWindowHelper');
 
 const isDev = process.env.NODE_ENV === "development"
 
@@ -142,7 +144,7 @@ export class SettingsWindowHelper {
         // Windows: use 'screen-saver' level to stay above everything
         this.settingsWindow.setAlwaysOnTop(true, "screen-saver")
 
-        console.log(`[SettingsWindowHelper] Creating Settings Window with Content Protection: ${this.contentProtection}`);
+        log.info(`Creating Settings Window with Content Protection: ${this.contentProtection}`);
         this.settingsWindow.setContentProtection(this.contentProtection);
 
         // Load with query param
@@ -195,7 +197,7 @@ export class SettingsWindowHelper {
     private contentProtection: boolean = true; // Track state
 
     public setContentProtection(enable: boolean): void {
-        console.log(`[SettingsWindowHelper] Setting content protection to: ${enable}`);
+        log.info(`Setting content protection to: ${enable}`);
         this.contentProtection = enable;
 
         if (this.settingsWindow && !this.settingsWindow.isDestroyed()) {

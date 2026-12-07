@@ -27,6 +27,8 @@ import {
     isLocalSttOperational,
 } from './setupWizardState';
 import { markOnboardingComplete } from '../lib/onboardingSetup';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('SetupWizard');
 
 interface SetupWizardProps {
     onComplete: () => void;
@@ -148,7 +150,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                     targetRole: savedProfile.targetRole || ''
                 });
             }
-        }).catch(err => console.error(err));
+        }).catch(err => log.error('Failed to initialize setup wizard state:', err));
     }, []);
 
     useEffect(() => {

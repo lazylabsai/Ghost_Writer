@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('CodeBlock');
 
 interface CodeBlockProps {
     code: string;
@@ -47,7 +49,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
                 setHighlightedLines(sourceLines.map((line) => highlightLine(line, language)));
             }
         }).catch((error) => {
-            console.error('[CodeBlock] Syntax highlighting failed:', error);
+            log.error('Syntax highlighting failed:', error);
         });
         return () => {
             cancelled = true;

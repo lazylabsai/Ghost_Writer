@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { MessageSquare, Camera, Zap } from 'lucide-react';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('SettingsPopup');
 
 const SettingsPopup = () => {
     const [isUndetectable, setIsUndetectable] = useState(false);
@@ -11,7 +13,7 @@ const SettingsPopup = () => {
         window.electronAPI.getAppSettings().then((settings) => {
             setIsUndetectable(settings.undetectableMode);
             setShowTranscript(settings.participantTranscriptVisible);
-        }).catch(console.error);
+        }).catch((err: unknown) => log.error('Failed to load app settings:', err));
 
         if (window.electronAPI?.onUndetectableChanged) {
             const unsubscribe = window.electronAPI.onUndetectableChanged((newState: boolean) => {
@@ -63,7 +65,7 @@ const SettingsPopup = () => {
                         height: Math.ceil(rect.height)
                     });
                 } catch (e) {
-                    console.warn("Failed to update dimensions", e);
+                    log.warn("Failed to update dimensions", e);
                 }
             }
         });

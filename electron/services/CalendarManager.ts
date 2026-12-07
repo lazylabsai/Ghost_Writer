@@ -5,6 +5,8 @@ import url from 'url';
 import fs from 'fs';
 import path from 'path';
 import { EventEmitter } from 'events';
+import { logger } from '../utils/logger';
+const log = logger.createChild('CalendarManager');
 
 // Configuration
 // In a real app, these should be in environment variables or build configs
@@ -173,7 +175,7 @@ export class CalendarManager extends EventEmitter {
 
             this.handleTokenResponse(response.data);
         } catch (error) {
-            console.error('[CalendarManager] Token exchange failed:', error);
+            log.error('Token exchange failed:', error);
             throw error;
         }
     }
@@ -187,7 +189,7 @@ export class CalendarManager extends EventEmitter {
             return;
         }
 
-        console.log('[CalendarManager] Refreshing state (Reality Reconciliation)...');
+        log.info('Refreshing state (Reality Reconciliation)...');
 
         // 1. Reset Soft Heuristics
         // Clear existing reminder timeouts to prevent double scheduling or stale alerts
@@ -199,7 +201,7 @@ export class CalendarManager extends EventEmitter {
             // Force fetch will also re-schedule reminders based on NEW time
             await this.getUpcomingEvents(true);
         } else {
-            console.log('[CalendarManager] Calendar not connected, skipping fetch.');
+            log.info('Calendar not connected, skipping fetch.');
         }
 
         // 3. Emit update to UI
@@ -237,7 +239,7 @@ export class CalendarManager extends EventEmitter {
 
             this.handleTokenResponse(response.data);
         } catch (error) {
-            console.error('[CalendarManager] Token refresh failed:', error);
+            log.error('Token refresh failed:', error);
             // If refresh fails (e.g. revoked), disconnect
             this.disconnect();
         }
@@ -249,7 +251,7 @@ export class CalendarManager extends EventEmitter {
 
     private saveTokens() {
         if (!safeStorage.isEncryptionAvailable()) {
-            console.warn('[CalendarManager] Encryption not available, skipping token save');
+            log.warn('Encryption not available, skipping token save');
             return;
         }
 
@@ -286,7 +288,7 @@ export class CalendarManager extends EventEmitter {
                 }
             }
         } catch (error) {
-            console.error('[CalendarManager] Failed to load tokens:', error);
+            log.error('Failed to load tokens:', error);
         }
     }
 
@@ -414,7 +416,7 @@ export class CalendarManager extends EventEmitter {
                 }));
 
         } catch (error) {
-            console.error('[CalendarManager] Failed to fetch events:', error);
+            log.error('Failed to fetch events:', error);
             return [];
         }
     }

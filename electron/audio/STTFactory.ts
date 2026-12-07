@@ -4,6 +4,8 @@ import { RestSTT, RestSttProvider } from './RestSTT';
 import { LocalNativeSTT } from './LocalNativeSTT';
 import { LocalSttModelManager } from './LocalSttModelManager';
 import { CredentialsManager } from '../services/CredentialsManager';
+import { logger } from '../utils/logger';
+const log = logger.createChild('STTFactory');
 
 export interface ISTT extends EventEmitter {
     start(): void | Promise<void>;
@@ -37,7 +39,7 @@ export class STTFactory {
             sttProvider = 'local-native';
         }
 
-        console.log(`[STTFactory] Creating STT for ${speakerType} (Requested Provider: ${sttProvider})`);
+        log.info(`Creating STT for ${speakerType} (Requested Provider: ${sttProvider})`);
 
         // Native in-process local STT is the only supported local STT path.
         if (sttProvider === 'local-native') {
@@ -51,12 +53,12 @@ export class STTFactory {
                 if (fullPrivacyMode) {
                     throw new Error(`Full Privacy Mode is enabled, but Local Native STT failed its health check: ${health.error}`);
                 }
-                console.warn(`[STTFactory] Local Native STT health check failed: ${health.error}.`);
+                log.warn(`Local Native STT health check failed: ${health.error}.`);
             } else {
                 if (fullPrivacyMode) {
                     throw new Error("Full Privacy Mode is enabled, but Local Native STT is not operational. Download and select a local model before continuing.");
                 }
-                console.warn("[STTFactory] Local Native STT is not operational.");
+                log.warn("Local Native STT is not operational.");
             }
             throw new Error("Local Native STT is unavailable. Download a local STT model or select a configured cloud provider.");
         }
