@@ -257,10 +257,13 @@ export class AppState {
     // LAZY INIT: Do not setup pipeline here to prevent launch volume surge.
     // this.setupSystemAudioPipeline()
 
-    // Initialize Auto-Updater (Deferred)
+    // Initialize Auto-Updater and Remote Access Checks (Deferred)
     setImmediate(() => {
       this.setupAutoUpdater();
-      
+
+      const { LicenseManager } = require('./services/LicenseManager') as typeof import('./services/LicenseManager');
+      LicenseManager.getInstance().startPeriodicChecks();
+
       // Initialize Analytics
       this.analyticsManager = AnalyticsManager.getInstance();
       this.analyticsManager.startTracking();
@@ -2698,6 +2701,12 @@ if (gotSingleInstanceLock) {
 app.on('will-quit', async () => {
   const appState = AppState.getInstance();
   appState.stopAutoUpdater();
+  try {
+    const { LicenseManager } = require('./services/LicenseManager') as typeof import('./services/LicenseManager');
+    LicenseManager.getInstance().stopPeriodicChecks();
+  } catch {
+    // Ignore if LicenseManager was never initialized
+  }
   if (appState.getIsMeetingActive()) {
     log.info('App quitting during active meeting. Triggering save...');
     // We don't preventDefault here because endMeeting should be fast enough 

@@ -5,6 +5,7 @@ const {
     isProfileComplete,
     markOnboardingComplete,
     reconcileOnboardingFlag,
+    shouldRequireAuthGate,
     shouldShowSetupWizard,
 } = require('../src/lib/onboardingSetup.ts');
 
@@ -29,6 +30,11 @@ assert.equal(shouldShowSetupWizard(null, null), true);
 assert.equal(shouldShowSetupWizard(null, 'true'), false);
 assert.equal(shouldShowSetupWizard({ fullName: 'Ada Lovelace', email: 'ada@example.com' }, null), true);
 assert.equal(shouldShowSetupWizard({ fullName: 'Ada Lovelace', email: 'ada@example.com' }, 'true'), false);
+
+assert.equal(shouldRequireAuthGate(null), false);
+assert.equal(shouldRequireAuthGate({ required: true, authenticated: false }), true);
+assert.equal(shouldRequireAuthGate({ required: true, authenticated: true }), false);
+assert.equal(shouldRequireAuthGate({ required: false, authenticated: false }), false);
 
 markOnboardingComplete();
 assert.equal(storage.get('setupComplete'), 'true');

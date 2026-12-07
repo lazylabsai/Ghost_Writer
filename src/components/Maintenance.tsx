@@ -2,11 +2,17 @@ import React from 'react';
 import { motion } from 'framer-motion';
 
 interface MaintenanceProps {
+    title?: string;
     message?: string;
+    onRetry?: () => void;
+    onSignOut?: () => void;
 }
 
 const Maintenance: React.FC<MaintenanceProps> = ({
-    message = "Ghost Writer is currently undergoing scheduled maintenance. Please check back later."
+    title = "System Update",
+    message = "Ghost Writer is currently undergoing scheduled maintenance. Please check back later.",
+    onRetry,
+    onSignOut,
 }) => {
     return (
         <div className="fixed inset-0 bg-[#0A0A0B] flex flex-col items-center justify-center p-8 text-center overflow-hidden">
@@ -45,7 +51,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({
                 </div>
 
                 <h1 className="text-3xl font-bold text-white mb-4 tracking-tight">
-                    System Update
+                    {title}
                 </h1>
 
                 <p className="text-zinc-400 text-lg leading-relaxed mb-8">
@@ -54,10 +60,10 @@ const Maintenance: React.FC<MaintenanceProps> = ({
 
                 <div className="flex flex-col gap-4">
                     <div className="px-5 py-3 rounded-full bg-white/5 border border-white/10 text-zinc-500 text-sm font-medium">
-                        Service will resume shortly
+                        {onSignOut ? 'Contact support if you think this is a mistake' : 'Service will resume shortly'}
                     </div>
                     <button
-                        onClick={() => window.location.reload()}
+                        onClick={() => (onRetry ? onRetry() : window.location.reload())}
                         className="text-purple-400 hover:text-purple-300 text-sm font-semibold transition-colors flex items-center justify-center gap-2"
                     >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -65,6 +71,14 @@ const Maintenance: React.FC<MaintenanceProps> = ({
                         </svg>
                         Retry Connection
                     </button>
+                    {onSignOut && (
+                        <button
+                            onClick={onSignOut}
+                            className="text-zinc-400 hover:text-white text-xs font-medium transition-colors"
+                        >
+                            Sign out and switch account
+                        </button>
+                    )}
                 </div>
             </motion.div>
 

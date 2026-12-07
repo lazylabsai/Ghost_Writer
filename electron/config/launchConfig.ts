@@ -32,6 +32,7 @@ export interface LaunchConfig {
         supabasePublishableKey?: string;
         supabaseAnonKey?: string;
         auth?: {
+            requireAuth?: boolean;
             emailVerificationEnabled?: boolean;
         };
     };

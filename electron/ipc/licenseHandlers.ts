@@ -24,10 +24,18 @@ export function registerLicenseHandlers(): void {
     const license = LicenseManager.getInstance();
 
     safeHandle('get-license-status', async () => {
-        return await license.checkLicense();
+        return await license.checkAccess('app_launch');
     });
 
     safeHandle('refresh-license', async () => {
-        return await license.checkLicense();
+        return await license.checkAccess('refresh');
+    });
+
+    safeHandle('open-checkout-url', async () => {
+        return await license.openCheckoutUrl();
+    });
+
+    safeHandle('redeem-license-code', async (_event, code: unknown) => {
+        return await license.redeemLicenseCode(typeof code === 'string' ? code : '');
     });
 }

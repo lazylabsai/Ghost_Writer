@@ -10,8 +10,11 @@ import type {
 } from '../../shared/meetingTypes';
 import type { AppSettings, AppSettingsPatch } from '../../shared/appSettings';
 import type {
+  AppAccessState,
   AppDownloadProgress,
   AppUpdateInfo,
+  AuthActionResult,
+  AuthState,
   AvailableLocalSttAccelerators,
   CustomProviderConfig,
   DebugSuccessPayload,
@@ -173,6 +176,19 @@ export interface ElectronAPI {
   sendEmailVerificationOtp: (email: string) => Promise<IpcActionResult>;
   verifyEmailVerificationOtp: (email: string, token: string) => Promise<{ success: boolean; error?: string; status?: EmailAuthStatus }>;
   clearEmailAuthSession: () => Promise<IpcActionResult>;
+  getAuthState: () => Promise<AuthState>;
+  authSignUp: (email: string, password: string, fullName: string) => Promise<AuthActionResult>;
+  authSignIn: (email: string, password: string) => Promise<AuthActionResult>;
+  authResendConfirmation: (email: string) => Promise<AuthActionResult>;
+  authSendOtp: (email: string) => Promise<IpcActionResult>;
+  authVerifyOtp: (email: string, token: string, type?: 'email' | 'signup') => Promise<{ success: boolean; error?: string; status?: EmailAuthStatus; authState?: AuthState }>;
+  authSignOut: () => Promise<AuthActionResult>;
+  onAuthStateChanged: (callback: (state: AuthState) => void) => () => void;
+  getAccessState: () => Promise<AppAccessState>;
+  refreshAccessState: () => Promise<AppAccessState>;
+  openCheckoutUrl: () => Promise<IpcActionResult>;
+  redeemLicenseCode: (code: string) => Promise<{ success: boolean; error?: string; accessState?: AppAccessState }>;
+  onAccessStateChanged: (callback: (state: AppAccessState) => void) => () => void;
 
   // Audio Test
   startAudioTest: (deviceId?: string) => Promise<{ success: boolean }>;
