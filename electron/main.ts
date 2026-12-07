@@ -180,6 +180,7 @@ export class AppState {
   public remoteServer: RemoteServer // Added Remote Server
   private tray: Tray | null = null
   private updateAvailable: boolean = false
+  private updateCheckInterval: NodeJS.Timeout | null = null
   private disguiseMode: 'terminal' | 'settings' | 'activity' | 'none' = 'none'
 
   // View management
@@ -302,6 +303,18 @@ export class AppState {
     }
   }
 
+  private broadcastUpdaterEvent(channel: string, payload?: unknown): void {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        if (payload !== undefined) {
+          win.webContents.send(channel, payload)
+        } else {
+          win.webContents.send(channel)
+        }
+      }
+    }
+  }
+
   private setupAutoUpdater(): void {
     if (process.env.GHOST_WRITER_PACKAGED_SMOKE_TEST === '1') {
       return;
@@ -311,24 +324,24 @@ export class AppState {
 
     autoUpdater.on("checking-for-update", () => {
       log.info("[AutoUpdater] Checking for update...")
-      this.getMainWindow()?.webContents.send("update-checking")
+      this.broadcastUpdaterEvent("update-checking")
     })
 
     autoUpdater.on("update-available", (info) => {
       log.info("[AutoUpdater] Update available:", info.version)
       this.updateAvailable = true
       // Notify renderer that an update is available (for optional UI signal)
-      this.getMainWindow()?.webContents.send("update-available", info)
+      this.broadcastUpdaterEvent("update-available", info)
     })
 
     autoUpdater.on("update-not-available", (info) => {
       log.info("[AutoUpdater] Update not available:", info.version)
-      this.getMainWindow()?.webContents.send("update-not-available", info)
+      this.broadcastUpdaterEvent("update-not-available", info)
     })
 
     autoUpdater.on("error", (err) => {
       log.error("[AutoUpdater] Error:", err)
-      this.getMainWindow()?.webContents.send("update-error", err.message)
+      this.broadcastUpdaterEvent("update-error", err.message)
     })
 
     autoUpdater.on("download-progress", (progressObj) => {
@@ -336,13 +349,13 @@ export class AppState {
       log_message = log_message + " - Downloaded " + progressObj.percent + "%"
       log_message = log_message + " (" + progressObj.transferred + "/" + progressObj.total + ")"
       log.info("[AutoUpdater] " + log_message)
-      this.getMainWindow()?.webContents.send("download-progress", progressObj)
+      this.broadcastUpdaterEvent("download-progress", progressObj)
     })
 
     autoUpdater.on("update-downloaded", (info) => {
       log.info("[AutoUpdater] Update downloaded:", info.version)
       // Notify renderer that update is ready to install
-      this.getMainWindow()?.webContents.send("update-downloaded", info)
+      this.broadcastUpdaterEvent("update-downloaded", info)
     })
 
     // Only skip the automatic check in development
@@ -351,10 +364,26 @@ export class AppState {
       return
     }
 
-    // Start checking for updates
-    autoUpdater.checkForUpdatesAndNotify().catch(err => {
-      log.error("[AutoUpdater] Failed to check for updates:", err)
-    })
+    // Start checking for updates and re-check every 6 hours while running
+    const runUpdateCheck = () => {
+      autoUpdater.checkForUpdatesAndNotify().catch(err => {
+        log.error("[AutoUpdater] Failed to check for updates:", err)
+      })
+    }
+
+    runUpdateCheck()
+    if (this.updateCheckInterval) {
+      clearInterval(this.updateCheckInterval)
+    }
+    this.updateCheckInterval = setInterval(runUpdateCheck, 6 * 60 * 60 * 1000)
+    this.updateCheckInterval.unref()
+  }
+
+  public stopAutoUpdater(): void {
+    if (this.updateCheckInterval) {
+      clearInterval(this.updateCheckInterval)
+      this.updateCheckInterval = null
+    }
   }
 
 
@@ -2668,6 +2697,7 @@ if (gotSingleInstanceLock) {
 // Ensure meeting is ended and saved when app is quitting
 app.on('will-quit', async () => {
   const appState = AppState.getInstance();
+  appState.stopAutoUpdater();
   if (appState.getIsMeetingActive()) {
     log.info('App quitting during active meeting. Triggering save...');
     // We don't preventDefault here because endMeeting should be fast enough 
