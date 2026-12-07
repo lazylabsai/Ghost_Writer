@@ -80,6 +80,8 @@ const buildFullPrivacyErrors = (
 };
 
 import type { RecognitionLanguageOption } from '../../../shared/ipcTypes';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('GeneralSettings');
 
 const getLocalSttLabel = (_activeSttProvider?: string): string =>
     'Local Native STT';
@@ -112,20 +114,20 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         try {
             nativeStatus = await window.electronAPI?.getLocalSttModelStatus?.() as NativeLocalSttStatusLike | null;
         } catch (error) {
-            console.error("Failed to load native local STT status for Full Privacy Mode:", error);
+            log.error("Failed to load native local STT status for Full Privacy Mode:", error);
         }
 
         try {
             const ollamaStatus = await window.electronAPI?.checkOllamaStatus?.();
             ollamaReachable = !!ollamaStatus?.running;
         } catch (error) {
-            console.error("Failed to load Ollama service status for Full Privacy Mode:", error);
+            log.error("Failed to load Ollama service status for Full Privacy Mode:", error);
         }
 
         try {
             availableOllamaModels = await window.electronAPI?.getAvailableOllamaModels?.() || [];
         } catch (error) {
-            console.error("Failed to load Ollama model list for Full Privacy Mode:", error);
+            log.error("Failed to load Ollama model list for Full Privacy Mode:", error);
         }
 
         try {
@@ -134,7 +136,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                 activeOllamaModel = currentConfig.model;
             }
         } catch (error) {
-            console.error("Failed to load active Ollama model for Full Privacy Mode:", error);
+            log.error("Failed to load active Ollama model for Full Privacy Mode:", error);
         }
 
         const nativeModelReady = !!nativeStatus?.selectedModel?.isDownloaded;
@@ -203,7 +205,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 
             setFullPrivacyStatus(fallbackStatus);
         } catch (error) {
-            console.error("Failed to load Full Privacy Mode status:", error);
+            log.error("Failed to load Full Privacy Mode status:", error);
             setFullPrivacyStatus(await deriveFullPrivacyStatusFromLiveApis(enabled));
         }
     };
@@ -226,7 +228,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                     await loadFullPrivacyStatus(false);
                 }
             } catch (e) {
-                console.error("Failed to load stored credentials:", e);
+                log.error("Failed to load stored credentials:", e);
                 await loadFullPrivacyStatus(false);
             }
 
@@ -323,7 +325,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                 setServiceAccountPath(result.path);
             }
         } catch (error) {
-            console.error("Failed to select service account:", error);
+            log.error("Failed to select service account:", error);
         }
     };
 
@@ -340,7 +342,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                 await loadFullPrivacyStatus(newMode);
             }
         } catch (error) {
-            console.error("Failed to toggle Full Privacy Mode:", error);
+            log.error("Failed to toggle Full Privacy Mode:", error);
             setAirGapMode(!newMode);
         } finally {
             setIsApplyingFullPrivacy(false);
@@ -356,7 +358,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
             }
             setTelemetryEnabled(nextValue);
         } catch (error) {
-            console.error('Failed to update telemetry settings:', error);
+            log.error('Failed to update telemetry settings:', error);
         }
     };
 
@@ -369,7 +371,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         try {
             await window.electronAPI?.invoke?.('seed-demo', { force: true });
         } catch (error) {
-            console.error('Failed to reseed demo meeting:', error);
+            log.error('Failed to reseed demo meeting:', error);
         }
     };
 

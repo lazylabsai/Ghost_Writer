@@ -7,6 +7,8 @@ import { rateLimiter } from "../utils/rateLimiter";
 import crypto from "crypto";
 import { getErrorMessage } from "../../shared/errorUtils";
 import type { AnswerRequest, AnswerStreamEvent } from "../../shared/meetingTypes";
+import { logger } from '../utils/logger';
+const log = logger.createChild('intelligenceHandlers');
 
 let intelligenceHandlersInitialized = false;
 
@@ -44,7 +46,7 @@ export function registerIntelligenceHandlers(appState: AppState): void {
       return intelligenceManager.runWhatShouldISay(request, 0.8);
     }).catch((error: unknown) => {
       const message = getErrorMessage(error, 'Answer generation failed.');
-      console.warn(`[IPC] generate-what-to-say: ${message}`);
+      log.warn(`[IPC] generate-what-to-say: ${message}`);
       return {
         requestId: request.requestId,
         status: 'failed',

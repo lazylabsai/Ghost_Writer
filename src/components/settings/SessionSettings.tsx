@@ -4,6 +4,8 @@ import {
     RotateCcw, Terminal, Briefcase, FileJson,
     ClipboardList, Target
 } from 'lucide-react';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('SessionSettings');
 
 interface SessionSettingsProps {
     mode: 'interview' | 'meeting';
@@ -46,7 +48,7 @@ export const SessionSettings: React.FC<SessionSettingsProps> = ({ mode }) => {
                 setContextFile2(docs.agendaText || '');
             }
         } catch (error) {
-            console.error('Failed to load session data:', error);
+            log.error('Failed to load session data:', error);
             showStatus('error', 'Failed to load settings.');
         } finally {
             setLoading(false);
@@ -67,7 +69,7 @@ export const SessionSettings: React.FC<SessionSettingsProps> = ({ mode }) => {
                     await window.electronAPI.updateGlobalInstructions(mode, globalInstructions);
                 }
             } catch (err) {
-                console.error('Auto-save instructions failed:', err);
+                log.error('Auto-save instructions failed:', err);
             } finally {
                 setSaving(false);
             }
@@ -99,7 +101,7 @@ export const SessionSettings: React.FC<SessionSettingsProps> = ({ mode }) => {
                     }
                 }
             } catch (err) {
-                console.error('Auto-save context failed:', err);
+                log.error('Auto-save context failed:', err);
             }
         }, 1000);
 
@@ -117,7 +119,7 @@ export const SessionSettings: React.FC<SessionSettingsProps> = ({ mode }) => {
             setGlobalInstructions(isInterview ? defaults.globalInterviewInstructions : defaults.globalMeetingInstructions);
             showStatus('success', 'Default instructions restored.');
         } catch (error) {
-            console.error('Failed to load default instructions:', error);
+            log.error('Failed to load default instructions:', error);
             showStatus('error', 'Failed to restore defaults.');
         } finally {
             setSaving(false);

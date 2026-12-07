@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, ChevronDown, Cloud, Cpu, Mic, Settings } from 'lucide-react';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('SttProviderSelector');
 
 type SttProviderId =
     | 'groq'
@@ -150,7 +152,7 @@ export const SttProviderSelector: React.FC = () => {
 
             setNativeStatus(normalizeNativeLocalSttStatus(nativeLocal));
         } catch (loadError) {
-            console.error('[SttProviderSelector] Failed to load STT status:', loadError);
+            log.error('Failed to load STT status:', loadError);
         }
     };
 

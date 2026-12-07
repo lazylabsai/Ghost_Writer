@@ -12,6 +12,8 @@ import {
     X,
 } from 'lucide-react';
 import type { DiarizationMode, MeetingAudioMode } from '../../shared/meetingTypes';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('MeetingStartModal');
 
 interface MeetingStartModalProps {
     isOpen: boolean;
@@ -74,7 +76,7 @@ const MeetingStartModal: React.FC<MeetingStartModalProps> = ({
                 localStt: Boolean(localStt?.selectedModel?.isDownloaded),
             });
         }).catch((error) => {
-            console.error('[MeetingStart] Could not load room-microphone readiness:', error);
+            log.error('[MeetingStart] Could not load room-microphone readiness:', error);
             setRoomReadiness(EMPTY_READINESS);
         }).finally(() => {
             setReadinessLoading(false);

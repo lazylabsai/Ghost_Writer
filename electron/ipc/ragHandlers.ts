@@ -6,6 +6,8 @@ import type { AppState } from "../main";
 import { DatabaseManager } from "../db/DatabaseManager";
 import { buildGlobalMemoryAnswer } from "../rag/GlobalMemoryAnswerer";
 import { getErrorMessage } from "../../shared/errorUtils";
+import { logger } from '../utils/logger';
+const log = logger.createChild('ragHandlers');
 
 // Store active query abort controllers for cancellation
 const activeRAGQueries = new Map<string, AbortController>();
@@ -16,12 +18,12 @@ export function registerRAGHandlers(appState: AppState): void {
     const ragManager = appState.getRAGManager();
 
     if (!ragManager || !ragManager.isReady()) {
-      console.log("[RAG] Not ready, falling back to regular chat");
+      log.info("[RAG] Not ready, falling back to regular chat");
       return { fallback: true };
     }
 
     if (!ragManager.isMeetingProcessed(meetingId)) {
-      console.log(`[RAG] Meeting ${meetingId} not processed, falling back to regular chat`);
+      log.info(`[RAG] Meeting ${meetingId} not processed, falling back to regular chat`);
       return { fallback: true };
     }
 
@@ -44,10 +46,10 @@ export function registerRAGHandlers(appState: AppState): void {
       if (!(error instanceof Error && error.name === 'AbortError')) {
         const msg = getErrorMessage(error, "");
         if (msg.includes('NO_RELEVANT_CONTEXT') || msg.includes('NO_MEETING_EMBEDDINGS')) {
-          console.log(`[RAG] Query failed with '${msg}', falling back to regular chat`);
+          log.info(`[RAG] Query failed with '${msg}', falling back to regular chat`);
           return { fallback: true };
         }
-        console.error("[RAG] Query error:", error);
+        log.error("[RAG] Query error:", error);
         event.sender.send("rag:stream-error", { meetingId, error: msg });
       }
       return { success: false, error: getErrorMessage(error) };

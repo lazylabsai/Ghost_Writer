@@ -2,6 +2,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import sharp from "sharp";
+import { logger } from './logger';
+const log = logger.createChild('MultimodalHelper');
 
 export interface PrepareImageOptions {
     runOCR?: boolean;
@@ -91,7 +93,7 @@ export class MultimodalHelper {
                 })
             ]);
         } catch (error) {
-            console.warn("[MultimodalHelper] OCR failed, continuing without OCR:", error);
+            log.warn("OCR failed, continuing without OCR:", error);
             return undefined;
         }
     }

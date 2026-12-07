@@ -3,6 +3,8 @@
  */
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { LicenseManager } from '../services/LicenseManager';
+import { logger } from '../utils/logger';
+const log = logger.createChild('licenseHandlers');
 
 export function registerLicenseHandlers(): void {
     const safeHandle = (
@@ -14,7 +16,7 @@ export function registerLicenseHandlers(): void {
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
             if (message.includes('Attempted to register a second handler')) {
-                console.log(`[IPC] Handler for '${channel}' already registered, skipping`);
+                log.info(`[IPC] Handler for '${channel}' already registered, skipping`);
             }
         }
     };

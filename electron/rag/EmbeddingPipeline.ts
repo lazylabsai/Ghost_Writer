@@ -6,6 +6,8 @@ import Database from 'better-sqlite3';
 import { VectorStore } from './VectorStore';
 import { LocalEmbeddingManager } from './LocalEmbeddingManager';
 import { getErrorMessage } from '../../shared/errorUtils';
+import { logger } from '../utils/logger';
+const log = logger.createChild('EmbeddingPipeline');
 
 interface EmbeddingQueueRow {
     id: number;
@@ -50,13 +52,13 @@ export class EmbeddingPipeline {
             return this.initializePromise;
         }
 
-        console.log('[EmbeddingPipeline] Initializing local embedding manager...');
+        log.info('Initializing local embedding manager...');
         this.initializePromise = (async () => {
             try {
                 await this.embeddingManager.initialize();
-                console.log('[EmbeddingPipeline] Local embedding manager ready');
+                log.info('Local embedding manager ready');
             } catch (error) {
-                console.error('[EmbeddingPipeline] Failed to initialize local embedding manager:', error);
+                log.error('Failed to initialize local embedding manager:', error);
             } finally {
                 this.initializePromise = null;
             }
@@ -81,7 +83,7 @@ export class EmbeddingPipeline {
         const chunks = this.vectorStore.getChunksWithoutEmbeddings(meetingId);
 
         if (chunks.length === 0) {
-            console.log(`[EmbeddingPipeline] No chunks to embed for meeting ${meetingId}`);
+            log.info(`No chunks to embed for meeting ${meetingId}`);
             return;
         }
 
@@ -103,7 +105,7 @@ export class EmbeddingPipeline {
 
         // Start processing in background
         this.processQueue().catch(err => {
-            console.error('[EmbeddingPipeline] Queue processing error:', err);
+            log.error('Queue processing error:', err);
         });
     }
 
@@ -152,7 +154,7 @@ export class EmbeddingPipeline {
 
                 } catch (error: unknown) {
                     const errMsg = getErrorMessage(error);
-                    console.error(`[EmbeddingPipeline] Error processing queue item ${pending.id}:`, errMsg);
+                    log.error(`Error processing queue item ${pending.id}:`, errMsg);
 
                     // Update retry count and status
                     this.db.prepare(`
@@ -185,7 +187,7 @@ export class EmbeddingPipeline {
         // Get chunk text
         const row = this.db.prepare('SELECT cleaned_text FROM chunks WHERE id = ?').get(chunkId) as { cleaned_text: string } | undefined;
         if (!row) {
-            console.log(`[EmbeddingPipeline] Chunk ${chunkId} not found, skipping`);
+            log.info(`Chunk ${chunkId} not found, skipping`);
             return;
         }
 

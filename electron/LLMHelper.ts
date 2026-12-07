@@ -37,6 +37,8 @@ import {
   GEMINI_PRO_MODEL,
   GEMINI_FLASH_MODEL
 } from "./llm/prompts";
+import { logger } from './utils/logger';
+const log = logger.createChild('LLMHelper');
 
 export const OPENAI_MODEL = "gpt-4o-mini";
 export const CLAUDE_MODEL = "claude-3-5-haiku-latest";
@@ -136,7 +138,7 @@ export class LLMHelper extends EventEmitter {
         await provider.initializeModel()
         this.ollamaModel = provider.getModel() || this.ollamaModel
       } catch (error) {
-        console.warn("[LLMHelper] Non-critical error initializing GPU/Ollama:", error)
+        log.warn("Non-critical error initializing GPU/Ollama:", error)
       } finally {
         this.isInitializing = false
       }
@@ -268,7 +270,7 @@ export class LLMHelper extends EventEmitter {
     if (enabled && !this.useOllama) {
       this.useOllama = true;
       this.customProvider = null;
-      console.log("[LLMHelper] Full Privacy Mode enabled: Switched to Ollama automatically");
+      log.info("Full Privacy Mode enabled: Switched to Ollama automatically");
     }
   }
 
@@ -281,7 +283,7 @@ export class LLMHelper extends EventEmitter {
 
     // Strict Full Privacy Mode enforcement
     if (this.airGapMode && !isLocalOllama) {
-      console.warn(`[LLMHelper] Blocked non-local model switch due to Full Privacy Mode: ${modelId}`);
+      log.warn(`Blocked non-local model switch due to Full Privacy Mode: ${modelId}`);
       this.useOllama = true;
       return;
     }
@@ -300,7 +302,7 @@ export class LLMHelper extends EventEmitter {
       this.useOllama = true;
       this.ollamaModel = targetModelId.replace('ollama-', '');
       this.customProvider = null;
-      console.log(`[LLMHelper] Switched to Ollama: ${this.ollamaModel}`);
+      log.info(`Switched to Ollama: ${this.ollamaModel}`);
       this.preloadModel(this.ollamaModel);
       return;
     }
@@ -310,7 +312,7 @@ export class LLMHelper extends EventEmitter {
       this.useOllama = false;
       this.customProvider = custom;
       this.currentModelId = custom.id || custom.name;
-      console.log(`[LLMHelper] Switched to Custom Provider: ${custom.name}`);
+      log.info(`Switched to Custom Provider: ${custom.name}`);
       return;
     }
 
@@ -321,7 +323,7 @@ export class LLMHelper extends EventEmitter {
     if (targetModelId === GEMINI_PRO_MODEL) this.geminiModel = GEMINI_PRO_MODEL;
     if (targetModelId === GEMINI_FLASH_MODEL) this.geminiModel = GEMINI_FLASH_MODEL;
 
-    console.log(`[LLMHelper] Switched to Cloud Model: ${targetModelId}`);
+    log.info(`Switched to Cloud Model: ${targetModelId}`);
   }
 
   // ─── MODEL MANAGEMENT ─────────────────────────────────────────────
@@ -507,7 +509,7 @@ export class LLMHelper extends EventEmitter {
       if (sortedModels.length > 0) {
         const modeLabel = isPrivacyActive ? "Local-Only" : "Hybrid";
         const modelNames = visionModelsWithMetadata.map(m => `${m.name}${m.isCloud ? '(Cloud)' : ''}`);
-        console.log(`[VisionGateway] Discovery [${modeLabel}]. Available: ${modelNames.join(', ')}. Selected: ${sortedModels[0].name}`);
+        log.info(`[VisionGateway] Discovery [${modeLabel}]. Available: ${modelNames.join(', ')}. Selected: ${sortedModels[0].name}`);
         return new OllamaProvider(this.ollamaUrl, sortedModels[0].name);
       }
     }
@@ -516,7 +518,7 @@ export class LLMHelper extends EventEmitter {
   }
 
   private async generateVisualDescriptionFromHelper(helper: ILLMProvider, imagePath: string): Promise<string> {
-    console.log(`[VisionGateway] Delegating image analysis to ${helper.name}...`);
+    log.info(`[VisionGateway] Delegating image analysis to ${helper.name}...`);
 
     const proxyPrompt = `Analyze the attached screenshot in detail. 
 Focus on:
@@ -626,7 +628,7 @@ Be literal and detailed. Do NOT include any filler, meta-talk, or advice. Just d
     // Filter to only images that exist on disk
     const existingPaths = allImagePaths.filter(p => {
       if (!fs.existsSync(p)) {
-        console.warn(`[LLMHelper] Attached image not found: ${p}`);
+        log.warn(`Attached image not found: ${p}`);
         return false;
       }
       return true;
@@ -670,8 +672,8 @@ Be literal and detailed. Do NOT include any filler, meta-talk, or advice. Just d
           allOcrTexts.push(processed.ocrText);
         }
 
-        console.log(
-          `[LLMHelper] Prepared image ${path.basename(imgPath)} -> ${path.basename(processed.processedPath)} (ocr=${processed.metadata.usedOCR}, size=${processed.metadata.processedSize})`
+        log.info(
+          `Prepared image ${path.basename(imgPath)} -> ${path.basename(processed.processedPath)} (ocr=${processed.metadata.usedOCR}, size=${processed.metadata.processedSize})`
         );
       }
 
@@ -700,7 +702,7 @@ Readable screenshot text was extracted with OCR and will be used as the primary 
           );
           finalPayload.imagePath = undefined;
           finalPayload.imagePaths = undefined;
-          console.log(`[LLMHelper] OCR fast path: using extracted text for ${processedPaths.length} image(s), skipping vision proxy for text-only model ${this.currentModelId}.`);
+          log.info(`OCR fast path: using extracted text for ${processedPaths.length} image(s), skipping vision proxy for text-only model ${this.currentModelId}.`);
         } else {
           try {
             // Generate visual descriptions for ALL images
@@ -725,9 +727,9 @@ ${descriptions.join('\n\n')}
             // Strip image paths so text-only provider doesn't attempt native multimodal
             finalPayload.imagePath = undefined;
             finalPayload.imagePaths = undefined;
-            console.log(`[VisionGateway] Successfully injected visual context for ${processedPaths.length} image(s) into primary text-only model. Model ID: ${this.currentModelId}`);
+            log.info(`[VisionGateway] Successfully injected visual context for ${processedPaths.length} image(s) into primary text-only model. Model ID: ${this.currentModelId}`);
           } catch (proxyError: unknown) {
-            console.warn(`[VisionGateway] Proxy analysis failed:`, getErrorMessage(proxyError));
+            log.warn(`[VisionGateway] Proxy analysis failed:`, getErrorMessage(proxyError));
             finalPayload.context = this.appendContextNote(
               finalPayload.context,
               `[SCREENSHOT PROCESSING]
@@ -735,7 +737,7 @@ The attached screenshot could not be analyzed visually by the available vision h
             );
             finalPayload.imagePath = undefined;
             finalPayload.imagePaths = undefined;
-            console.log(`[VisionGateway] Falling back to OCR/text-only route for ${processedPaths.length} image(s).`);
+            log.info(`[VisionGateway] Falling back to OCR/text-only route for ${processedPaths.length} image(s).`);
           }
         }
       }
@@ -745,7 +747,7 @@ The attached screenshot could not be analyzed visually by the available vision h
         cleanupPaths,
       };
     } catch (error) {
-      console.warn("[LLMHelper] Image preprocessing failed, using original images:", error);
+      log.warn("Image preprocessing failed, using original images:", error);
       return {
         payload: {
           ...normalizedPayload,
@@ -1543,7 +1545,7 @@ The attached screenshot could not be analyzed visually by the available vision h
     this.customProvider = provider;
     this.useOllama = false;
     this.currentModelId = provider.name;
-    console.log(`[LLMHelper] Switched to Custom Provider: ${provider.name}`);
+    log.info(`Switched to Custom Provider: ${provider.name}`);
   }
 
   // ─── GEMINI GENERATION HELPERS ────────────────────────────────────
@@ -1607,7 +1609,7 @@ The attached screenshot could not be analyzed visually by the available vision h
         return await processProviderResponse(request);
       } catch (error: unknown) {
         if (preparedPayload.options?.strictSelectedProvider) throw error;
-        console.warn(`[LLMHelper] Selected provider ${name} failed, trying configured fallbacks: ${getErrorMessage(error)}`);
+        log.warn(`Selected provider ${name} failed, trying configured fallbacks: ${getErrorMessage(error)}`);
         return null;
       }
     };
@@ -1836,7 +1838,7 @@ The attached screenshot could not be analyzed visually by the available vision h
             return;
           }
         } catch (error: unknown) {
-          console.warn(`[LLMHelper] Stream attempt failed for ${attempt.name}: ${getErrorMessage(error)}`);
+          log.warn(`Stream attempt failed for ${attempt.name}: ${getErrorMessage(error)}`);
         }
       }
 
@@ -1856,7 +1858,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   public async * streamChat(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
     const fullPrivacyError = await this.getFullPrivacyBlockingMessage(payload.imagePath);
     if (fullPrivacyError) {
-      console.error("[LLMHelper] Full Privacy Mode block:", fullPrivacyError);
+      log.error("Full Privacy Mode block:", fullPrivacyError);
       yield fullPrivacyError;
       return;
     }
@@ -1868,7 +1870,7 @@ The attached screenshot could not be analyzed visually by the available vision h
       yield chunk;
     }
     this.screenshotSessionContext.rememberAssistantResponse(this.processResponse(fullResponse), this.getCurrentModel());
-    console.log(`[LLMHelper] streamChat completed via ${this.getCurrentProvider()} in ${Date.now() - startedAt}ms`);
+    log.info(`streamChat completed via ${this.getCurrentProvider()} in ${Date.now() - startedAt}ms`);
   }
 
   // ─── MEETING SUMMARY LOGIC ────────────────────────────────────────
@@ -1905,7 +1907,7 @@ The attached screenshot could not be analyzed visually by the available vision h
         return response;
       }
     } catch (error) {
-      console.warn(`[LLMHelper] Selected model summary generation failed for ${this.getCurrentModel()}:`, error);
+      log.warn(`Selected model summary generation failed for ${this.getCurrentModel()}:`, error);
     }
 
     throw new Error(`Failed to generate summary with selected model: ${this.getCurrentModel()}`);
@@ -1990,7 +1992,7 @@ The attached screenshot could not be analyzed visually by the available vision h
       this.openrouterModelsCache = { models, timestamp: Date.now() };
       return models;
     } catch (error) {
-      console.error("[LLMHelper] OpenRouter discovery failed:", error);
+      log.error("OpenRouter discovery failed:", error);
       return [];
     }
   }

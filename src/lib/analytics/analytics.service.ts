@@ -2,6 +2,8 @@
 // Works in Electron by dynamically loading the gtag script into the renderer DOM
 // Only requires the public Measurement ID — no API secrets needed
 import { APP_VERSION } from '../appVersion';
+import { createRendererLogger } from '../logger';
+const log = createRendererLogger('Analytics');
 
 // --- Types ---
 
@@ -122,14 +124,14 @@ class AnalyticsService {
             script.async = true;
             script.src = `https://www.googletagmanager.com/gtag/js?id=${GA4_MEASUREMENT_ID}`;
             script.onerror = () => {
-                console.warn("[Analytics] Failed to load gtag.js — analytics disabled.");
+                log.warn("Failed to load gtag.js — analytics disabled.");
             };
             document.head.appendChild(script);
 
             this.initialized = true;
-            console.log(`[Analytics] Initialized (v${APP_VERSION}) via gtag.js injection.`);
+            log.info(`Initialized (v${APP_VERSION}) via gtag.js injection.`);
         } catch (error) {
-            console.warn("[Analytics] Initialization failed:", error);
+            log.warn("Initialization failed:", error);
         }
     }
 
@@ -240,7 +242,7 @@ class AnalyticsService {
 
     private trackEvent(eventName: AnalyticsEventName, payload?: Record<string, unknown> | ModelUsedPayload | SessionDurationPayload): void {
         if (import.meta.env.DEV) {
-            console.log(`[Analytics] ${eventName}`, payload);
+            log.info(`${eventName}`, payload);
         }
 
         try {
@@ -251,7 +253,7 @@ class AnalyticsService {
                 });
             }
         } catch (error) {
-            console.warn("[Analytics] Failed to send event:", error);
+            log.warn("Failed to send event:", error);
         }
     }
 }

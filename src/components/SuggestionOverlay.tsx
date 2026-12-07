@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('SuggestionOverlay');
 
 interface SuggestionOverlayProps {
     className?: string;
@@ -35,14 +37,14 @@ export const SuggestionOverlay: React.FC<SuggestionOverlayProps> = ({ className 
         cleanups.push(
             window.electronAPI.onNativeAudioConnected(() => {
                 setIsConnected(true);
-                console.log('[SuggestionOverlay] Native audio connected');
+                log.info('Native audio connected');
             })
         );
 
         cleanups.push(
             window.electronAPI.onNativeAudioDisconnected(() => {
                 setIsConnected(false);
-                console.log('[SuggestionOverlay] Native audio disconnected');
+                log.info('Native audio disconnected');
             })
         );
 

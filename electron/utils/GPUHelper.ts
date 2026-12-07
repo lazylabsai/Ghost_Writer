@@ -1,5 +1,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { logger } from './logger';
+const log = logger.createChild('GPUHelper');
 
 const execFileAsync = promisify(execFile);
 const GIB = 1024 ** 3;
@@ -115,7 +117,7 @@ export class GPUHelper {
                 return this.createInfo(best.name, vramGB, /nvidia/i.test(best.name), 'dedicated', 'windows-registry');
             }
         } catch (error) {
-            console.warn('[GPUHelper] Windows registry GPU detection failed:', error);
+            log.warn('Windows registry GPU detection failed:', error);
         }
 
         try {
@@ -136,7 +138,7 @@ export class GPUHelper {
                 return this.createInfo(best.name, vramGB, /nvidia/i.test(best.name), vramGB > 0 ? 'dedicated' : 'unknown', 'windows-cim');
             }
         } catch (error) {
-            console.warn('[GPUHelper] Windows CIM GPU detection failed:', error);
+            log.warn('Windows CIM GPU detection failed:', error);
         }
 
         return this.unknownGpu();
@@ -157,7 +159,7 @@ export class GPUHelper {
                 return this.createInfo(chipName || 'Apple Silicon', vramGB, false, 'unified', 'system-memory');
             }
         } catch (error) {
-            console.warn('[GPUHelper] Apple Silicon detection failed:', error);
+            log.warn('Apple Silicon detection failed:', error);
         }
 
         try {
@@ -187,7 +189,7 @@ export class GPUHelper {
                 return this.createInfo(best.name, vramGB, /nvidia/i.test(best.name), vramGB > 0 ? 'dedicated' : 'shared', 'macos-system-profiler');
             }
         } catch (error) {
-            console.warn('[GPUHelper] macOS display detection failed:', error);
+            log.warn('macOS display detection failed:', error);
         }
 
         return this.unknownGpu();

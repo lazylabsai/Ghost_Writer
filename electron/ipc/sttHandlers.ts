@@ -12,6 +12,8 @@ import {
   resolveLocalSttChunkIntervalMs,
 } from "../utils/localSttTiming";
 import { getErrorMessage } from "../../shared/errorUtils";
+import { logger } from '../utils/logger';
+const log = logger.createChild('sttHandlers');
 
 let sttHandlersInitialized = false;
 
@@ -37,11 +39,11 @@ export function registerSTTHandlers(appState: AppState): void {
       appState.prewarmMeetingPipeline();
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error setting STT provider:", error);
+      log.error("Error setting STT provider:", error);
       try {
         creds.setSttProvider(previousProvider);
       } catch (rollbackErr) {
-        console.error("Failed to roll back STT provider:", rollbackErr);
+        log.error("Failed to roll back STT provider:", rollbackErr);
       }
       return { success: false, error: getErrorMessage(error) };
     }
@@ -152,7 +154,7 @@ export function registerSTTHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setGroqSttApiKey(apiKey);
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error saving Groq STT API key:", error);
+      log.error("Error saving Groq STT API key:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -163,7 +165,7 @@ export function registerSTTHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setOpenAiSttApiKey(apiKey);
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error saving OpenAI STT API key:", error);
+      log.error("Error saving OpenAI STT API key:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -174,7 +176,7 @@ export function registerSTTHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setDeepgramApiKey(apiKey);
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error saving Deepgram API key:", error);
+      log.error("Error saving Deepgram API key:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -186,7 +188,7 @@ export function registerSTTHandlers(appState: AppState): void {
       await appState.reconfigureSttProvider();
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error setting Groq STT model:", error);
+      log.error("Error setting Groq STT model:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -197,7 +199,7 @@ export function registerSTTHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setElevenLabsApiKey(apiKey);
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error saving ElevenLabs API key:", error);
+      log.error("Error saving ElevenLabs API key:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -208,7 +210,7 @@ export function registerSTTHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setAzureApiKey(apiKey);
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error saving Azure API key:", error);
+      log.error("Error saving Azure API key:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -220,7 +222,7 @@ export function registerSTTHandlers(appState: AppState): void {
       await appState.reconfigureSttProvider();
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error setting Azure region:", error);
+      log.error("Error setting Azure region:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -231,7 +233,7 @@ export function registerSTTHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setIbmWatsonApiKey(apiKey);
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error saving IBM Watson API key:", error);
+      log.error("Error saving IBM Watson API key:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -346,7 +348,7 @@ export function registerSTTHandlers(appState: AppState): void {
     } catch (error: unknown) {
       const axiosResp = (error as { response?: { data?: { error?: { message?: string }; message?: string } } })?.response;
       const msg = axiosResp?.data?.error?.message || axiosResp?.data?.message || getErrorMessage(error, 'Connection failed');
-      console.error("STT connection test failed:", msg);
+      log.error("STT connection test failed:", msg);
       return { success: false, error: msg };
     }
   });

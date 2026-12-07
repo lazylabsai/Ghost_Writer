@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { RefreshCw, ShieldCheck, Wifi, Smartphone, Copy, Check } from 'lucide-react';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('RemoteSyncSection');
 
 export const RemoteSyncSection: React.FC = () => {
     const [url, setUrl] = useState<string>('');
@@ -31,7 +33,7 @@ export const RemoteSyncSection: React.FC = () => {
                 setPort(savedPort);
             }
         } catch (error) {
-            console.error('Failed to load remote display data:', error);
+            log.error('Failed to load remote display data:', error);
         } finally {
             setIsLoading(false);
         }
@@ -49,7 +51,7 @@ export const RemoteSyncSection: React.FC = () => {
                 setUrl(res.url);
             }
         } catch (error) {
-            console.error('Failed to restart remote server:', error);
+            log.error('Failed to restart remote server:', error);
         } finally {
             setTimeout(() => setIsRestarting(false), 1000);
         }
@@ -71,7 +73,7 @@ export const RemoteSyncSection: React.FC = () => {
                     await window.electronAPI.setRemoteDisplayPin(newPin);
                 }
             } catch (error) {
-                console.error('Failed to save PIN:', error);
+                log.error('Failed to save PIN:', error);
             } finally {
                 setTimeout(() => setIsSavingPin(false), 500);
             }
@@ -90,7 +92,7 @@ export const RemoteSyncSection: React.FC = () => {
                     await window.electronAPI.setRemoteDisplayPort(portNum);
                 }
             } catch (error) {
-                console.error('Failed to save Port:', error);
+                log.error('Failed to save Port:', error);
             } finally {
                 setTimeout(() => setIsSavingPort(false), 500);
             }

@@ -3,6 +3,8 @@ import path from 'path';
 import fs from 'fs';
 const pdf = require('pdf-parse');
 import mammoth from 'mammoth';
+import { logger } from '../utils/logger';
+const log = logger.createChild('ContextDocumentManager');
 
 export class ContextDocumentManager {
     private static instance: ContextDocumentManager;
@@ -56,7 +58,7 @@ export class ContextDocumentManager {
                 return fs.readFileSync(this.resumePath, 'utf-8');
             }
         } catch (error) {
-            console.error('Error reading resume:', error);
+            log.error('Error reading resume:', error);
         }
         return '';
     }
@@ -67,7 +69,7 @@ export class ContextDocumentManager {
                 return fs.readFileSync(this.jdPath, 'utf-8');
             }
         } catch (error) {
-            console.error('Error reading JD:', error);
+            log.error('Error reading JD:', error);
         }
         return '';
     }
@@ -78,7 +80,7 @@ export class ContextDocumentManager {
                 return fs.readFileSync(this.projectKnowledgePath, 'utf-8');
             }
         } catch (error) {
-            console.error('Error reading project knowledge:', error);
+            log.error('Error reading project knowledge:', error);
         }
         return '';
     }
@@ -89,7 +91,7 @@ export class ContextDocumentManager {
                 return fs.readFileSync(this.agendaPath, 'utf-8');
             }
         } catch (error) {
-            console.error('Error reading agenda:', error);
+            log.error('Error reading agenda:', error);
         }
         return '';
     }
@@ -131,7 +133,7 @@ export class ContextDocumentManager {
 
             return text;
         } catch (error) {
-            console.error(`Error processing ${type} file:`, error);
+            log.error(`Error processing ${type} file:`, error);
             throw error;
         }
     }

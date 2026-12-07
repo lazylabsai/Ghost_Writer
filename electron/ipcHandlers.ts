@@ -28,6 +28,8 @@ import { setupSystemHandlers } from './ipc/systemHandlers';
 import { getErrorMessage } from '../shared/errorUtils';
 import type { MeetingStartMetadata } from '../shared/meetingTypes';
 import type { MeetingSummaryUpdates, UserProfileRecord } from '../shared/ipcTypes';
+import { logger } from './utils/logger';
+const log = logger.createChild('IPC');
 
 function buildGroundedChatSystemPrompt(appState: AppState): string {
   const isMeetingMode = appState.credentialsManager.getIsMeetingMode();
@@ -70,7 +72,7 @@ ${trimmedRecent}
 export function initializeIpcHandlers(appState: AppState): void {
   setupSystemHandlers();
   if (ipcHandlersInitialized) {
-    console.log('[IPC] Handlers already initialized, skipping');
+    log.info('Handlers already initialized, skipping');
     return;
   }
   ipcHandlersInitialized = true;
@@ -126,7 +128,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeIpcHandle("take-screenshot", async () => {
     try {
-      console.log("[IPC] take-screenshot called")
+      log.info("take-screenshot called")
       const screenshotPath = await appState.takeScreenshot()
       const preview = await appState.getImagePreview(screenshotPath)
 
@@ -138,11 +140,11 @@ export function initializeIpcHandlers(appState: AppState): void {
           win.webContents.send("screenshot-taken", { path: screenshotPath, preview })
         }
       }
-      console.log("[IPC] screenshot-taken event broadcast to all windows")
+      log.info("screenshot-taken event broadcast to all windows")
 
       return { path: screenshotPath, preview }
     } catch (error) {
-      console.error("[IPC] Error taking screenshot:", error)
+      log.error("Error taking screenshot:", error)
       throw error
     }
   })
@@ -309,7 +311,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       return DatabaseManager.getInstance().getUserProfile();
     } catch (err: unknown) {
-      console.error('[IPC] get-user-profile failed (database may not be initialized):', getErrorMessage(err));
+      log.error('get-user-profile failed (database may not be initialized):', getErrorMessage(err));
       return null;
     }
   });
@@ -319,7 +321,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       result = DatabaseManager.getInstance().saveUserProfile(profile);
     } catch (err: unknown) {
-      console.error('[IPC] save-user-profile database write failed:', getErrorMessage(err));
+      log.error('save-user-profile database write failed:', getErrorMessage(err));
       result = { success: false, error: 'Could not save your profile locally. Please restart the app and try again.' };
     }
 
@@ -348,7 +350,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         cloudSync = { success: true };
       }
     } catch (err: unknown) {
-      console.warn('[IPC] LicenseManager unavailable for background sync:', getErrorMessage(err));
+      log.warn('LicenseManager unavailable for background sync:', getErrorMessage(err));
       cloudSync = { success: false, error: 'Cloud sync is unavailable right now. Your profile was saved locally.' };
     }
 
@@ -410,11 +412,11 @@ export function initializeIpcHandlers(appState: AppState): void {
         options: { skipSystemPrompt: options?.skipSystemPrompt }
       });
 
-      console.log(`[IPC] gemini - chat response: `, result ? result.substring(0, 50) : "(empty)");
+      log.info(`gemini - chat response: `, result ? result.substring(0, 50) : "(empty)");
 
       // Don't process empty responses
       if (!result || result.trim().length === 0) {
-        console.warn("[IPC] Empty response from LLM, not updating IntelligenceManager");
+        log.warn("Empty response from LLM, not updating IntelligenceManager");
         throw new Error('The selected model returned an empty response.');
       }
 
@@ -430,9 +432,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       });
 
       // 2. Add assistant response and set as last message
-      console.log(`[IPC] Updating IntelligenceManager with assistant message...`);
+      log.info(`Updating IntelligenceManager with assistant message...`);
       intelligenceManager.addAssistantMessage(result);
-      console.log(`[IPC] Updated IntelligenceManager.Last message: `, intelligenceManager.getLastAssistantMessage()?.substring(0, 50));
+      log.info(`Updated IntelligenceManager.Last message: `, intelligenceManager.getLastAssistantMessage()?.substring(0, 50));
 
       const { RemoteServer } = require('./services/RemoteServer');
       RemoteServer.getInstance().pushAnswer(result);
@@ -450,7 +452,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Streaming IPC Handler
   safeIpcHandle("gemini-chat-stream", async (event, message: string, imagePath?: string, context?: string, options?: { skipSystemPrompt?: boolean }, imagePaths?: string[]): Promise<null> => {
     try {
-      console.log("[IPC] gemini-chat-stream started using LLMHelper.streamChat");
+      log.info("gemini-chat-stream started using LLMHelper.streamChat");
       if (appState.getIsMeetingActive() && !options?.skipSystemPrompt) {
         const result = await appState.getIntelligenceManager().runActiveSessionQuestion(message);
         const { RemoteServer } = require('./services/RemoteServer');
@@ -487,10 +489,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         const mergedContext = mergeRecentTranscriptContext(context, autoContext);
         if (mergedContext && mergedContext !== context) {
           context = mergedContext;
-          console.log(`[IPC] Merged recent live transcript into gemini-chat-stream context (${context.length} chars)`);
+          log.info(`Merged recent live transcript into gemini-chat-stream context (${context.length} chars)`);
         }
       } catch (ctxErr) {
-        console.warn("[IPC] Failed to merge live transcript context:", ctxErr);
+        log.warn("Failed to merge live transcript context:", ctxErr);
       }
 
       try {
@@ -525,14 +527,14 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
 
       } catch (streamError: unknown) {
-        console.error("[IPC] Streaming error:", streamError);
+        log.error("Streaming error:", streamError);
         event.sender.send("gemini-stream-error", getErrorMessage(streamError, "Unknown streaming error"));
       }
 
       return null; // Return null as data is sent via events
 
     } catch (error: unknown) {
-      console.error("[IPC] Error in gemini-chat-stream setup:", error);
+      log.error("Error in gemini-chat-stream setup:", error);
       throw error;
     }
   });
@@ -542,7 +544,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   })
 
   safeIpcHandle("quit-and-install-update", () => {
-    console.log('[IPC] quit-and-install-update handler called')
+    log.info('quit-and-install-update handler called')
     appState.quitAndInstallUpdate()
   })
 
@@ -636,7 +638,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       await appState.startMeeting(metadata);
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error starting meeting:", error);
+      log.error("Error starting meeting:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -646,7 +648,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       await appState.endMeeting();
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error ending meeting:", error);
+      log.error("Error ending meeting:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -686,7 +688,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     // Trigger RAG processing for the new demo meeting
     const ragManager = appState.getRAGManager();
     if (ragManager && ragManager.isReady()) {
-      ragManager.reprocessMeeting('demo-meeting').catch(console.error);
+      ragManager.reprocessMeeting('demo-meeting').catch((err: unknown) => log.error('Failed to reprocess demo meeting:', err));
     }
 
     BrowserWindow.getAllWindows().forEach((win) => {
@@ -709,10 +711,10 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {
         await shell.openExternal(url);
       } else {
-        console.warn(`[IPC] Blocked potentially unsafe open-external: ${url}`);
+        log.warn(`Blocked potentially unsafe open-external: ${url}`);
       }
     } catch {
-      console.warn(`[IPC] Invalid URL in open-external: ${url}`);
+      log.warn(`Invalid URL in open-external: ${url}`);
     }
   });
 

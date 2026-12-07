@@ -37,6 +37,8 @@ import { app } from 'electron';
 import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
+import { logger } from '../utils/logger';
+const log = logger.createChild('InstallPingManager');
 
 // ============================================================================
 // Configuration
@@ -81,10 +83,10 @@ export function getOrCreateInstallId(): string {
         // Generate new UUID
         const newId = randomUUID();
         fs.writeFileSync(installIdPath, newId, 'utf-8');
-        console.log('[InstallPingManager] Generated new install ID');
+        log.info('Generated new install ID');
         return newId;
     } catch (error) {
-        console.error('[InstallPingManager] Error managing install ID:', error);
+        log.error('Error managing install ID:', error);
         // Return a temporary ID if we can't persist (ping may repeat, but that's fine)
         return randomUUID();
     }
@@ -112,9 +114,9 @@ function hasInstallPingBeenSent(): boolean {
 function markInstallPingSent(): void {
     try {
         fs.writeFileSync(getInstallPingSentPath(), 'true', 'utf-8');
-        console.log('[InstallPingManager] Install ping marked as sent');
+        log.info('Install ping marked as sent');
     } catch (error) {
-        console.error('[InstallPingManager] Error marking ping as sent:', error);
+        log.error('Error marking ping as sent:', error);
     }
 }
 
@@ -136,13 +138,13 @@ export async function sendAnonymousInstallPing(): Promise<void> {
     try {
         // Early exit if no endpoint configured
         if (!INSTALL_PING_URL) {
-            console.log('[InstallPingManager] No ping endpoint configured, skipping');
+            log.info('No ping endpoint configured, skipping');
             return;
         }
 
         // Early exit if ping already sent
         if (hasInstallPingBeenSent()) {
-            console.log('[InstallPingManager] Install ping already sent, skipping');
+            log.info('Install ping already sent, skipping');
             return;
         }
 
@@ -157,7 +159,7 @@ export async function sendAnonymousInstallPing(): Promise<void> {
             platform: platform
         };
 
-        console.log('[InstallPingManager] Sending anonymous install ping...');
+        log.info('Sending anonymous install ping...');
 
         // Non-blocking fetch with timeout
         const controller = new AbortController();
@@ -176,15 +178,15 @@ export async function sendAnonymousInstallPing(): Promise<void> {
 
         if (response.ok) {
             markInstallPingSent();
-            console.log('[InstallPingManager] Install ping sent successfully');
+            log.info('Install ping sent successfully');
         } else {
             // Don't mark as sent on failure - will retry on next launch
-            console.log(`[InstallPingManager] Install ping failed with status: ${response.status}`);
+            log.info(`Install ping failed with status: ${response.status}`);
         }
     } catch (error) {
         // Silently fail - this is non-critical functionality
         // Common reasons: no network, endpoint doesn't exist yet, timeout
-        console.log('[InstallPingManager] Install ping failed (silent):', error instanceof Error ? error.message : 'Unknown error');
+        log.info('Install ping failed (silent):', error instanceof Error ? error.message : 'Unknown error');
     }
 }
 

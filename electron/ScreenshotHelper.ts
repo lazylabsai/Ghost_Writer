@@ -6,6 +6,8 @@ import { exec as execCb } from "node:child_process"
 import { promisify } from "node:util"
 import { randomUUID } from "node:crypto"
 import { app } from "electron"
+import { logger } from './utils/logger';
+const log = logger.createChild('ScreenshotHelper');
 
 const isDev = process.env.NODE_ENV === "development" && !app.isPackaged;
 
@@ -114,7 +116,7 @@ export class ScreenshotHelper {
           try {
             await fs.promises.unlink(removedPath)
           } catch (error) {
-            if (isDev) console.error("Error removing old screenshot:", error)
+            if (isDev) log.error("Error removing old screenshot:", error)
           }
         }
       }

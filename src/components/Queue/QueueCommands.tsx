@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from "react"
 import { IoLogOutOutline } from "react-icons/io5"
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('QueueCommands');
 
 interface QueueCommandsProps {
   onTooltipVisibilityChange: (visible: boolean, height: number) => void
@@ -30,22 +32,22 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
 
     // Check initial status
     window.electronAPI.getNativeAudioStatus().then((status) => {
-      console.log('[QueueCommands] Initial audio status:', status)
+      log.info('Initial audio status:', status)
       setIsNativeAudioConnected(status.connected)
       if (status.connected) {
         setAudioResult('🎤 Connected to native audio service')
       }
-    }).catch(err => console.error('Failed to get audio status:', err))
+    }).catch(err => log.error('Failed to get audio status:', err))
 
     // Connection status
     cleanupFns.push(window.electronAPI.onNativeAudioConnected(() => {
-      console.log('[QueueCommands] Native audio connected')
+      log.info('Native audio connected')
       setIsNativeAudioConnected(true)
       setAudioResult('🎤 Connected to native audio service')
     }))
 
     cleanupFns.push(window.electronAPI.onNativeAudioDisconnected(() => {
-      console.log('[QueueCommands] Native audio disconnected')
+      log.info('Native audio disconnected')
       setIsNativeAudioConnected(false)
       setAudioResult('⚠️ Disconnected from native audio service')
     }))
@@ -55,24 +57,24 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
       if (transcript.retracted && transcript.segmentId) {
         return
       }
-      console.log('[QueueCommands] Transcript:', transcript)
+      log.info('Transcript:', transcript)
       setAudioResult(`[${transcript.speaker}] ${transcript.text}`)
     }))
 
     // Suggestion events
     cleanupFns.push(window.electronAPI.onSuggestionProcessingStart(() => {
-      console.log('[QueueCommands] Generating suggestion...')
+      log.info('Generating suggestion...')
       setIsSuggestionLoading(true)
     }))
 
     cleanupFns.push(window.electronAPI.onSuggestionGenerated((data) => {
-      console.log('[QueueCommands] Suggestion received:', data)
+      log.info('Suggestion received:', data)
       setIsSuggestionLoading(false)
       setLatestSuggestion(data.suggestion)
     }))
 
     cleanupFns.push(window.electronAPI.onSuggestionError((error) => {
-      console.error('[QueueCommands] Suggestion error:', error)
+      log.error('Suggestion error:', error)
       setIsSuggestionLoading(false)
       setLatestSuggestion(`Error: ${error.error}`)
     }))

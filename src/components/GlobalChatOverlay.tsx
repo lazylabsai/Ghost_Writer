@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { X, Copy, Check, Globe, ArrowUp } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ghostWriterIcon from './icon.ico';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('GlobalChatOverlay');
 
 // ============================================
 // Types
@@ -83,7 +85,7 @@ const AssistantMessage: React.FC<{
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         } catch (err) {
-            console.error('Failed to copy:', err);
+            log.error('Failed to copy:', err);
         }
     };
 
@@ -271,12 +273,12 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
         if (!window.electronAPI) return;
 
         const removeListener = window.electronAPI.onScreenshotTaken((data) => {
-            console.log('[GlobalChat] Screenshot received:', data.path);
+            log.info('[GlobalChat] Screenshot received:', data.path);
             setAttachedImage(data);
         });
 
         const removeAttachedListener = window.electronAPI.onScreenshotAttached((data) => {
-            console.log('[GlobalChat] Screenshot attached manually:', data.path);
+            log.info('[GlobalChat] Screenshot attached manually:', data.path);
             setAttachedImage(data);
         });
 
@@ -373,7 +375,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
             });
 
             const errorCleanup = window.electronAPI?.onRAGStreamError((data: { error: string }) => {
-                console.error('[GlobalChat] RAG stream error:', data.error);
+                log.error('[GlobalChat] RAG stream error:', data.error);
                 setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
                 setErrorMessage("Couldn't get a response. Please try again.");
                 setChatState('error');
@@ -386,7 +388,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
             const result = await window.electronAPI?.ragQueryGlobal(question);
 
             if (result?.fallback) {
-                console.log("[GlobalChat] RAG unavailable, falling back to standard chat");
+                log.info("[GlobalChat] RAG unavailable, falling back to standard chat");
                 // Cleanup RAG listeners
                 tokenCleanup?.();
                 doneCleanup?.();
@@ -431,7 +433,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                 });
 
                 const oldErrorCleanup = window.electronAPI?.onGeminiStreamError((error: string) => {
-                    console.error('[GlobalChat] Stream error:', error);
+                    log.error('[GlobalChat] Stream error:', error);
                     setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
                     setErrorMessage("Couldn't get a response. Please check your settings.");
                     setChatState('error');
@@ -445,7 +447,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
             }
 
         } catch (error) {
-            console.error('[GlobalChat] Error:', error);
+            log.error('[GlobalChat] Error:', error);
             setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
             setErrorMessage("Something went wrong. Please try again.");
             setChatState('error');

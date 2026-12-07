@@ -15,6 +15,8 @@ import {
 import { getErrorMessage } from '../../shared/errorUtils';
 import type { AvailableLocalSttAccelerators } from '../../shared/ipcTypes';
 import type { NativeAudioModuleBindings } from './nativeAudioTypes';
+import { logger } from '../utils/logger';
+const log = logger.createChild('LocalSttModelManager');
 
 export interface LocalSttModelDownloadSource {
     url?: string;
@@ -207,10 +209,10 @@ export class LocalSttModelManager extends EventEmitter {
         } catch (error: unknown) {
             if (controller.signal.aborted) {
                 this.downloadErrors.set(modelId, 'Download cancelled');
-                console.warn(`[LocalSttModelManager] Download cancelled for model ${modelId}`);
+                log.warn(`Download cancelled for model ${modelId}`);
             } else {
                 this.downloadErrors.set(modelId, getErrorMessage(error));
-                console.error(`[LocalSttModelManager] Download error for model ${modelId}:`, error);
+                log.error(`Download error for model ${modelId}:`, error);
             }
             throw error;
         } finally {
@@ -295,7 +297,7 @@ export class LocalSttModelManager extends EventEmitter {
                     return this.readWavPcm16Mono16k(fixturePath, BENCHMARK_MAX_SECONDS);
                 }
             } catch (error) {
-                console.warn('[LocalSttModelManager] Benchmark fixture could not be used:', error);
+                log.warn('Benchmark fixture could not be used:', error);
             }
         }
         return Buffer.alloc(BENCHMARK_SAMPLE_RATE * BENCHMARK_FALLBACK_SECONDS * 2);
@@ -628,7 +630,7 @@ export class LocalSttModelManager extends EventEmitter {
                 this.state = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
             }
         } catch (error) {
-            console.warn('[LocalSttModelManager] Failed to load state:', error);
+            log.warn('Failed to load state:', error);
             this.state = {};
         }
     }

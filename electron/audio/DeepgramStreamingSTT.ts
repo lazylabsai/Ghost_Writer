@@ -14,6 +14,8 @@ import crypto from 'crypto';
 import WebSocket from 'ws';
 import { ENGLISH_VARIANTS } from '../config/languages';
 import { getErrorMessage } from '../../shared/errorUtils';
+import { logger } from '../utils/logger';
+const log = logger.createChild('DeepgramStreamingSTT');
 
 interface DeepgramStreamingMessage {
     type?: string;
@@ -105,19 +107,19 @@ export class DeepgramStreamingSTT extends EventEmitter {
 
     public setSampleRate(rate: number): void {
         this.sampleRate = rate;
-        console.log(`[DeepgramStreaming] Sample rate set to ${rate}`);
+        log.info(`[DeepgramStreaming] Sample rate set to ${rate}`);
     }
 
     public setAudioChannelCount(count: number): void {
         this.numChannels = count;
-        console.log(`[DeepgramStreaming] Channel count set to ${count}`);
+        log.info(`[DeepgramStreaming] Channel count set to ${count}`);
     }
 
     /** Set Deepgram recognition language from the configured app language key. */
     public setRecognitionLanguage(key: string): void {
         const variant = ENGLISH_VARIANTS[key];
         this.language = variant?.primary || key || DEFAULT_LANGUAGE;
-        console.log(`[DeepgramStreaming] Language set to ${this.language}`);
+        log.info(`[DeepgramStreaming] Language set to ${this.language}`);
     }
 
     /** No-op - no Google credentials needed */
@@ -157,7 +159,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
         this.totalAudioBytesAccepted = 0;
         this.connectionBaseSeconds = 0;
         this.activeUtterances.clear();
-        console.log('[DeepgramStreaming] Stopped');
+        log.info('[DeepgramStreaming] Stopped');
     }
 
     public recover(): void {
@@ -205,7 +207,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
 
         const url = buildDeepgramStreamingUrl(this.sampleRate, this.numChannels, this.language);
 
-        console.log(`[DeepgramStreaming] Connecting (rate=${this.sampleRate}, ch=${this.numChannels})...`);
+        log.info(`[DeepgramStreaming] Connecting (rate=${this.sampleRate}, ch=${this.numChannels})...`);
 
         return new Promise<void>((resolve, reject) => {
             let settled = false;
@@ -250,13 +252,13 @@ export class DeepgramStreamingSTT extends EventEmitter {
                 try {
                     this.handleMessage(JSON.parse(data.toString()));
                 } catch (err) {
-                    console.error('[DeepgramStreaming] Parse error:', err);
+                    log.error('[DeepgramStreaming] Parse error:', err);
                 }
             });
 
             this.ws.on('error', (err: Error) => {
                 clearTimeout(connectTimeout);
-                console.error('[DeepgramStreaming] WebSocket error:', err.message);
+                log.error('[DeepgramStreaming] WebSocket error:', err.message);
                 this.emit('error', err);
                 failInitialConnection(err);
             });
@@ -295,7 +297,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
         );
         this.reconnectAttempts++;
 
-        console.log(`[DeepgramStreaming] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})...`);
+        log.info(`[DeepgramStreaming] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})...`);
 
         this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;

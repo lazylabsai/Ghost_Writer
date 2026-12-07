@@ -12,6 +12,8 @@ import {
     formatGroundingProfileForPrompt,
     validateInterviewAnswerGrounding,
 } from "../InterviewGrounding";
+import { logger } from '../../utils/logger';
+const log = logger.createChild('InterviewCopilot');
 
 function classifyManualQuestion(question: string): ConversationIntent {
     return classifyIntent(question, `[INTERVIEWER]: ${question}`, 0).intent;
@@ -150,8 +152,8 @@ export class InterviewCopilot {
 
                     const retryValidation = validateInterviewAnswerGrounding(retryResponse, groundingProfile);
                     if (!retryValidation.valid) {
-                        console.warn(
-                            '[InterviewCopilot] Grounding retry still flagged heuristics; returning safer retry response:',
+                        log.warn(
+                            'Grounding retry still flagged heuristics; returning safer retry response:',
                             retryValidation.violations
                         );
                     }
@@ -168,12 +170,12 @@ export class InterviewCopilot {
             const provider = this.llmHelper.getCurrentProvider();
             if (currentModel && provider) {
                 costTracker.trackUsage(provider, currentModel, inputTokens, outputTokens).catch(err => {
-                    console.error("Failed to track cost:", err);
+                    log.error("Failed to track cost:", err);
                 });
             }
 
         } catch (error) {
-            console.error("[InterviewCopilot] Stream failed:", error);
+            log.error("Stream failed:", error);
             throw error;
         }
     }
@@ -243,15 +245,15 @@ export class InterviewCopilot {
 
             const retryValidation = validateInterviewAnswerGrounding(retryResponse, groundingProfile);
             if (!retryValidation.valid) {
-                console.warn(
-                    '[InterviewCopilot] Manual grounding retry still flagged heuristics; returning safer retry response:',
+                log.warn(
+                    'Manual grounding retry still flagged heuristics; returning safer retry response:',
                     retryValidation.violations
                 );
             }
             return (retryResponse.trim() || fullResponse).trim();
 
         } catch (error) {
-            console.error("[InterviewCopilot] Manual generation failed:", error);
+            log.error("Manual generation failed:", error);
             throw error;
         }
     }

@@ -1,5 +1,7 @@
 import { app, BrowserWindow, globalShortcut } from "electron";
 import { AppState } from "./main";
+import { logger } from './utils/logger';
+const log = logger.createChild('shortcuts');
 
 type ShortcutDefinition = {
   accelerator: string;
@@ -58,14 +60,14 @@ export class ShortcutsHelper {
         globalShortcut.register(accelerator, handler);
       } catch (error) {
         if (logFailures && !optional) {
-          console.warn(`[Shortcuts] Error registering ${label} (${accelerator})`, error);
+          log.warn(`Error registering ${label} (${accelerator})`, error);
         }
       }
 
       const registered = globalShortcut.isRegistered(accelerator);
       if (!registered) {
         if (logFailures && !optional) {
-          console.warn(`[Shortcuts] Failed to register ${label} (${accelerator})`);
+          log.warn(`Failed to register ${label} (${accelerator})`);
         }
         if (!optional) {
           failedRequired.push(definition);
@@ -164,7 +166,7 @@ export class ShortcutsHelper {
       accelerator: "CommandOrControl+M",
       handler: () => {
         const isClickThrough = this.appState.getWindowHelper().toggleClickThrough();
-        console.log(`[Shortcuts] Click-through mode: ${isClickThrough ? 'Enabled' : 'Disabled'}`);
+        log.info(`Click-through mode: ${isClickThrough ? 'Enabled' : 'Disabled'}`);
       },
       label: "toggle click-through",
     });
@@ -210,10 +212,10 @@ export class ShortcutsHelper {
     logFailures: boolean
   ): void {
     const screenshotHandler = async () => {
-      console.log("[Shortcuts] Screenshot shortcut pressed - taking screenshot...");
+      log.info("Screenshot shortcut pressed - taking screenshot...");
       try {
         const screenshotPath = await this.appState.takeScreenshot();
-        console.log("[Shortcuts] Screenshot saved:", screenshotPath);
+        log.info("Screenshot saved:", screenshotPath);
         const preview = await this.appState.getImagePreview(screenshotPath);
 
         await new Promise((resolve) => setTimeout(resolve, 150));
@@ -232,9 +234,9 @@ export class ShortcutsHelper {
           }
         }
 
-        console.log(`[Shortcuts] screenshot-taken event sent to ${sent} window(s)`);
+        log.info(`screenshot-taken event sent to ${sent} window(s)`);
       } catch (error) {
-        console.error("[Shortcuts] Error capturing screenshot:", error);
+        log.error("Error capturing screenshot:", error);
       }
     };
 
@@ -248,9 +250,9 @@ export class ShortcutsHelper {
       if (registerShortcut({ accelerator, handler: screenshotHandler, label: "screenshot" })) {
         this.activeScreenshotShortcut = accelerator;
         if (accelerator === "CommandOrControl+H") {
-          console.log("[Shortcuts] Ctrl+H registered as screenshot shortcut");
+          log.info("Ctrl+H registered as screenshot shortcut");
         } else if (logFailures) {
-          console.warn(`[Shortcuts] Ctrl+H unavailable - registered ${accelerator} instead`);
+          log.warn(`Ctrl+H unavailable - registered ${accelerator} instead`);
         }
         return;
       }
@@ -258,7 +260,7 @@ export class ShortcutsHelper {
 
     this.activeScreenshotShortcut = "Unbound";
     if (logFailures) {
-      console.error("[Shortcuts] Failed to register any screenshot shortcut (Ctrl+H family).");
+      log.error("Failed to register any screenshot shortcut (Ctrl+H family).");
     }
   }
 

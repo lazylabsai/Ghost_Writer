@@ -21,6 +21,8 @@ import { APP_VERSION } from '../lib/appVersion';
 import type { DiarizationMode, VoiceEnrollmentProfile } from '../../shared/meetingTypes';
 import type { DiarizationModelStatus, RecognitionLanguageOption } from '../../shared/ipcTypes';
 import { VOICE_ENROLLMENT_SAMPLE_DURATION_SECONDS } from '../lib/voiceEnrollmentGuidance';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('SettingsOverlay');
 
 interface AudioContextWithSink extends AudioContext {
     setSinkId?: (sinkId: string) => Promise<void>;
@@ -259,7 +261,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
     useEffect(() => {
         if (window.electronAPI?.onAudioCaptureFallback) {
             const unsubscribe = window.electronAPI.onAudioCaptureFallback((data: { reason: string }) => {
-                console.warn('[Settings] Native audio fallback triggered:', data.reason);
+                log.warn('Native audio fallback triggered:', data.reason);
                 setAudioFallbackActive(true);
             });
             return () => unsubscribe();
@@ -399,7 +401,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
     useEffect(() => {
         window.electronAPI.getAppSettings().then((settings) => {
             setShowTranscript(settings.participantTranscriptVisible);
-        }).catch(console.error);
+        }).catch((err: unknown) => log.error('Failed to load app settings:', err));
         return window.electronAPI.onAppSettingsChanged((settings) => {
             setShowTranscript(settings.participantTranscriptVisible);
             setRecognitionLanguage(settings.recognitionLanguage);
@@ -482,7 +484,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                     setHasStoredIbmWatsonKey(creds.hasIbmWatsonKey);
                 }
             } catch (e) {
-                console.error('Failed to load STT settings:', e);
+                log.error('Failed to load STT settings:', e);
             }
         };
         if (isOpen) loadSttSettings();
@@ -577,7 +579,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
         try {
             await window.electronAPI?.setSttProvider?.(provider);
         } catch (e) {
-            console.error('Failed to set STT provider:', e);
+            log.error('Failed to set STT provider:', e);
         }
     };
 
@@ -608,7 +610,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
             setSttSaved(true);
             setTimeout(() => setSttSaved(false), 2000);
         } catch (e) {
-            console.error(`Failed to save ${provider} STT key:`, e);
+            log.error(`Failed to save ${provider} STT key:`, e);
         } finally {
             setSttSaving(false);
         }
@@ -657,7 +659,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
         try {
             await window.electronAPI.checkForUpdates();
         } catch (error) {
-            console.error("Failed to check for updates:", error);
+            log.error("Failed to check for updates:", error);
             setUpdateStatus('error');
             setTimeout(() => setUpdateStatus('idle'), 3000);
         }
@@ -679,7 +681,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                 setTimeout(() => setUpdateStatus('idle'), 3000);
             }),
             window.electronAPI.onUpdateError((err) => {
-                console.error('[Settings] Update error:', err);
+                log.error('Update error:', err);
                 setUpdateStatus('error');
                 setTimeout(() => setUpdateStatus('idle'), 3000);
             })
@@ -738,7 +740,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                         setSelectedOutput(outputs[0].id);
                     }
                 } catch (e) {
-                    console.error("Error loading native devices:", e);
+                    log.error("Error loading native devices:", e);
                 }
             };
             loadDevices();
@@ -755,9 +757,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
             const startNativeAudioTest = async () => {
                 try {
                     await window.electronAPI?.startAudioTest?.(selectedInput || undefined);
-                    console.log("[Settings] Started native audio test");
+                    log.info("Started native audio test");
                 } catch (e) {
-                    console.error("[Settings] Failed to start native audio test:", e);
+                    log.error("Failed to start native audio test:", e);
                 }
             };
 
@@ -1150,7 +1152,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                                         await window.electronAPI.downloadUpdate();
                                                                         onClose(); // Close settings to show the banner
                                                                     } catch (err) {
-                                                                        console.error("Failed to start download:", err);
+                                                                        log.error("Failed to start download:", err);
                                                                     }
                                                                 } else {
                                                                     handleCheckForUpdates();
@@ -1350,7 +1352,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                                         try {
                                                                             await window.electronAPI?.setGroqSttModel?.(m.id);
                                                                         } catch (e) {
-                                                                            console.error('Failed to set Groq model:', e);
+                                                                            log.error('Failed to set Groq model:', e);
                                                                         }
                                                                     }}
                                                                     className={`rounded-lg px-3 py-2.5 text-left transition-all duration-200 ease-in-out active:scale-[0.98] ${groqSttModel === m.id
@@ -1681,7 +1683,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                             try {
                                                                 const AudioContext = window.AudioContext || (window as AudioContextWindow).webkitAudioContext;
                                                                 if (!AudioContext) {
-                                                                    console.error("Web Audio API not supported");
+                                                                    log.error("Web Audio API not supported");
                                                                     return;
                                                                 }
 
@@ -1706,14 +1708,14 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                                     try {
                                                                         await ctx.setSinkId(selectedOutput);
                                                                     } catch (e) {
-                                                                        console.warn("Error setting sink for AudioContext", e);
+                                                                        log.warn("Error setting sink for AudioContext", e);
                                                                     }
                                                                 }
 
                                                                 oscillator.start();
                                                                 oscillator.stop(ctx.currentTime + 1.0);
                                                             } catch (e) {
-                                                                console.error("Error playing test sound", e);
+                                                                log.error("Error playing test sound", e);
                                                             }
                                                         }}
                                                         className="text-xs bg-bg-input hover:bg-bg-elevated text-text-primary px-3 py-1.5 rounded-md transition-colors flex items-center gap-2"

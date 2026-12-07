@@ -64,6 +64,7 @@ import { ContextDocumentManager } from './services/ContextDocumentManager';
 import { CredentialsManager } from './services/CredentialsManager';
 const crypto = require('crypto');
 import { app } from 'electron';
+const log = logger.createChild('IntelligenceManager');
 
 
 export const GEMINI_FLASH_MODEL = "gemini-3-flash-preview";
@@ -289,7 +290,7 @@ export class IntelligenceManager extends EventEmitter {
         this.initializeLLMs();
         // switchToGemini is async - must catch the promise, not use sync try/catch
         this.llmHelper.switchToGemini(undefined, modelName).catch((err: unknown) => {
-            console.warn(`[IntelligenceManager] Could not switch to ${modelName}: ${err instanceof Error ? err.message : err}`);
+            log.warn(`Could not switch to ${modelName}: ${err instanceof Error ? err.message : err}`);
         });
     }
 
@@ -405,12 +406,12 @@ export class IntelligenceManager extends EventEmitter {
 
         const cleanText = text.trim();
         if (cleanText.length < 10) {
-            console.warn(`[IntelligenceManager] Ignored short message (<10 chars)`);
+            log.warn(`Ignored short message (<10 chars)`);
             return;
         }
 
         if (cleanText.includes("I'm not sure") || cleanText.includes("I can't answer")) {
-            console.warn(`[IntelligenceManager] Ignored fallback message`);
+            log.warn(`Ignored fallback message`);
             return;
         }
 
@@ -835,9 +836,9 @@ export class IntelligenceManager extends EventEmitter {
      * Modify the last assistant message
      */
     async runFollowUp(intent: string, userRequest?: string, imagePath?: string): Promise<string | null> {
-        console.log(`[IntelligenceManager] runFollowUp called with intent: ${intent}`);
+        log.info(`runFollowUp called with intent: ${intent}`);
         if (!this.lastAssistantMessage) {
-            console.warn('[IntelligenceManager] No lastAssistantMessage found for follow-up');
+            log.warn('No lastAssistantMessage found for follow-up');
             return null;
         }
 
@@ -845,7 +846,7 @@ export class IntelligenceManager extends EventEmitter {
 
         try {
             if (!this.followUpLLM) {
-                console.error('[IntelligenceManager] FollowUpLLM not initialized');
+                log.error('FollowUpLLM not initialized');
                 this.setMode('idle');
                 return null;
             }
@@ -914,7 +915,7 @@ export class IntelligenceManager extends EventEmitter {
      * Neutral conversation summary
      */
     async runRecap(): Promise<string | null> {
-        console.log('[IntelligenceManager] runRecap called');
+        log.info('runRecap called');
         this.setMode('recap');
 
         try {
@@ -961,19 +962,19 @@ export class IntelligenceManager extends EventEmitter {
      * Suggest strategic questions for the user to ask
      */
     async runFollowUpQuestions(imagePath?: string): Promise<string | null> {
-        console.log('[IntelligenceManager] runFollowUpQuestions called');
+        log.info('runFollowUpQuestions called');
         this.setMode('follow_up_questions');
 
         try {
             if (!this.followUpQuestionsLLM) {
-                console.error('[IntelligenceManager] FollowUpQuestionsLLM not initialized');
+                log.error('FollowUpQuestionsLLM not initialized');
                 this.setMode('idle');
                 return null;
             }
 
             const context = this.getFormattedContext(120);
             if (!context) {
-                console.warn('[IntelligenceManager] No context available for follow-up questions');
+                log.warn('No context available for follow-up questions');
                 this.setMode('idle');
                 return null;
             }
@@ -1079,7 +1080,7 @@ export class IntelligenceManager extends EventEmitter {
         if (segment.speaker === 'interviewer') {
             // DEBUG LOGGING
             if (Math.random() < 0.05 || segment.final) {
-                console.log(`[IntelligenceManager] RX Interviewer Segment: Final=${segment.final} Text="${segment.text.substring(0, 50)}..."`);
+                log.info(`RX Interviewer Segment: Final=${segment.final} Text="${segment.text.substring(0, 50)}..."`);
             }
 
             if (!segment.final) {
@@ -1141,11 +1142,11 @@ export class IntelligenceManager extends EventEmitter {
      * Returns immediately so UI can switch.
      */
     public async stopMeeting(): Promise<void> {
-        console.log('[IntelligenceManager] Stopping meeting and queueing save...');
+        log.info('Stopping meeting and queueing save...');
 
         // 0. Force-save any pending interim transcript (e.g. interviewer was speaking when stopped)
         if (this.lastInterimInterviewer) {
-            console.log('[IntelligenceManager] Force-saving pending interim transcript:', this.lastInterimInterviewer.text);
+            log.info('Force-saving pending interim transcript:', this.lastInterimInterviewer.text);
             // Clone and mark as final so addTranscript accepts it
             const finalSegment = { ...this.lastInterimInterviewer, final: true };
             this.addTranscript(finalSegment);
@@ -1155,7 +1156,7 @@ export class IntelligenceManager extends EventEmitter {
         // 1. Snapshot valid data BEFORE resetting
         const durationMs = Date.now() - this.sessionStartTime;
         if (durationMs < 1000) {
-            console.log("Meeting too short, ignoring.");
+            log.info("Meeting too short, ignoring.");
             this.reset();
             return;
         }
@@ -1208,10 +1209,10 @@ export class IntelligenceManager extends EventEmitter {
 
             // 5. Trigger Background processing
             this.processAndSaveMeeting(snapshot, meetingId).catch(err => {
-                console.error('[IntelligenceManager] Background processing failed:', err);
+                log.error('Background processing failed:', err);
             });
         } catch (e) {
-            console.error('[IntelligenceManager] Failed to save placeholder meeting:', e);
+            log.error('Failed to save placeholder meeting:', e);
         }
         // Notify Frontend
         const wins = (require('electron') as { BrowserWindow: typeof import('electron').BrowserWindow }).BrowserWindow.getAllWindows();
@@ -1366,7 +1367,7 @@ export class IntelligenceManager extends EventEmitter {
                     title = this.buildFallbackMeetingTitle(data.transcript, data.startTime);
                 }
                 summaryData = this.buildFallbackMeetingSummary(data.transcript, Boolean(options.recoveryMode), sessionMode);
-                console.log(`[IntelligenceManager] Skipped AI meeting metadata generation for ${meetingId}`);
+                log.info(`Skipped AI meeting metadata generation for ${meetingId}`);
             } else {
                 // Generate Title (only if not set by calendar)
                 if (!data.meetingMetadata || !data.meetingMetadata.title) {
@@ -1384,16 +1385,16 @@ export class IntelligenceManager extends EventEmitter {
                             keyPoints: result.decisions || [],
                             actionItems: result.actionItems || []
                         };
-                        console.log(`[IntelligenceManager] Summary generated via MeetingSummarizer`);
+                        log.info(`Summary generated via MeetingSummarizer`);
                     } else {
-                        console.warn('[IntelligenceManager] MeetingSummarizer returned empty summary');
+                        log.warn('MeetingSummarizer returned empty summary');
                     }
                 } else {
-                    console.log("Transcript too short for summary generation.");
+                    log.info("Transcript too short for summary generation.");
                 }
             }
         } catch (e) {
-            console.error("Error generating meeting metadata", e);
+            log.error("Error generating meeting metadata", e);
         }
 
         try {
@@ -1440,7 +1441,7 @@ export class IntelligenceManager extends EventEmitter {
             this.emit('meeting_processed', meetingId);
 
         } catch (error) {
-            console.error('[IntelligenceManager] Failed to save meeting:', error);
+            log.error('Failed to save meeting:', error);
         } finally {
             // ALWAYS Notify Frontend to refresh list - even if summarized failed
             const wins = (require('electron') as { BrowserWindow: typeof import('electron').BrowserWindow }).BrowserWindow.getAllWindows();
@@ -1452,23 +1453,23 @@ export class IntelligenceManager extends EventEmitter {
      * Recover meetings that were started but not fully processed (e.g. app crash)
      */
     public async recoverUnprocessedMeetings(): Promise<void> {
-        console.log('[IntelligenceManager] Checking for unprocessed meetings...');
+        log.info('Checking for unprocessed meetings...');
         const db = DatabaseManager.getInstance();
         const unprocessed = db.getUnprocessedMeetings();
 
         if (unprocessed.length === 0) {
-            console.log('[IntelligenceManager] No unprocessed meetings found.');
+            log.info('No unprocessed meetings found.');
             return;
         }
 
-        console.log(`[IntelligenceManager] Found ${unprocessed.length} unprocessed meetings. recovering...`);
+        log.info(`Found ${unprocessed.length} unprocessed meetings. recovering...`);
 
         for (const m of unprocessed) {
             try {
                 const details = db.getMeetingDetails(m.id);
                 if (!details) continue;
 
-                console.log(`[IntelligenceManager] Recovering meeting ${m.id}...`);
+                log.info(`Recovering meeting ${m.id}...`);
 
                 // Reconstruct context from transcript
                 // Format: [SPEAKER]: text
@@ -1503,10 +1504,10 @@ export class IntelligenceManager extends EventEmitter {
                 };
 
                 await this.processAndSaveMeeting(snapshot, m.id, { skipLlm: true, recoveryMode: true });
-                console.log(`[IntelligenceManager] Recovered meeting ${m.id}`);
+                log.info(`Recovered meeting ${m.id}`);
 
             } catch (e) {
-                console.error(`[IntelligenceManager] Failed to recover meeting ${m.id}`, e);
+                log.error(`Failed to recover meeting ${m.id}`, e);
             }
         }
     }

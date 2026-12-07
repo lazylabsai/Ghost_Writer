@@ -6,6 +6,8 @@ import type { AppState } from "../main";
 import type { CalendarManager as CalendarManagerType } from "../services/CalendarManager";
 import type { FollowUpEmailInput } from "../utils/emailUtils";
 import { getErrorMessage } from "../../shared/errorUtils";
+import { logger } from '../utils/logger';
+const log = logger.createChild('calendarEmailHandlers');
 
 function getCalendarModule() {
   return require('../services/CalendarManager') as {
@@ -32,7 +34,7 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
       await CalendarManager.getInstance().startAuthFlow();
       return { success: true };
     } catch (error: unknown) {
-      console.error("Calendar auth error:", error);
+      log.error("Calendar auth error:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });
@@ -94,7 +96,7 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
 
       return emailBody;
     } catch (error: unknown) {
-      console.error("Error generating follow-up email:", error);
+      log.error("Error generating follow-up email:", error);
       throw error;
     }
   });
@@ -104,7 +106,7 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
       const { extractEmailsFromTranscript } = require('../utils/emailUtils');
       return extractEmailsFromTranscript(transcript);
     } catch (error: unknown) {
-      console.error("Error extracting emails:", error);
+      log.error("Error extracting emails:", error);
       return [];
     }
   });
@@ -131,7 +133,7 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
 
       return [];
     } catch (error: unknown) {
-      console.error("Error getting calendar attendees:", error);
+      log.error("Error getting calendar attendees:", error);
       return [];
     }
   });
@@ -143,7 +145,7 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
       await shell.openExternal(mailtoUrl);
       return { success: true };
     } catch (error: unknown) {
-      console.error("Error opening mailto:", error);
+      log.error("Error opening mailto:", error);
       return { success: false, error: getErrorMessage(error) };
     }
   });

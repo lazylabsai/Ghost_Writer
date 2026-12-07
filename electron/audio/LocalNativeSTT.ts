@@ -3,6 +3,8 @@ import { LocalSttModelManager } from './LocalSttModelManager';
 import { resolveLocalSttChunkIntervalMs, resolveMinBufferBytesForInterval } from '../utils/localSttTiming';
 import type { NativeLocalTranscriptionEngine, NativeTranscriptionResult } from './nativeAudioTypes';
 import { getErrorMessage } from '../../shared/errorUtils';
+import { logger } from '../utils/logger';
+const log = logger.createChild('LocalNativeSTT');
 
 const SILENCE_RMS_THRESHOLD = 300;
 const NON_SPEECH_TRANSCRIPT_PATTERNS = [
@@ -132,7 +134,7 @@ export class LocalNativeSTT extends EventEmitter {
             }
             await LocalNativeSTT.ensureSharedEngineLoaded(manager);
         } catch (error) {
-            console.warn('[LocalNativeSTT] Background prewarm skipped:', error);
+            log.warn('Background prewarm skipped:', error);
         }
     }
 
@@ -141,7 +143,7 @@ export class LocalNativeSTT extends EventEmitter {
             try {
                 sharedEngine.unloadModel();
             } catch (error) {
-                console.warn('[LocalNativeSTT] Failed to unload shared engine:', error);
+                log.warn('Failed to unload shared engine:', error);
             }
         }
         sharedEngine = null;
@@ -163,7 +165,7 @@ export class LocalNativeSTT extends EventEmitter {
         }
 
         if (requestedOrt === 'directml' && selected.engineType === 'moonshine-streaming') {
-            console.warn(`[LocalNativeSTT] ${selected.name} is not reliable on DirectML in this runtime; using CPU for ONNX.`);
+            log.warn(`${selected.name} is not reliable on DirectML in this runtime; using CPU for ONNX.`);
             manager.setAccelerator({ ort: 'cpu' });
             directMlRuntimeFallbackModels.add(selected.id);
             return 'cpu';
@@ -219,7 +221,7 @@ export class LocalNativeSTT extends EventEmitter {
                     const gpu = await GPUHelper.detectGPU();
                     whisperAccel = (process.platform === 'darwin' || gpu.isNvidia) ? 'gpu' : 'cpu';
                 } catch (err) {
-                    console.warn('[LocalNativeSTT] auto GPU detection failed, fallback CPU', err);
+                    log.warn('auto GPU detection failed, fallback CPU', err);
                     whisperAccel = 'cpu';
                 }
             }
@@ -323,7 +325,7 @@ export class LocalNativeSTT extends EventEmitter {
                 throw error;
             }
 
-            console.warn(`[LocalNativeSTT] DirectML failed for ${selected.name}; retrying this model on CPU.`, getErrorMessage(error));
+            log.warn(`DirectML failed for ${selected.name}; retrying this model on CPU.`, getErrorMessage(error));
             directMlRuntimeFallbackModels.add(selected.id);
             this.manager.setAccelerator({ ort: 'cpu' });
             LocalNativeSTT.unloadSharedEngine();

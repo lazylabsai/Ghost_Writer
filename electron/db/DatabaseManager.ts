@@ -7,6 +7,7 @@ import { logger, ModuleLogger } from '../utils/logger';
 import { normalizeUserProfile } from '../utils/userIdentity';
 import type { AudioSource, SpeakerRole } from '../../shared/meetingTypes';
 import { migrateDatabase } from './migrations/DatabaseMigrator';
+const log = logger.createChild('DatabaseManager');
 
 // Interfaces for our data objects
 export interface Meeting {
@@ -188,7 +189,7 @@ export class DatabaseManager {
                     fs.unlinkSync(screenshotPath);
                 }
             } catch (error) {
-                console.warn(`[DatabaseManager] Failed to delete screenshot ${screenshotPath}:`, error);
+                log.warn(`Failed to delete screenshot ${screenshotPath}:`, error);
             }
         }
     }
@@ -271,14 +272,14 @@ export class DatabaseManager {
             const savedProfile = this.getUserProfile();
             return { success: true, profile: savedProfile || undefined };
         } catch (error) {
-            console.error('[DatabaseManager] Failed to save user profile:', error);
+            log.error('Failed to save user profile:', error);
             return { success: false, error: error instanceof Error ? error.message : 'Failed to save profile.' };
         }
     }
 
     public saveMeeting(meeting: Meeting, startTimeMs: number, durationMs: number) {
         if (!this.db) {
-            console.error('[DatabaseManager] DB not initialized');
+            log.error('DB not initialized');
             return;
         }
 
@@ -392,7 +393,7 @@ export class DatabaseManager {
             runTransaction();
             // Successfully saved meeting
         } catch (err) {
-            console.error(`[DatabaseManager] Failed to save meeting ${meeting.id}`, err);
+            log.error(`Failed to save meeting ${meeting.id}`, err);
             throw err;
         }
     }
@@ -404,7 +405,7 @@ export class DatabaseManager {
             const info = stmt.run(title, id);
             return info.changes > 0;
         } catch (error) {
-            console.error(`[DatabaseManager] Failed to update title for meeting ${id}:`, error);
+            log.error(`Failed to update title for meeting ${id}:`, error);
             return false;
         }
     }
@@ -446,7 +447,7 @@ export class DatabaseManager {
             return info.changes > 0;
 
         } catch (error) {
-            console.error(`[DatabaseManager] Failed to update summary for meeting ${id}:`, error);
+            log.error(`Failed to update summary for meeting ${id}:`, error);
             return false;
         }
     }
@@ -582,7 +583,7 @@ export class DatabaseManager {
             const row = this.db.prepare('SELECT screenshots_json FROM meetings WHERE id = ?').get(id) as { screenshots_json?: string | null } | undefined;
             const stmt = this.db.prepare('DELETE FROM meetings WHERE id = ?');
             const info = stmt.run(id);
-            console.log(`[DatabaseManager] Deleted meeting ${id}. Changes: ${info.changes}`);
+            log.info(`Deleted meeting ${id}. Changes: ${info.changes}`);
             if (info.changes > 0 && row?.screenshots_json) {
                 try {
                     const screenshots = JSON.parse(row.screenshots_json || '[]');
@@ -595,7 +596,7 @@ export class DatabaseManager {
             }
             return info.changes > 0;
         } catch (error) {
-            console.error(`[DatabaseManager] Failed to delete meeting ${id}:`, error);
+            log.error(`Failed to delete meeting ${id}:`, error);
             return false;
         }
     }
@@ -669,7 +670,7 @@ export class DatabaseManager {
             // All data cleared
             return true;
         } catch (error) {
-            console.error('[DatabaseManager] Failed to clear all data:', error);
+            log.error('Failed to clear all data:', error);
             return false;
         }
     }
@@ -680,7 +681,7 @@ export class DatabaseManager {
         // Check if demo meeting already exists
         const existing = this.db.prepare('SELECT id FROM meetings WHERE id = ?').get('demo-meeting');
         if (existing) {
-            console.log('[DatabaseManager] Demo meeting already exists, overwriting with latest version.');
+            log.info('Demo meeting already exists, overwriting with latest version.');
             this.deleteMeeting('demo-meeting');
         }
 

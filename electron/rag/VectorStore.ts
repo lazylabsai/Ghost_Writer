@@ -4,6 +4,8 @@
 
 import Database from 'better-sqlite3';
 import { Chunk } from './SemanticChunker';
+import { logger } from '../utils/logger';
+const log = logger.createChild('VectorStore');
 
 export interface StoredChunk extends Chunk {
     id: number;
@@ -57,7 +59,7 @@ export class VectorStore {
 
         const embedding = this.blobToEmbedding(sample.embedding);
         if (embedding.length !== 384) {
-            console.log(`[VectorStore] Dimension mismatch detected (${embedding.length} != 384). Clearing legacy embeddings...`);
+            log.info(`Dimension mismatch detected (${embedding.length} != 384). Clearing legacy embeddings...`);
             this.db.prepare('UPDATE chunks SET embedding = NULL').run();
             this.db.prepare('UPDATE chunk_summaries SET embedding = NULL').run();
             // Clear queue errors/status so they re-embed

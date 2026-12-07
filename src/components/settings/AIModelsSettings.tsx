@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, RefreshCw, Save } from 'lucide-react';
 import type { OllamaModelCatalogEntry } from '../../types/electron';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('AIModelsSettings');
 
 interface CustomProvider {
     id: string;
@@ -145,7 +147,7 @@ export const AIModelsSettings: React.FC = () => {
                 setSavedModel(id);
                 setSelectedModel(id);
             } catch (error) {
-                console.error('Failed to load AI Models settings:', error);
+                log.error('Failed to load AI Models settings:', error);
             }
         };
         loadSettings();
@@ -198,7 +200,7 @@ export const AIModelsSettings: React.FC = () => {
             setShowApplied(true);
             setTimeout(() => setShowApplied(false), 3000);
         } catch (error) {
-            console.error('Failed to apply model settings:', error);
+            log.error('Failed to apply model settings:', error);
             setApplyError(error instanceof Error ? error.message : 'Failed to apply the selected model.');
         } finally {
             setIsApplying(false);

@@ -9,6 +9,8 @@ import { DatabaseManager, UserProfile } from '../db/DatabaseManager';
 import { normalizeEmail, normalizeUserProfile } from '../utils/userIdentity';
 import * as crypto from 'crypto';
 import { createSupabaseClientForDesktop } from './SupabaseClientFactory';
+import { logger } from '../utils/logger';
+const log = logger.createChild('LicenseManager');
 
 export interface LicenseState {
     status: 'beta' | 'trial' | 'paid' | 'expired';
@@ -107,7 +109,7 @@ export class LicenseManager {
             await this.syncCloudUserProfile(normalized.profile);
         } catch (error: unknown) {
             const cloudSyncError = error instanceof Error ? error.message : 'Cloud profile sync failed.';
-            console.warn('[LicenseManager] Supabase profile sync skipped:', cloudSyncError);
+            log.warn('Supabase profile sync skipped:', cloudSyncError);
 
             const licenseState = await this.checkLicense();
             return { success: true, cloudSyncError, licenseState };

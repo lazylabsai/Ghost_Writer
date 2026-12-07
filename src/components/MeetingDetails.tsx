@@ -6,6 +6,8 @@ import EditableTextBlock from './EditableTextBlock';
 import GhostWriterLogo from './icon.ico';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('MeetingDetails');
 
 const formatTime = (ms: number) => {
     const date = new Date(ms);
@@ -46,7 +48,7 @@ const ScreenshotPreview = ({ path }: { path: string }) => {
 
     React.useEffect(() => {
         if (window.electronAPI?.getImagePreview) {
-            window.electronAPI.getImagePreview(path).then(setPreview).catch(console.error);
+            window.electronAPI.getImagePreview(path).then(setPreview).catch((err: unknown) => log.error('Failed to load screenshot preview:', err));
         }
     }, [path]);
 
@@ -91,7 +93,7 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
                 }
             }
         } catch (err) {
-            console.error('Failed to regenerate summary:', err);
+            log.error('Failed to regenerate summary:', err);
         } finally {
             setIsRegenerating(false);
         }
@@ -147,7 +149,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
             setIsCopied(true);
             setTimeout(() => setIsCopied(false), 2000);
         } catch (err) {
-            console.error('Failed to copy content:', err);
+            log.error('Failed to copy content:', err);
         }
     };
 
@@ -418,13 +420,13 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                             <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                                 <div className="space-y-6">
                                     {(() => {
-                                        console.log('Raw Transcript:', meeting.transcript);
+                                        log.info('Raw Transcript:', meeting.transcript);
                                         const filteredTranscript = meeting.transcript?.filter(entry => {
                                             const isHidden = ['system', 'ai', 'assistant', 'model'].includes(entry.speaker?.toLowerCase());
-                                            if (isHidden) console.log('Filtered out:', entry);
+                                            if (isHidden) log.info('Filtered out:', entry);
                                             return !isHidden;
                                         }) || [];
-                                        console.log('Filtered Transcript:', filteredTranscript);
+                                        log.info('Filtered Transcript:', filteredTranscript);
 
                                         if (filteredTranscript.length === 0) {
                                             return <p className="text-text-tertiary">No transcript available.</p>;

@@ -30,6 +30,8 @@ import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { analytics, detectProviderType } from '../lib/analytics/analytics.service';
 import type { MeetingAudioHealth, SpeakerRole } from '../../shared/meetingTypes';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('GhostWriterInterface');
 
 // ============================================
 // UI Helpers for Intelligence Transparency
@@ -165,13 +167,13 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
         if (typeof window !== 'undefined') {
             window.electronAPI.getAppSettings()
                 .then((settings) => setShowTranscript(settings.participantTranscriptVisible))
-                .catch(console.error);
+                .catch((err: unknown) => log.error('Failed to load participant transcript setting:', err));
 
             window.electronAPI.getContextDocuments?.().then((docs) => {
                 if (docs && docs.isMeetingMode) {
                     setIsMeetingMode(true);
                 }
-            }).catch(console.error);
+            }).catch((err: unknown) => log.error('Failed to load context documents:', err));
         }
     }, []);
 
@@ -217,7 +219,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
                         setCurrentModel(normalizedModel);
                     }
                 })
-                .catch((err: unknown) => console.error("Failed to fetch model config:", err));
+                .catch((err: unknown) => log.error("Failed to fetch model config:", err));
         }
 
         if (!window.electronAPI?.on) {
@@ -234,7 +236,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const handleModelSelect = (modelId: string) => {
         setCurrentModel(modelId);
         window.electronAPI.invoke('set-model', modelId)
-            .catch((err: unknown) => console.error("Failed to set model:", err));
+            .catch((err: unknown) => log.error("Failed to set model:", err));
     };
 
     // Global State Sync
@@ -393,7 +395,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     useEffect(() => {
         if (!window.electronAPI?.onSessionReset) return;
         const unsubscribe = window.electronAPI.onSessionReset(() => {
-            console.log('[GhostWriterInterface] Resetting session state...');
+            log.info('Resetting session state...');
             setMessages([]);
             setInputValue('');
             setAttachedContext([]);
@@ -401,6 +403,9 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
             setVoiceInput('');
             setIsProcessing(false);
             setTranscriptHistory([]);
+            window.electronAPI.invoke('clear-llm-session-context').catch((err: unknown) => {
+                log.warn('Failed to clear LLM session context:', err);
+            });
             // Optionally reset connection status if needed, but connection persists
 
             // Track new conversation/session if applicable?
@@ -814,11 +819,11 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
         // Screenshot taken - attach for later use (up to MAX_ATTACHED_IMAGES)
         cleanups.push(window.electronAPI.onScreenshotTaken(async (data) => {
-            console.log('[GhostWriterInterface] Screenshot taken event received:', data.path);
+            log.info('Screenshot taken event received:', data.path);
             setIsExpanded(true);
             setAttachedContext(prev => {
                 if (prev.length >= MAX_ATTACHED_IMAGES) {
-                    console.warn(`[GhostWriterInterface] Max ${MAX_ATTACHED_IMAGES} images reached, replacing oldest`);
+                    log.warn(`Max ${MAX_ATTACHED_IMAGES} images reached, replacing oldest`);
                     return [...prev.slice(1), data];
                 }
                 return [...prev, data];
@@ -1979,7 +1984,7 @@ Provide only the answer, nothing else.`;
                                                 try {
                                                     await window.electronAPI.takeScreenshot();
                                                 } catch (err) {
-                                                    console.error('[GhostWriter] Screenshot failed:', err);
+                                                    log.error('[GhostWriter] Screenshot failed:', err);
                                                 }
                                             }}
                                             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-white/10 transition-all active:scale-90"
