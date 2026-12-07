@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { RefreshCw } from 'lucide-react';
 import { APP_VERSION } from '../lib/appVersion';
+import type { AppUpdateInfo } from '../../shared/ipcTypes';
 
 const UpdateBanner: React.FC = () => {
-    const [, setUpdateInfo] = useState<any>(null);
+    const [, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
     const [isVisible, setIsVisible] = useState(false);
     const [downloadProgress, setDownloadProgress] = useState(0);
     const [status, setStatus] = useState<'idle' | 'downloading' | 'ready'>('idle');

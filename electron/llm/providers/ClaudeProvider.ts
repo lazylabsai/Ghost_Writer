@@ -1,4 +1,6 @@
 import { Anthropic } from "@anthropic-ai/sdk";
+import type { ContentBlockParam, TextBlock } from "@anthropic-ai/sdk/resources/messages";
+import { getErrorMessage } from "../../../shared/errorUtils";
 import fs from "fs";
 import { ILLMProvider, ChatPayload } from "./ILLMProvider";
 
@@ -27,8 +29,8 @@ export class ClaudeProvider implements ILLMProvider {
             });
             const block = response?.content?.[0];
             return (block && 'text' in block && block.text) ? { success: true } : { success: false, error: "Empty response" };
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     }
 
@@ -44,7 +46,7 @@ export class ClaudeProvider implements ILLMProvider {
             ? `CONTEXT:\n${payload.context}\n\nUSER QUESTION:\n${payload.message}`
             : payload.message;
 
-        const content: any[] = [];
+        const content: ContentBlockParam[] = [];
         if (payload.imagePath) {
             const imageData = await fs.promises.readFile(payload.imagePath);
             const base64Image = imageData.toString("base64");
@@ -66,7 +68,7 @@ export class ClaudeProvider implements ILLMProvider {
             messages: [{ role: "user", content }],
         });
 
-        const textBlock = response.content.find((block: any) => block.type === 'text') as any;
+        const textBlock = response.content.find((block): block is TextBlock => block.type === 'text');
         return textBlock?.text || "";
     }
 

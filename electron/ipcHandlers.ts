@@ -25,6 +25,9 @@ import { registerSettingsHandlers } from "./ipc/settingsHandlers"
 let ipcHandlersInitialized = false;
 
 import { setupSystemHandlers } from './ipc/systemHandlers';
+import { getErrorMessage } from '../shared/errorUtils';
+import type { MeetingStartMetadata } from '../shared/meetingTypes';
+import type { MeetingSummaryUpdates, UserProfileRecord } from '../shared/ipcTypes';
 
 function buildGroundedChatSystemPrompt(appState: AppState): string {
   const isMeetingMode = appState.credentialsManager.getIsMeetingMode();
@@ -73,7 +76,10 @@ export function initializeIpcHandlers(appState: AppState): void {
   ipcHandlersInitialized = true;
 
   // Coordinator-owned handlers. Focused domain handlers are registered below.
-  const safeIpcHandle = (channel: string, handler: (...args: any[]) => any) => {
+  const safeIpcHandle = <TArgs extends unknown[], TResult>(
+    channel: string,
+    handler: (event: Electron.IpcMainInvokeEvent, ...args: TArgs) => TResult | Promise<TResult>,
+  ) => {
     ipcMain.handle(channel, handler);
   };
   // Register sub-handler modules
@@ -223,9 +229,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       appState.clearQueues()
       // console.log("Screenshot queues have been cleared.")
       return { success: true }
-    } catch (error: any) {
+    } catch (error: unknown) {
       // console.error("Error resetting queues:", error)
-      return { success: false, error: error.message }
+      return { success: false, error: getErrorMessage(error) }
     }
   })
 
@@ -302,18 +308,18 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeIpcHandle("get-user-profile", async () => {
     try {
       return DatabaseManager.getInstance().getUserProfile();
-    } catch (err: any) {
-      console.error('[IPC] get-user-profile failed (database may not be initialized):', err.message);
+    } catch (err: unknown) {
+      console.error('[IPC] get-user-profile failed (database may not be initialized):', getErrorMessage(err));
       return null;
     }
   });
 
-  safeIpcHandle("save-user-profile", async (event, profile: any) => {
-    let result: { success: boolean; error?: string; profile?: any };
+  safeIpcHandle("save-user-profile", async (_event, profile: UserProfileRecord) => {
+    let result: { success: boolean; error?: string; profile?: UserProfileRecord };
     try {
       result = DatabaseManager.getInstance().saveUserProfile(profile);
-    } catch (err: any) {
-      console.error('[IPC] save-user-profile database write failed:', err.message);
+    } catch (err: unknown) {
+      console.error('[IPC] save-user-profile database write failed:', getErrorMessage(err));
       result = { success: false, error: 'Could not save your profile locally. Please restart the app and try again.' };
     }
 
@@ -341,8 +347,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       } else {
         cloudSync = { success: true };
       }
-    } catch (err: any) {
-      console.warn('[IPC] LicenseManager unavailable for background sync:', err.message);
+    } catch (err: unknown) {
+      console.warn('[IPC] LicenseManager unavailable for background sync:', getErrorMessage(err));
       cloudSync = { success: false, error: 'Cloud sync is unavailable right now. Your profile was saved locally.' };
     }
 
@@ -355,7 +361,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const suggestion = await appState.processingHelper.getLLMHelper().generateSuggestion(context, lastQuestion)
       return { suggestion }
-    } catch (error: any) {
+    } catch (error: unknown) {
       // console.error("Error generating suggestion:", error)
       throw error
     }
@@ -366,7 +372,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const result = await appState.processingHelper.getLLMHelper().analyzeImageFile(path)
       return result
-    } catch (error: any) {
+    } catch (error: unknown) {
       // console.error("Error in analyze-image-file handler:", error)
       throw error
     }
@@ -435,14 +441,14 @@ export function initializeIpcHandlers(appState: AppState): void {
       intelligenceManager.logUsage('chat', message, result);
 
       return result;
-    } catch (error: any) {
+    } catch (error: unknown) {
       // console.error("Error in gemini-chat handler:", error);
       throw error;
     }
   });
 
   // Streaming IPC Handler
-  safeIpcHandle("gemini-chat-stream", async (event, message: string, imagePath?: string, context?: string, options?: { skipSystemPrompt?: boolean }, imagePaths?: string[]) => {
+  safeIpcHandle("gemini-chat-stream", async (event, message: string, imagePath?: string, context?: string, options?: { skipSystemPrompt?: boolean }, imagePaths?: string[]): Promise<null> => {
     try {
       console.log("[IPC] gemini-chat-stream started using LLMHelper.streamChat");
       if (appState.getIsMeetingActive() && !options?.skipSystemPrompt) {
@@ -518,14 +524,14 @@ export function initializeIpcHandlers(appState: AppState): void {
           intelligenceManager.logUsage('chat', message, fullResponse);
         }
 
-      } catch (streamError: any) {
+      } catch (streamError: unknown) {
         console.error("[IPC] Streaming error:", streamError);
-        event.sender.send("gemini-stream-error", streamError.message || "Unknown streaming error");
+        event.sender.send("gemini-stream-error", getErrorMessage(streamError, "Unknown streaming error"));
       }
 
       return null; // Return null as data is sent via events
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("[IPC] Error in gemini-chat-stream setup:", error);
       throw error;
     }
@@ -625,13 +631,13 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Meeting Lifecycle Handlers
   // ==========================================
 
-  safeIpcHandle("start-meeting", async (event, metadata?: any) => {
+  safeIpcHandle("start-meeting", async (_event, metadata?: MeetingStartMetadata) => {
     try {
       await appState.startMeeting(metadata);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error starting meeting:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -639,9 +645,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       await appState.endMeeting();
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error ending meeting:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -650,7 +656,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     return DatabaseManager.getInstance().getRecentMeetings(50);
   });
 
-  safeIpcHandle("get-meeting-details", async (event, id) => {
+  safeIpcHandle("get-meeting-details", async (_event, id: string) => {
     // Helper to fetch full details
     return DatabaseManager.getInstance().getMeetingDetails(id);
   });
@@ -663,7 +669,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     return DatabaseManager.getInstance().updateMeetingTitle(id, title);
   });
 
-  safeIpcHandle("update-meeting-summary", async (_, { id, updates }: { id: string; updates: any }) => {
+  safeIpcHandle("update-meeting-summary", async (_, { id, updates }: { id: string; updates: MeetingSummaryUpdates }) => {
     return DatabaseManager.getInstance().updateMeetingSummary(id, updates);
   });
 

@@ -60,7 +60,7 @@ const profile = buildInterviewGroundingProfile({
 });
 
 assert(
-    profile.experienceConstraints.some((constraint: any) =>
+    profile.experienceConstraints.some((constraint) =>
         /production deployment|production monitoring/.test(constraint.topic) &&
         ['live_limited', 'contradicted'].includes(constraint.policy)
     ),

@@ -36,13 +36,15 @@ const catalog = buildOllamaModelCatalog([
     },
 ]);
 
-const local = catalog.find((model: any) => model.name === 'gemma4:31b');
-const cloud = catalog.find((model: any) => model.name === 'minimax-m2:cloud');
+const local = catalog.find((model) => model.name === 'gemma4:31b');
+const cloud = catalog.find((model) => model.name === 'minimax-m2:cloud');
 
+assert(local && local.memory, 'expected gemma4:31b with memory estimate');
+assert(cloud, 'expected minimax-m2:cloud in catalog');
 assert.equal(local.runtime, 'local');
 assert.equal(local.memory.actualVramGiB, 12);
-assert(local.memory.minimumGiB > 18, 'A 31B model with an 18 GiB artifact must not be reported as a fixed 9 GiB model.');
-assert(local.memory.recommendedGiB > local.memory.minimumGiB);
+assert((local.memory.minimumGiB ?? 0) > 18, 'A 31B model with an 18 GiB artifact must not be reported as a fixed 9 GiB model.');
+assert((local.memory.recommendedGiB ?? 0) > (local.memory.minimumGiB ?? 0));
 assert.equal(local.contextLength, 4096);
 
 assert.equal(cloud.runtime, 'cloud');

@@ -61,7 +61,7 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
         try {
             // Try Calendar
             if (meeting.calendarEventId) {
-                const attendees = await window.electronAPI?.invoke('get-calendar-attendees', meeting.calendarEventId);
+                const attendees = await window.electronAPI?.invoke<Array<{ email: string; name: string }>>('get-calendar-attendees', meeting.calendarEventId);
                 if (attendees && attendees.length > 0) {
                     loadedRecipientEmail = attendees[0].email;
                     if (attendees[0].name) loadedRecipientName = attendees[0].name.split(' ')[0];
@@ -70,7 +70,7 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
 
             // Fallback: Transcript
             if (!loadedRecipientEmail && meeting.transcript) {
-                const extracted = await window.electronAPI?.invoke('extract-emails-from-transcript', meeting.transcript);
+                const extracted = await window.electronAPI?.invoke<string[]>('extract-emails-from-transcript', meeting.transcript);
                 if (extracted && extracted.length > 0) {
                     loadedRecipientEmail = extracted[0];
                 }
@@ -102,7 +102,7 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
                 tone: 'neutral' as const // Default to neutral for auto-gen
             };
 
-            const generatedBody = await window.electronAPI?.invoke('generate-followup-email', input);
+            const generatedBody = await window.electronAPI?.invoke<string>('generate-followup-email', input);
             if (generatedBody) {
                 setEmailBody(generatedBody);
             }

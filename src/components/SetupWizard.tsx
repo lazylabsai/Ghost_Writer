@@ -517,8 +517,8 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                                         </div>
                                                         <input
                                                             type={f.id === 'email' ? 'email' : 'text'}
-                                                            value={(profile as any)[f.id]}
-                                                            onChange={(e) => updateProfileField(f.id as any, e.target.value)}
+                                                            value={profile[f.id as keyof typeof profile]}
+                                                            onChange={(e) => updateProfileField(f.id as keyof typeof profile, e.target.value)}
                                                             className="w-full bg-white/[0.02] border border-white/10 rounded-2xl pl-12 pr-6 py-4 text-white text-sm outline-none focus:border-accent-primary/30 focus:bg-white/[0.04] transition-all placeholder:text-white/10"
                                                             placeholder={f.placeholder}
                                                         />

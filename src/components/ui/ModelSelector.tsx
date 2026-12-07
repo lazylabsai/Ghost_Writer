@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Check, Cloud, Terminal, Monitor, Server, Plus, RefreshCw, AlertCircle } from 'lucide-react';
-import type { OllamaModelCatalogEntry } from '../../types/electron';
+import type { OllamaModelCatalogEntry, OpenRouterModelEntry, StoredCredentialsSummary } from '../../../shared/ipcTypes';
 
 interface ModelSelectorProps {
     currentModel: string;
@@ -18,8 +18,8 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
     const [activeTab, setActiveTab] = useState<'cloud' | 'custom' | 'local'>('cloud');
     const [ollamaModels, setOllamaModels] = useState<OllamaModelCatalogEntry[]>([]);
     const [customProviders, setCustomProviders] = useState<CustomProvider[]>([]);
-    const [openrouterModels, setOpenrouterModels] = useState<any[]>([]);
-    const [credentials, setCredentials] = useState<any>(null);
+    const [openrouterModels, setOpenrouterModels] = useState<OpenRouterModelEntry[]>([]);
+    const [credentials, setCredentials] = useState<StoredCredentialsSummary | null>(null);
     const [loadingStatus, setLoadingStatus] = useState<{ model: string, status: 'loading' | 'ready' | 'error' } | null>(null);
     const [activeUsage, setActiveUsage] = useState<{ model: string, provider: string } | null>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
@@ -30,7 +30,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
 
         const unsubs: (() => void)[] = [];
 
-        unsubs.push(window.electronAPI.on('model-status', (info: any) => {
+        unsubs.push(window.electronAPI.on<[ { model: string; status: 'loading' | 'ready' | 'error' } ]>('model-status', (info) => {
             console.log('[ModelSelector] Status update:', info);
             setLoadingStatus(info);
 
@@ -42,7 +42,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
             }
         }));
 
-        unsubs.push(window.electronAPI.on('active-model', (info: any) => {
+        unsubs.push(window.electronAPI.on<[ { model: string; provider: string } ]>('active-model', (info) => {
             console.log('[ModelSelector] Active model:', info);
             setActiveUsage(info);
             // Show for 5 seconds when an answer starts
@@ -72,7 +72,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
         const loadData = async () => {
             try {
                 // Load Custom
-                const custom = await window.electronAPI?.invoke('get-custom-providers') as CustomProvider[];
+                const custom = await window.electronAPI?.invoke<CustomProvider[]>('get-custom-providers');
                 if (custom) setCustomProviders(custom);
 
                 // Load Ollama
@@ -80,11 +80,11 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
                 if (local) setOllamaModels(local);
 
                 // Load Credentials Status
-                const creds = await window.electronAPI?.invoke('get-stored-credentials');
+                const creds = await (window.electronAPI?.getStoredCredentials?.() ?? window.electronAPI?.invoke<StoredCredentialsSummary>('get-stored-credentials'));
                 if (creds) {
                     setCredentials(creds);
                     if (creds.hasOpenrouterKey) {
-                        const orModels = await (window.electronAPI?.getAvailableOpenrouterModels?.() ?? window.electronAPI?.invoke('get-available-openrouter-models'));
+                        const orModels = await (window.electronAPI?.getAvailableOpenrouterModels?.() ?? window.electronAPI?.invoke<OpenRouterModelEntry[]>('get-available-openrouter-models'));
                         if (orModels) setOpenrouterModels(orModels);
                     }
                 }

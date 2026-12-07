@@ -130,7 +130,10 @@ export const SessionSettings: React.FC<SessionSettingsProps> = ({ mode }) => {
 
         try {
             setLoading(true);
-            const filePath = (file as any).path;
+            const filePath = (file as File & { path?: string }).path;
+            if (!filePath) {
+                throw new Error('Could not resolve local file path.');
+            }
 
             let result;
             if (type === 'file1') {

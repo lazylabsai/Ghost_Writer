@@ -126,6 +126,7 @@ export class IntelligenceManager extends EventEmitter {
         title?: string;
         calendarEventId?: string;
         source?: 'manual' | 'calendar';
+        audio?: Partial<import('../shared/meetingTypes').MeetingAudioConfiguration>;
     } | null = null;
 
     private log: ModuleLogger;
@@ -141,7 +142,12 @@ export class IntelligenceManager extends EventEmitter {
     }> = [];
     private meetingScreenshotSessionDir: string | null = null;
 
-    public setMeetingMetadata(metadata: any = null) {
+    public setMeetingMetadata(metadata: {
+        title?: string;
+        calendarEventId?: string;
+        source?: 'manual' | 'calendar';
+        audio?: Partial<import('../shared/meetingTypes').MeetingAudioConfiguration>;
+    } | null = null) {
         this.currentMeetingMetadata = metadata ?? null;
         this.currentScreenshots = [];
         this.currentScreenshotMetadata = [];
@@ -345,7 +351,7 @@ export class IntelligenceManager extends EventEmitter {
 
         this.contextItems.push({
             segmentId: segment.segmentId,
-            role: role as any,
+            role,
             text,
             timestamp: segment.timestamp,
             speaker: segment.speaker
@@ -1112,13 +1118,13 @@ export class IntelligenceManager extends EventEmitter {
 
     // Full Session Tracking (Persisted)
     private fullTranscript: TranscriptSegment[] = [];
-    private fullUsage: any[] = []; // UsageInteraction
+    private fullUsage: NonNullable<Meeting['usage']> = []; // UsageInteraction
     private sessionStartTime: number = Date.now();
 
     /**
      * Public method to log usage from external sources (e.g. IPC direct chat)
      */
-    public logUsage(type: string, question: string, answer: string): void {
+    public logUsage(type: NonNullable<Meeting['usage']>[number]['type'], question: string, answer: string): void {
         this.fullUsage.push({
             type,
             timestamp: Date.now(),
@@ -1208,8 +1214,8 @@ export class IntelligenceManager extends EventEmitter {
             console.error('[IntelligenceManager] Failed to save placeholder meeting:', e);
         }
         // Notify Frontend
-        const wins = require('electron').BrowserWindow.getAllWindows();
-        wins.forEach((w: any) => w.webContents.send('meetings-updated'));
+        const wins = (require('electron') as { BrowserWindow: typeof import('electron').BrowserWindow }).BrowserWindow.getAllWindows();
+        wins.forEach((w) => w.webContents.send('meetings-updated'));
     }
 
     /**
@@ -1329,7 +1335,7 @@ export class IntelligenceManager extends EventEmitter {
 
     private async processAndSaveMeeting(data: {
         transcript: TranscriptSegment[],
-        usage: any[],
+        usage: NonNullable<Meeting['usage']>,
         startTime: number,
         durationMs: number,
         context: string,
@@ -1429,16 +1435,16 @@ export class IntelligenceManager extends EventEmitter {
             }).catch(() => {});
 
             // Notify Frontend to refresh list
-            const wins = require('electron').BrowserWindow.getAllWindows();
-            wins.forEach((w: any) => w.webContents.send('meetings-updated'));
+            const wins = (require('electron') as { BrowserWindow: typeof import('electron').BrowserWindow }).BrowserWindow.getAllWindows();
+            wins.forEach((w) => w.webContents.send('meetings-updated'));
             this.emit('meeting_processed', meetingId);
 
         } catch (error) {
             console.error('[IntelligenceManager] Failed to save meeting:', error);
         } finally {
             // ALWAYS Notify Frontend to refresh list - even if summarized failed
-            const wins = require('electron').BrowserWindow.getAllWindows();
-            wins.forEach((w: any) => w.webContents.send('meetings-updated'));
+            const wins = (require('electron') as { BrowserWindow: typeof import('electron').BrowserWindow }).BrowserWindow.getAllWindows();
+            wins.forEach((w) => w.webContents.send('meetings-updated'));
         }
     }
 

@@ -1,6 +1,8 @@
 import { EventEmitter } from 'events';
 import { LocalSttModelManager } from './LocalSttModelManager';
 import { resolveLocalSttChunkIntervalMs, resolveMinBufferBytesForInterval } from '../utils/localSttTiming';
+import type { NativeLocalTranscriptionEngine, NativeTranscriptionResult } from './nativeAudioTypes';
+import { getErrorMessage } from '../../shared/errorUtils';
 
 const SILENCE_RMS_THRESHOLD = 300;
 const NON_SPEECH_TRANSCRIPT_PATTERNS = [
@@ -19,7 +21,7 @@ const ONNX_ENGINE_TYPES = new Set([
 ]);
 const directMlRuntimeFallbackModels = new Set<string>();
 
-let sharedEngine: any | null = null;
+let sharedEngine: NativeLocalTranscriptionEngine | null = null;
 let sharedLoadedModelId: string | null = null;
 let sharedLoadedAccelKey: string | null = null;
 let sharedLoadPromise: Promise<void> | null = null;
@@ -53,8 +55,8 @@ export class LocalNativeSTT extends EventEmitter {
                 return { success: false, error: `Selected local native STT model is not downloaded: ${selected.name}` };
             }
             return { success: true };
-        } catch (error: any) {
-            return { success: false, error: error?.message || String(error) };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     }
 
@@ -295,34 +297,40 @@ export class LocalNativeSTT extends EventEmitter {
                 speakerId: null,
                 overlap: false,
             });
-        } catch (error: any) {
+        } catch (error: unknown) {
             sharedLoadedModelId = null;
             sharedLoadedAccelKey = null;
-            this.emit('error', error instanceof Error ? error : new Error(error?.message || String(error)));
+            this.emit('error', error instanceof Error ? error : new Error(getErrorMessage(error)));
         } finally {
             this.isProcessing = false;
         }
     }
 
-    private async transcribeWithRuntimeFallback(audioBuffer: Buffer): Promise<any> {
+    private async transcribeWithRuntimeFallback(audioBuffer: Buffer): Promise<NativeTranscriptionResult> {
         await this.ensureEngineLoaded();
+        if (!sharedEngine) {
+            throw new Error('Native transcription engine is not loaded');
+        }
         try {
             return sharedEngine.transcribePcm16(audioBuffer, {
                 language: this.language || 'en',
                 translate: false,
             });
-        } catch (error: any) {
+        } catch (error: unknown) {
             const selected = this.manager.getSelectedModel();
             const accelerator = this.manager.getAccelerator();
             if (!this.shouldRetryDirectMlOnCpu(selected, accelerator, error)) {
                 throw error;
             }
 
-            console.warn(`[LocalNativeSTT] DirectML failed for ${selected.name}; retrying this model on CPU.`, error?.message || error);
+            console.warn(`[LocalNativeSTT] DirectML failed for ${selected.name}; retrying this model on CPU.`, getErrorMessage(error));
             directMlRuntimeFallbackModels.add(selected.id);
             this.manager.setAccelerator({ ort: 'cpu' });
             LocalNativeSTT.unloadSharedEngine();
             await this.ensureEngineLoaded();
+            if (!sharedEngine) {
+                throw new Error('Native transcription engine failed to reload on CPU');
+            }
             return sharedEngine.transcribePcm16(audioBuffer, {
                 language: this.language || 'en',
                 translate: false,
@@ -356,11 +364,11 @@ export class LocalNativeSTT extends EventEmitter {
     private shouldRetryDirectMlOnCpu(
         selected: { id: string; engineType: string },
         accelerator: { ort?: string },
-        error: any,
+        error: unknown,
     ): boolean {
         if (!ONNX_ENGINE_TYPES.has(selected.engineType)) return false;
         if ((accelerator.ort || 'auto') !== 'directml') return false;
-        const message = String(error?.message || error || '');
+        const message = getErrorMessage(error, '');
         return /directml|providers\/dml|mloperatorauthorhelper|0x?80070057|80070057/i.test(message);
     }
 

@@ -79,6 +79,8 @@ const buildFullPrivacyErrors = (
     return errors;
 };
 
+import type { RecognitionLanguageOption } from '../../../shared/ipcTypes';
+
 const getLocalSttLabel = (_activeSttProvider?: string): string =>
     'Local Native STT';
 
@@ -88,8 +90,8 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 }) => {
     // Recognition Language
     const [recognitionLanguage, setRecognitionLanguage] = useState('');
-    const [availableLanguages, setAvailableLanguages] = useState<Record<string, any>>({});
-    const [languageOptions, setLanguageOptions] = useState<any[]>([]);
+    const [availableLanguages, setAvailableLanguages] = useState<Record<string, RecognitionLanguageOption>>({});
+    const [languageOptions, setLanguageOptions] = useState<Array<{ value: string; label: string }>>([]);
 
     // Google Service Account
     const [serviceAccountPath, setServiceAccountPath] = useState('');
@@ -285,11 +287,11 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         };
     }, []);
 
-    const applyAutoLanguage = (langs: any) => {
+    const applyAutoLanguage = (langs: Record<string, RecognitionLanguageOption>) => {
         const systemLocale = navigator.language;
         let match = 'english-us';
         for (const [key, config] of Object.entries(langs)) {
-            if ((config as any).primary === systemLocale || (config as any).alternates.includes(systemLocale)) {
+            if (config.primary === systemLocale || config.alternates.includes(systemLocale)) {
                 match = key;
                 break;
             }

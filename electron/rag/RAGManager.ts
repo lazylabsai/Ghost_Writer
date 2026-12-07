@@ -249,7 +249,7 @@ export class RAGManager {
         }
 
         // Convert to RawSegment format
-        const segments = meeting.transcript.map((t: any) => ({
+        const segments = meeting.transcript.map((t: { speaker: string; text: string; timestamp: number }) => ({
             speaker: t.speaker,
             text: t.text,
             timestamp: t.timestamp
@@ -261,7 +261,7 @@ export class RAGManager {
             summary = [
                 ...(meeting.detailedSummary.overview ? [meeting.detailedSummary.overview] : []),
                 ...(meeting.detailedSummary.keyPoints || []),
-                ...(meeting.detailedSummary.actionItems || []).map((a: any) => `Action: ${a}`)
+                ...(meeting.detailedSummary.actionItems || []).map((a: string) => `Action: ${a}`)
             ].join('. ');
         } else if (meeting.summary) {
             summary = meeting.summary;

@@ -67,7 +67,7 @@ export const AIProvidersSettings: React.FC = () => {
                     });
                 }
 
-                const custom = await window.electronAPI?.invoke('get-custom-providers');
+                const custom = await window.electronAPI?.invoke<CustomProvider[]>('get-custom-providers');
                 if (custom) {
                     setCustomProviders(custom);
                 }
@@ -85,7 +85,7 @@ export const AIProvidersSettings: React.FC = () => {
     const checkOllama = async (isInitial = true) => {
         if (isInitial) setOllamaStatus('checking');
         try {
-            const models = await window.electronAPI?.invoke('get-available-ollama-models');
+            const models = await window.electronAPI?.invoke<string[]>('get-available-ollama-models');
             if (models && models.length > 0) {
                 setOllamaModels(models);
                 setOllamaStatus('detected');
@@ -109,7 +109,7 @@ export const AIProvidersSettings: React.FC = () => {
     const handleFixOllama = async () => {
         setOllamaStatus('fixing');
         try {
-            const result = await window.electronAPI?.invoke('force-restart-ollama');
+            const result = await window.electronAPI?.invoke<{ success: boolean; error?: string }>('force-restart-ollama');
             if (result && result.success) {
                 setOllamaRestarted(true);
                 // Wait for server to be ready
@@ -137,7 +137,7 @@ export const AIProvidersSettings: React.FC = () => {
             else if (provider === 'claude') result = await window.electronAPI.setClaudeApiKey(key);
             else if (provider === 'nvidia') result = await window.electronAPI.setNvidiaApiKey(key);
             else if (provider === 'deepseek') result = await window.electronAPI.setDeepseekApiKey(key);
-            else if (provider === 'openrouter') result = await window.electronAPI.invoke('set-openrouter-api-key', key);
+            else if (provider === 'openrouter') result = await window.electronAPI.invoke<{ success: boolean; error?: string }>('set-openrouter-api-key', key);
 
             if (result && result.success) {
                 setSavedStatus(prev => ({ ...prev, [provider]: true }));
@@ -164,7 +164,7 @@ export const AIProvidersSettings: React.FC = () => {
             else if (provider === 'claude') result = await window.electronAPI.setClaudeApiKey('');
             else if (provider === 'nvidia') result = await window.electronAPI.setNvidiaApiKey('');
             else if (provider === 'deepseek') result = await window.electronAPI.setDeepseekApiKey('');
-            else if (provider === 'openrouter') result = await window.electronAPI.invoke('set-openrouter-api-key', '');
+            else if (provider === 'openrouter') result = await window.electronAPI.invoke<{ success: boolean; error?: string }>('set-openrouter-api-key', '');
 
             if (result && result.success) {
                 setHasStoredKey(prev => ({ ...prev, [provider]: false }));
@@ -185,8 +185,8 @@ export const AIProvidersSettings: React.FC = () => {
         try {
             const result = await window.electronAPI.testLlmConnection(provider, key);
             setTestResult(prev => ({ ...prev, [provider]: result }));
-        } catch (e: any) {
-            setTestResult(prev => ({ ...prev, [provider]: { success: false, error: e.message } }));
+        } catch (e: unknown) {
+            setTestResult(prev => ({ ...prev, [provider]: { success: false, error: e instanceof Error ? e.message : String(e) } }));
         } finally {
             setTestingStatus(prev => ({ ...prev, [provider]: false }));
         }
@@ -231,26 +231,26 @@ export const AIProvidersSettings: React.FC = () => {
         };
 
         try {
-            const result = await window.electronAPI.invoke('save-custom-provider', newProvider);
+            const result = await window.electronAPI.invoke<{ success: boolean; error?: string }>('save-custom-provider', newProvider);
             if (result.success) {
                 // Refresh list
-                const updated = await window.electronAPI.invoke('get-custom-providers');
+                const updated = await window.electronAPI.invoke<CustomProvider[]>('get-custom-providers');
                 setCustomProviders(updated);
                 setIsEditingCustom(false);
             } else {
-                setCurlError(result.error);
+                setCurlError(result.error || 'Failed to save custom provider.');
             }
-        } catch (e: any) {
-            setCurlError(e.message);
+        } catch (e: unknown) {
+            setCurlError(e instanceof Error ? e.message : String(e));
         }
     };
 
     const handleDeleteCustom = async (id: string) => {
         if (!confirm("Are you sure you want to delete this provider?")) return;
         try {
-            const result = await window.electronAPI.invoke('delete-custom-provider', id);
+            const result = await window.electronAPI.invoke<{ success: boolean; error?: string }>('delete-custom-provider', id);
             if (result.success) {
-                const updated = await window.electronAPI.invoke('get-custom-providers');
+                const updated = await window.electronAPI.invoke<CustomProvider[]>('get-custom-providers');
                 setCustomProviders(updated);
             }
         } catch (e) {
@@ -542,8 +542,8 @@ export const AIProvidersSettings: React.FC = () => {
                                     try {
                                         const result = await window.electronAPI.testLlmConnection('custom', customCurl);
                                         setTestResult(prev => ({ ...prev, custom: result }));
-                                    } catch (e: any) {
-                                        setTestResult(prev => ({ ...prev, custom: { success: false, error: e.message } }));
+                                    } catch (e: unknown) {
+                                        setTestResult(prev => ({ ...prev, custom: { success: false, error: e instanceof Error ? e.message : String(e) } }));
                                     } finally {
                                         setTestingStatus(prev => ({ ...prev, custom: false }));
                                     }

@@ -315,9 +315,9 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
                           remarkPlugins={[remarkGfm, remarkMath]}
                           rehypePlugins={[rehypeKatex]}
                           components={{
-                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
-                            a: ({ node: _node, ...props }: any) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
-                            code: ({ node: _node, ...props }: any) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
+                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
+                            a: ({ node: _node, ...props }) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
+                            code: ({ node: _node, ...props }) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
                           }}
                         >
                           {msg.text}

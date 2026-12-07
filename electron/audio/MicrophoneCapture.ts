@@ -1,10 +1,11 @@
 import { EventEmitter } from 'events';
+import type { NativeAudioModuleBindings, NativeAudioMonitor } from './nativeAudioTypes';
 
 // Load the native module
-let NativeModule: any = null;
+let NativeModule: NativeAudioModuleBindings | null = null;
 
 try {
-    NativeModule = require('ghost-writer-audio');
+    NativeModule = require('ghost-writer-audio') as NativeAudioModuleBindings;
 } catch (e) {
     console.error('[MicrophoneCapture] Failed to load native module:', e);
 }
@@ -12,7 +13,7 @@ try {
 const { MicrophoneCapture: RustMicCapture } = NativeModule || {};
 
 export class MicrophoneCapture extends EventEmitter {
-    private monitor: any = null;
+    private monitor: NativeAudioMonitor | null = null;
     private isRecording: boolean = false;
     private deviceId: string | null = null;
     private static isNativeAvailable: boolean = !!RustMicCapture;

@@ -2,6 +2,7 @@ import { ipcMain } from 'electron';
 import type { AppState } from '../main';
 import { AuthManager } from '../services/AuthManager';
 import { DatabaseManager } from '../db/DatabaseManager';
+import { getErrorMessage } from '../../shared/errorUtils';
 
 let authHandlersInitialized = false;
 
@@ -13,14 +14,14 @@ export function registerAuthHandlers(_appState: AppState): void {
         try {
             const profile = DatabaseManager.getInstance().getUserProfile();
             return AuthManager.getInstance().getStatus(profile?.email || profile?.normalizedEmail || '');
-        } catch (error: any) {
+        } catch (error: unknown) {
             return {
                 enabled: false,
                 verified: false,
                 verifiedEmail: null,
                 profileEmail: null,
                 matchesProfile: false,
-                error: error.message,
+                error: getErrorMessage(error),
             };
         }
     });
@@ -28,16 +29,16 @@ export function registerAuthHandlers(_appState: AppState): void {
     ipcMain.handle('send-email-verification-otp', async (_, email: string) => {
         try {
             return await AuthManager.getInstance().sendEmailVerificationOtp(email);
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     });
 
     ipcMain.handle('verify-email-verification-otp', async (_, email: string, token: string) => {
         try {
             return await AuthManager.getInstance().verifyEmailVerificationOtp(email, token);
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     });
 
@@ -45,8 +46,8 @@ export function registerAuthHandlers(_appState: AppState): void {
         try {
             AuthManager.getInstance().clearVerifiedSession();
             return { success: true };
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     });
 }

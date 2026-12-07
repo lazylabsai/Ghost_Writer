@@ -185,13 +185,7 @@ export class AppState {
   private view: "queue" | "solutions" = "queue"
   private isUndetectable: boolean = false
 
-  private problemInfo: {
-    problem_statement: string
-    input_format: Record<string, any>
-    output_format: Record<string, any>
-    constraints: Array<Record<string, any>>
-    test_cases: Array<Record<string, any>>
-  } | null = null // Allow null
+  private problemInfo: import("../shared/ipcTypes").ProblemStatementData | null = null // Allow null
 
   private hasDebugged: boolean = false
   private isMeetingActive: boolean = false; // Guard for session state leaks
@@ -1399,7 +1393,7 @@ export class AppState {
     this.voiceEnrollmentSamples = [];
   }
 
-  private resolveMeetingAudioConfiguration(metadata?: any): MeetingAudioConfiguration {
+  private resolveMeetingAudioConfiguration(metadata?: MeetingStartMetadata): MeetingAudioConfiguration {
     const requested = metadata?.audio || {};
     const savedSettings = this.settingsStore.get();
     const mode: MeetingAudioMode = requested.mode || savedSettings.meetingAudioMode;
@@ -1692,7 +1686,7 @@ export class AppState {
     this.fallbackToWebAudio = false;
   }
 
-  public async startMeeting(metadata?: any): Promise<void> {
+  public async startMeeting(metadata?: MeetingStartMetadata): Promise<void> {
     if (this.isMeetingActive) {
       console.log('[Main] Meeting is already active. Ignoring duplicate start request.');
       return;
@@ -2062,11 +2056,11 @@ export class AppState {
     return this.isMeetingActive;
   }
 
-  public getProblemInfo(): any {
+  public getProblemInfo(): AppState['problemInfo'] {
     return this.problemInfo
   }
 
-  public setProblemInfo(problemInfo: any): void {
+  public setProblemInfo(problemInfo: AppState['problemInfo']): void {
     this.problemInfo = problemInfo
   }
 
@@ -2101,7 +2095,7 @@ export class AppState {
         if (response.ok) {
           const data = await response.json();
           // data.models is an array of objects: { name: "llama3:latest", ... }
-          return data.models.map((m: any) => m.name);
+          return data.models.map((m: { name: string }) => m.name);
         }
         return [];
       } catch {
@@ -2572,7 +2566,7 @@ async function initializeApp() {
 
   // Apply initial stealth state based on stored credentials
   const persistedUndetectable = CredentialsManager.getInstance().getIsUndetectable();
-  const persistedDisguise = CredentialsManager.getInstance().getDisguiseMode() as any;
+  const persistedDisguise = CredentialsManager.getInstance().getDisguiseMode() as 'terminal' | 'settings' | 'activity' | 'none';
 
   if (persistedDisguise) {
     appState.setDisguise(persistedDisguise);
@@ -2598,7 +2592,7 @@ async function initializeApp() {
       const calMgr = CalendarManager.getInstance();
       calMgr.init();
 
-      calMgr.on('start-meeting-requested', (event: any) => {
+      calMgr.on('start-meeting-requested', (event: { id: string; title: string }) => {
         console.log('[Main] Start meeting requested from calendar notification', event);
         appState.centerAndShowWindow();
         const metadata: MeetingStartMetadata = {

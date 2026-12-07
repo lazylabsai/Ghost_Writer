@@ -46,7 +46,7 @@ export class MeetingSummarizer {
             };
             
             // We can just call chat on a generic ILLMProvider via LLMHelper
-            const responseText = await (this.llmHelper as any).chat(payload);
+            const responseText = await this.llmHelper.chat(payload);
             const cleaned = this.llmHelper.cleanJsonResponse(responseText);
             return this.normalizeSummary(JSON.parse(cleaned));
             
@@ -66,7 +66,7 @@ export class MeetingSummarizer {
             : `Generate a concise 3-6 word title for this meeting context. Output ONLY the title text. Do not use quotes or conversational filler.`;
 
         try {
-            const responseText = await (this.llmHelper as any).chat({
+            const responseText = await this.llmHelper.chat({
                 message: `Please generate a title for the ${sessionMode}.`,
                 systemPrompt: prompt + "\n\nTRANSCRIPT:\n" + formattedTranscript.substring(0, 10000)
             });

@@ -3,6 +3,7 @@ import { deepVariableReplacer } from '../../utils/curlUtils';
 import curl2Json from "@bany/curl-to-json";
 import { CustomProvider } from '../../services/CredentialsManager';
 import { ILLMProvider, ChatPayload } from "./ILLMProvider";
+import { getErrorMessage } from "../../../shared/errorUtils";
 
 export class CustomCurlProvider implements ILLMProvider {
     readonly name = "Custom";
@@ -29,8 +30,8 @@ export class CustomCurlProvider implements ILLMProvider {
         try {
             await this.generate({ message: "Hello" });
             return { success: true };
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     }
 
@@ -176,15 +177,23 @@ export class CustomCurlProvider implements ILLMProvider {
     }
 }
 
-export function extractFromCommonFormats(data: any): string {
-    if (!data || typeof data === 'string') return data || "";
-    if (typeof data.response === 'string') return data.response;
-    if (data.choices?.[0]?.message?.content) return data.choices[0].message.content;
-    if (data.choices?.[0]?.delta?.content) return data.choices[0].delta.content;
-    if (Array.isArray(data.content) && data.content[0]?.text) return data.content[0].text;
-    if (typeof data.text === 'string') return data.text;
-    if (typeof data.output === 'string') return data.output;
-    if (typeof data.result === 'string') return data.result;
+export function extractFromCommonFormats(data: unknown): string {
+    if (!data || typeof data === 'string') return typeof data === 'string' ? data : "";
+    const obj = data as {
+        response?: unknown;
+        choices?: Array<{ message?: { content?: unknown }; delta?: { content?: unknown } }>;
+        content?: Array<{ text?: unknown }>;
+        text?: unknown;
+        output?: unknown;
+        result?: unknown;
+    };
+    if (typeof obj.response === 'string') return obj.response;
+    if (typeof obj.choices?.[0]?.message?.content === 'string') return obj.choices[0].message.content;
+    if (typeof obj.choices?.[0]?.delta?.content === 'string') return obj.choices[0].delta.content;
+    if (Array.isArray(obj.content) && typeof obj.content[0]?.text === 'string') return obj.content[0].text;
+    if (typeof obj.text === 'string') return obj.text;
+    if (typeof obj.output === 'string') return obj.output;
+    if (typeof obj.result === 'string') return obj.result;
     return JSON.stringify(data);
 }
 

@@ -4,6 +4,10 @@
 import { ipcMain, dialog } from "electron";
 import type { AppState } from "../main";
 import { getFullPrivacyStatus } from "../utils/fullPrivacyMode";
+import type { CustomProvider, CredentialsManager } from "../services/CredentialsManager";
+import type { LLMHelper } from "../LLMHelper";
+import type { PromptSettingsPatch } from "../../shared/ipcTypes";
+import { getErrorMessage } from "../../shared/errorUtils";
 
 function resolveLocalSttProviderForFullPrivacy(_previousSttProvider: string): "local-native" {
   return "local-native";
@@ -20,13 +24,15 @@ let credentialHandlersInitialized = false;
 function makeApiKeySetter(
   appState: AppState,
   channel: string,
-  credSetter: (creds: any, key: string) => void,
-  llmSetter: (llm: any, key: string) => void
+  credSetter: (creds: CredentialsManager, key: string) => void,
+  llmSetter: (llm: LLMHelper, key: string) => void
 ) {
   ipcMain.handle(channel, async (_, apiKey: string) => {
     try {
-      const { CredentialsManager } = require('../services/CredentialsManager');
-      credSetter(CredentialsManager.getInstance(), apiKey);
+      const { CredentialsManager: CredentialsManagerClass } = require('../services/CredentialsManager') as {
+        CredentialsManager: { getInstance: () => CredentialsManager };
+      };
+      credSetter(CredentialsManagerClass.getInstance(), apiKey);
 
       const llmHelper = appState.processingHelper.getLLMHelper();
       llmSetter(llmHelper, apiKey);
@@ -36,9 +42,9 @@ function makeApiKeySetter(
       appState.getIntelligenceManager().initializeLLMs();
 
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(`Error saving API key [\${channel}]:`, error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 }
@@ -65,7 +71,7 @@ function mapCurrentModelToSelectionId(appState: AppState): string | undefined {
   }
 
   if (provider === 'custom') {
-    const customProvider = creds.getCustomProviders().find((entry: any) => entry.name === model || entry.id === model);
+    const customProvider = creds.getCustomProviders().find((entry: CustomProvider) => entry.name === model || entry.id === model);
     return customProvider?.id;
   }
 
@@ -120,7 +126,7 @@ export function registerCredentialHandlers(appState: AppState): void {
         model: llmHelper.getCurrentModel(),
         isOllama: llmHelper.isUsingOllama()
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw error;
     }
   });
@@ -129,7 +135,7 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
       return await llmHelper.getOllamaModels();
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw error;
     }
   });
@@ -138,7 +144,7 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
       return await llmHelper.getOllamaModelCatalog();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting Ollama model catalog:", error);
       return [];
     }
@@ -148,7 +154,7 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
       return await llmHelper.getOpenRouterModels();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting OpenRouter models:", error);
       return [];
     }
@@ -172,8 +178,8 @@ export function registerCredentialHandlers(appState: AppState): void {
       }
 
       return { success: true };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -182,8 +188,8 @@ export function registerCredentialHandlers(appState: AppState): void {
       const llmHelper = appState.processingHelper.getLLMHelper();
       const success = await llmHelper.forceRestartOllama();
       return { success };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -203,8 +209,8 @@ export function registerCredentialHandlers(appState: AppState): void {
       }
 
       return { success: true };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -241,20 +247,20 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       return CredentialsManager.getInstance().getCustomProviders();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting custom providers:", error);
       return [];
     }
   });
 
-  ipcMain.handle("save-custom-provider", async (_, provider: any) => {
+  ipcMain.handle("save-custom-provider", async (_, provider: CustomProvider) => {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().saveCustomProvider(provider);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error saving custom provider:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -263,9 +269,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().deleteCustomProvider(id);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error deleting custom provider:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -276,7 +282,7 @@ export function registerCredentialHandlers(appState: AppState): void {
         return { success: false, error: "Full Privacy Mode is enabled. Disable it before switching to a custom provider." };
       }
 
-      const provider = CredentialsManager.getInstance().getCustomProviders().find((p: any) => p.id === providerId);
+      const provider = CredentialsManager.getInstance().getCustomProviders().find((p: CustomProvider) => p.id === providerId);
 
       if (!provider) {
         throw new Error("Provider not found");
@@ -288,9 +294,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       appState.getIntelligenceManager().initializeLLMs();
 
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error switching to custom provider:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -359,8 +365,8 @@ export function registerCredentialHandlers(appState: AppState): void {
 
       im.setModel(model);
       return { success: true };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -396,9 +402,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       broadcastToWindows('model-selected', { modelId });
       console.log(`[CredentialHandlers] Active model updated to: \${modelId}`);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error setting model:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -409,8 +415,9 @@ export function registerCredentialHandlers(appState: AppState): void {
         return await llmHelper.testSpecificConnection(provider, apiKey);
       }
       return await llmHelper.testConnection();
-    } catch (error: any) {
-      const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error.message || 'Connection failed';
+    } catch (error: unknown) {
+      const axiosResp = (error as { response?: { data?: { error?: { message?: string }; message?: string } } })?.response;
+      const msg = axiosResp?.data?.error?.message || axiosResp?.data?.message || getErrorMessage(error, 'Connection failed');
       console.error("LLM connection test failed:", msg);
       return { success: false, error: msg };
     }
@@ -419,7 +426,7 @@ export function registerCredentialHandlers(appState: AppState): void {
   // Service Account Selection
   ipcMain.handle("select-service-account", async () => {
     try {
-      const result: any = await dialog.showOpenDialog({
+      const result = await dialog.showOpenDialog({
         properties: ['openFile'],
         filters: [{ name: 'JSON', extensions: ['json'] }]
       });
@@ -436,9 +443,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setGoogleServiceAccountPath(filePath);
 
       return { success: true, path: filePath };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error selecting service account:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -450,20 +457,20 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       return CredentialsManager.getInstance().getPromptSettings();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting prompt settings:", error);
       return {};
     }
   });
 
-  ipcMain.handle("update-prompt-settings", async (_, mode: string, patch: any) => {
+  ipcMain.handle("update-prompt-settings", async (_, mode: string, patch: PromptSettingsPatch) => {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().updatePromptSetting(mode, patch);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(`Error updating prompt settings for \${mode}:`, error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -472,9 +479,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().updateGlobalInstructions(sessionMode, instructions);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(`Error updating global instructions for \${sessionMode}:`, error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
   ipcMain.handle("get-default-global-instructions", async () => {
@@ -494,7 +501,7 @@ export function registerCredentialHandlers(appState: AppState): void {
         globalInterviewInstructions: creds.globalInterviewInstructions ?? DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS,
         globalMeetingInstructions: creds.globalMeetingInstructions ?? DEFAULT_GLOBAL_MEETING_INSTRUCTIONS
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting global instructions:", error);
       return { globalInterviewInstructions: '', globalMeetingInstructions: '' };
     }
@@ -504,7 +511,7 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { getDefaultPromptTemplates } = require('../llm/promptRegistry');
       return getDefaultPromptTemplates();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting default prompt templates:", error);
       return {};
     }
@@ -518,7 +525,7 @@ export function registerCredentialHandlers(appState: AppState): void {
         interviewPrompt: cm.getPromptSettings().whatToAnswer.fullOverride || null,
         meetingPrompt: cm.getPromptSettings().answer.fullOverride || null
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting custom prompts:", error);
       return { interviewPrompt: null, meetingPrompt: null };
     }
@@ -534,9 +541,9 @@ export function registerCredentialHandlers(appState: AppState): void {
         cm.updatePromptSetting('answer', { fullOverride: prompt });
       }
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(`Error setting custom \${type} prompt:`, error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -548,7 +555,7 @@ export function registerCredentialHandlers(appState: AppState): void {
         interviewPrompt: templates.whatToAnswer.prompt,
         meetingPrompt: templates.answer.prompt
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting default prompts:", error);
       return { interviewPrompt: "", meetingPrompt: "" };
     }
@@ -563,7 +570,7 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       const enabled = CredentialsManager.getInstance().getTelemetryEnabled();
       return { enabled };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting telemetry settings:", error);
       return { enabled: false };
     }
@@ -584,9 +591,9 @@ export function registerCredentialHandlers(appState: AppState): void {
 
       broadcastToWindows('telemetry-settings-changed', { enabled });
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error setting telemetry:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -594,7 +601,7 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       return CredentialsManager.getInstance().getIsMeetingMode();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting meeting mode:", error);
       return false;
     }
@@ -605,9 +612,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().setIsMeetingMode(isMeeting);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error setting meeting mode:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -619,7 +626,7 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       return CredentialsManager.getInstance().getAirGapMode();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting air gap mode:", error);
       return false;
     }
@@ -628,7 +635,7 @@ export function registerCredentialHandlers(appState: AppState): void {
   ipcMain.handle("get-full-privacy-status", async () => {
     try {
       return await getFullPrivacyStatus();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting full privacy status:", error);
       return {
         enabled: false,
@@ -713,9 +720,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       await appState.reconfigureSttProvider();
 
       return { success: true, status: await getFullPrivacyStatus() };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error setting air gap mode:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -723,7 +730,7 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require("../services/CredentialsManager");
       return CredentialsManager.getInstance().getRemoteDisplayPin();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting remote display pin:", error);
       return "0000";
     }
@@ -737,9 +744,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require("../services/CredentialsManager");
       CredentialsManager.getInstance().setRemoteDisplayPin(pin);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error setting remote display pin:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -747,7 +754,7 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require("../services/CredentialsManager");
       return CredentialsManager.getInstance().getRemoteDisplayPort();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error getting remote display port:", error);
       return 4004;
     }
@@ -761,9 +768,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require("../services/CredentialsManager");
       CredentialsManager.getInstance().setRemoteDisplayPort(port);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error setting remote display port:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -782,8 +789,8 @@ export function registerCredentialHandlers(appState: AppState): void {
         appState.remoteServer.stop();
       }
       return { success: true, enabled: Boolean(enabled) };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 

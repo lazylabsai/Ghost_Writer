@@ -12,6 +12,9 @@ import {
     LocalSttModelInfo,
     LocalSttModelStatus,
 } from './LocalSttModelCatalog';
+import { getErrorMessage } from '../../shared/errorUtils';
+import type { AvailableLocalSttAccelerators } from '../../shared/ipcTypes';
+import type { NativeAudioModuleBindings } from './nativeAudioTypes';
 
 export interface LocalSttModelDownloadSource {
     url?: string;
@@ -201,12 +204,12 @@ export class LocalSttModelManager extends EventEmitter {
                 this.saveState();
             }
             return this.toStatus(model);
-        } catch (error: any) {
+        } catch (error: unknown) {
             if (controller.signal.aborted) {
                 this.downloadErrors.set(modelId, 'Download cancelled');
                 console.warn(`[LocalSttModelManager] Download cancelled for model ${modelId}`);
             } else {
-                this.downloadErrors.set(modelId, error?.message || String(error));
+                this.downloadErrors.set(modelId, getErrorMessage(error));
                 console.error(`[LocalSttModelManager] Download error for model ${modelId}:`, error);
             }
             throw error;
@@ -269,8 +272,8 @@ export class LocalSttModelManager extends EventEmitter {
                 engine.unloadModel();
                 benchmark.elapsedMs = Number(result?.elapsedMs || 0);
                 benchmark.textPreview = String(result?.text || '').slice(0, 80);
-            } catch (error: any) {
-                benchmark.error = error?.message || String(error);
+            } catch (error: unknown) {
+                benchmark.error = getErrorMessage(error);
             }
 
             results[modelId] = benchmark;
@@ -348,17 +351,20 @@ export class LocalSttModelManager extends EventEmitter {
         return wav.subarray(dataStart, Math.min(dataStart + dataSize, dataStart + maxBytes));
     }
 
-    public async getAvailableAccelerators(): Promise<any> {
+    public async getAvailableAccelerators(): Promise<AvailableLocalSttAccelerators> {
         try {
-            const NativeModule = require('ghost-writer-audio');
+            const NativeModule = require('ghost-writer-audio') as NativeAudioModuleBindings;
+            if (!NativeModule.LocalTranscriptionEngine) {
+                throw new Error('Native local STT engine unavailable');
+            }
             const engine = new NativeModule.LocalTranscriptionEngine();
             return engine.getAvailableAccelerators();
-        } catch (error: any) {
+        } catch (error: unknown) {
             return {
                 whisper: ['auto', 'cpu'],
                 ort: ['auto', 'cpu'],
                 gpuDevices: [],
-                error: error?.message || String(error),
+                error: getErrorMessage(error),
             };
         }
     }
@@ -637,7 +643,7 @@ export class LocalSttModelManager extends EventEmitter {
         return `whisper:${settings.whisper || 'auto'}|ort:${settings.ort || 'auto'}|gpu:${settings.gpuDevice ?? -1}`;
     }
 
-    private toNativeAcceleratorSettings(model?: LocalSttModelInfo): Record<string, any> {
+    private toNativeAcceleratorSettings(model?: LocalSttModelInfo): { whisper?: string; ort?: string; gpuDevice: number } {
         const settings = this.getAccelerator();
         const ort = model?.engineType === 'moonshine-streaming' && settings.ort === 'directml'
             ? 'cpu'

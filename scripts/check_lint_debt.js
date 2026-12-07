@@ -2,7 +2,7 @@ const { ESLint } = require('eslint');
 
 const WARNING_BUDGETS = Object.freeze({
     '@typescript-eslint/no-unused-vars': 0,
-    '@typescript-eslint/no-explicit-any': 560,
+    '@typescript-eslint/no-explicit-any': 0,
 });
 
 async function main() {

@@ -52,8 +52,8 @@ const GA4_MEASUREMENT_ID = "G-494RMJ2G6E";
 // Extend window to include gtag/dataLayer
 declare global {
     interface Window {
-        dataLayer: any[];
-        gtag: (...args: any[]) => void;
+        dataLayer: unknown[];
+        gtag: (...args: unknown[]) => void;
     }
 }
 
@@ -238,7 +238,7 @@ class AnalyticsService {
 
     // --- Core Event Sender ---
 
-    private trackEvent(eventName: AnalyticsEventName, payload?: Record<string, any>): void {
+    private trackEvent(eventName: AnalyticsEventName, payload?: Record<string, unknown> | ModelUsedPayload | SessionDurationPayload): void {
         if (import.meta.env.DEV) {
             console.log(`[Analytics] ${eventName}`, payload);
         }

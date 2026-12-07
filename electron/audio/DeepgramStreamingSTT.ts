@@ -13,6 +13,22 @@ import { EventEmitter } from 'events';
 import crypto from 'crypto';
 import WebSocket from 'ws';
 import { ENGLISH_VARIANTS } from '../config/languages';
+import { getErrorMessage } from '../../shared/errorUtils';
+
+interface DeepgramStreamingMessage {
+    type?: string;
+    is_final?: boolean;
+    speech_final?: boolean;
+    start?: number;
+    duration?: number;
+    channel?: {
+        alternatives?: Array<{
+            transcript?: string;
+            confidence?: number;
+            words?: DeepgramWord[];
+        }>;
+    };
+}
 
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
@@ -168,8 +184,8 @@ export class DeepgramStreamingSTT extends EventEmitter {
         if (this.isActive && this.ws?.readyState === WebSocket.OPEN) {
             try {
                 this.ws.send(chunk);
-            } catch (error: any) {
-                this.emit('error', new Error(`Deepgram audio send failed: ${error?.message || 'unknown error'}`));
+            } catch (error: unknown) {
+                this.emit('error', new Error(`Deepgram audio send failed: ${getErrorMessage(error, 'unknown error')}`));
             }
             return;
         }
@@ -355,7 +371,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
         this.pendingAudioBytes = 0;
     }
 
-    private handleMessage(msg: any): void {
+    private handleMessage(msg: DeepgramStreamingMessage): void {
         if (msg.type === 'UtteranceEnd') {
             this.finalizeActiveUtterances();
             return;

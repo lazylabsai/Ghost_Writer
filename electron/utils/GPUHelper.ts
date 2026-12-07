@@ -101,7 +101,7 @@ export class GPUHelper {
             const parsed = stdout.trim() ? JSON.parse(stdout.trim()) : [];
             const rows = Array.isArray(parsed) ? parsed : [parsed];
             const adapters: DetectedAdapter[] = rows
-                .map((row: any) => ({
+                .map((row: { Name?: unknown; Memory?: unknown }) => ({
                     name: String(row?.Name || '').trim(),
                     memoryBytes: Number(row?.Memory || 0),
                 }))
@@ -128,7 +128,7 @@ export class GPUHelper {
             const parsed = stdout.trim() ? JSON.parse(stdout.trim()) : [];
             const rows = Array.isArray(parsed) ? parsed : [parsed];
             const best = rows
-                .map((row: any) => ({ name: String(row?.Name || '').trim(), memoryBytes: Number(row?.AdapterRAM || 0) }))
+                .map((row: { Name?: unknown; AdapterRAM?: unknown }) => ({ name: String(row?.Name || '').trim(), memoryBytes: Number(row?.AdapterRAM || 0) }))
                 .filter((row: DetectedAdapter) => row.name)
                 .sort((a: DetectedAdapter, b: DetectedAdapter) => b.memoryBytes - a.memoryBytes)[0];
             if (best) {
@@ -163,7 +163,13 @@ export class GPUHelper {
         try {
             const { stdout } = await execFileAsync('system_profiler', ['SPDisplaysDataType', '-json'], { timeout: 7000 });
             const displays = JSON.parse(stdout)?.SPDisplaysDataType || [];
-            const adapters: DetectedAdapter[] = displays.map((item: any) => {
+            const adapters: DetectedAdapter[] = displays.map((item: {
+                _spdisplays_vram?: unknown;
+                _spdisplays_vram_shared?: unknown;
+                spdisplays_vram?: unknown;
+                sppci_model?: unknown;
+                _name?: unknown;
+            }) => {
                 const memoryText = String(
                     item?._spdisplays_vram ||
                     item?._spdisplays_vram_shared ||

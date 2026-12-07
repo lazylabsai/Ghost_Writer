@@ -1,17 +1,16 @@
-let NativeModule: any = null;
+import type { NativeAudioDeviceInfo, NativeAudioModuleBindings } from './nativeAudioTypes';
+
+let NativeModule: NativeAudioModuleBindings | null = null;
 
 try {
-    NativeModule = require('ghost-writer-audio');
+    NativeModule = require('ghost-writer-audio') as NativeAudioModuleBindings;
 } catch (e) {
     console.error('[AudioDevices] Failed to load native module:', e);
 }
 
 const { getInputDevices, getOutputDevices } = NativeModule || {};
 
-export interface AudioDevice {
-    id: string;
-    name: string;
-}
+export type AudioDevice = NativeAudioDeviceInfo;
 
 export class AudioDevices {
     public static getInputDevices(): AudioDevice[] {

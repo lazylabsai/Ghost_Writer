@@ -1,9 +1,10 @@
 import { EventEmitter } from 'events';
+import type { NativeAudioModuleBindings, NativeAudioMonitor } from './nativeAudioTypes';
 
-let NativeModule: any = null;
+let NativeModule: NativeAudioModuleBindings | null = null;
 
 try {
-    NativeModule = require('ghost-writer-audio');
+    NativeModule = require('ghost-writer-audio') as NativeAudioModuleBindings;
 } catch (e) {
     console.error('[SystemAudioCapture] Failed to load native module:', e);
 }
@@ -11,7 +12,7 @@ try {
 const { SystemAudioCapture: RustAudioCapture } = NativeModule || {};
 
 export class SystemAudioCapture extends EventEmitter {
-    private monitor: any = null;
+    private monitor: NativeAudioMonitor | null = null;
     private isRecording: boolean = false;
     private deviceId: string | null = null;
     private detectedSampleRate: number = 16000;
