@@ -635,6 +635,14 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeIpcHandle("start-meeting", async (_event, metadata?: MeetingStartMetadata) => {
     try {
+      const { LicenseManager } = require('./services/LicenseManager') as typeof import('./services/LicenseManager');
+      const gate = LicenseManager.getInstance().isAccessCurrentlyAllowed();
+      if (!gate.allowed) {
+        return {
+          success: false,
+          error: gate.reason || 'Sign in and ensure active access before starting a meeting.',
+        };
+      }
       await appState.startMeeting(metadata);
       return { success: true };
     } catch (error: unknown) {

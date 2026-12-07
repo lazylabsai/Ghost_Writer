@@ -10,6 +10,7 @@ import crypto from 'crypto';
 import { launchConfig } from '../config/launchConfig';
 import { normalizePromptSettings } from '../llm/promptRegistry';
 import type { LicenseVerificationRecord, PromptMode, PromptSettings, PromptSettingsMap } from '../llm/promptTypes';
+import type { AppAccessState } from '../../shared/ipcTypes';
 import { logger } from '../utils/logger';
 import type {
     DiarizationMode,
@@ -84,11 +85,15 @@ export interface StoredCredentials {
     licenseVerificationRecord?: LicenseVerificationRecord;
     // Local STT tuning
     localSttChunkIntervalMs?: number;
-    // Supabase email verification (optional)
+    // Supabase Auth & remote access state
+    authUserId?: string;
+    authFullName?: string;
     authVerifiedEmail?: string;
     authAccessToken?: string;
     authRefreshToken?: string;
     authExpiresAt?: number | null;
+    authVerifiedAt?: string;
+    cachedAccessState?: AppAccessState;
     modelPreference?: string;
     openrouterApiKey?: string;
     verifiedAnswerModels?: Record<string, { verifiedAt: number; version: number }>;
@@ -696,6 +701,44 @@ export class CredentialsManager {
         this.saveCredentials();
     }
 
+    public getAuthUserId(): string | undefined {
+        return this.credentials.authUserId;
+    }
+
+    public setAuthUserId(userId: string): void {
+        this.credentials.authUserId = userId || undefined;
+        this.saveCredentials();
+    }
+
+    public getAuthFullName(): string | undefined {
+        return this.credentials.authFullName;
+    }
+
+    public setAuthFullName(fullName: string): void {
+        this.credentials.authFullName = fullName || undefined;
+        this.saveCredentials();
+    }
+
+    public getAuthVerifiedAt(): string | undefined {
+        return this.credentials.authVerifiedAt;
+    }
+
+    public setAuthVerifiedAt(isoDate: string): void {
+        this.credentials.authVerifiedAt = isoDate || undefined;
+        this.saveCredentials();
+    }
+
+    public getAuthSession(): { accessToken: string; refreshToken: string; expiresAt: number | null } | null {
+        if (!this.credentials.authAccessToken || !this.credentials.authRefreshToken) {
+            return null;
+        }
+        return {
+            accessToken: this.credentials.authAccessToken,
+            refreshToken: this.credentials.authRefreshToken,
+            expiresAt: this.credentials.authExpiresAt ?? null,
+        };
+    }
+
     public setAuthSession(session: { accessToken: string; refreshToken: string; expiresAt: number | null }): void {
         this.credentials.authAccessToken = session.accessToken;
         this.credentials.authRefreshToken = session.refreshToken;
@@ -704,9 +747,23 @@ export class CredentialsManager {
     }
 
     public clearAuthSession(): void {
+        delete this.credentials.authUserId;
+        delete this.credentials.authVerifiedEmail;
+        delete this.credentials.authFullName;
         delete this.credentials.authAccessToken;
         delete this.credentials.authRefreshToken;
         delete this.credentials.authExpiresAt;
+        delete this.credentials.authVerifiedAt;
+        delete this.credentials.cachedAccessState;
+        this.saveCredentials();
+    }
+
+    public getCachedAccessState(): AppAccessState | undefined {
+        return this.credentials.cachedAccessState;
+    }
+
+    public setCachedAccessState(state: AppAccessState | undefined): void {
+        this.credentials.cachedAccessState = state;
         this.saveCredentials();
     }
 

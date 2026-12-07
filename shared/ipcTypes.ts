@@ -234,6 +234,24 @@ export interface FullPrivacyStatus {
   errors: string[];
 }
 
+export interface AuthState {
+  required: boolean;
+  authenticated: boolean;
+  userId: string | null;
+  email: string | null;
+  fullName: string | null;
+  sessionVerifiedAt: string | null;
+  offlineGrace: boolean;
+  error?: string;
+}
+
+export interface AuthActionResult {
+  success: boolean;
+  error?: string;
+  needsEmailConfirmation?: boolean;
+  authState?: AuthState;
+}
+
 export interface EmailAuthStatus {
   enabled: boolean;
   verified: boolean;
@@ -455,9 +473,36 @@ export interface DebugSuccessPayload {
   };
 }
 
-export interface LicenseStatusState {
+export type AppPlanStatus = 'free' | 'beta' | 'trial' | 'pro' | 'expired' | 'disabled';
+
+export interface AppAccessState {
+  status: 'beta' | 'free' | 'trial' | 'paid' | 'pro' | 'expired' | 'disabled';
   isServiceActive: boolean;
-  maintenanceMessage?: string;
+  maintenanceMessage: string;
+  isUserDisabled: boolean;
+  userDisabledReason: string;
+  updateRequired: boolean;
+  minSupportedVersion: string;
+  forceUpdateMessage: string;
+  requireAuth: boolean;
+  paywallEnabled: boolean;
+  hasActiveAccess: boolean;
+  planStatus: AppPlanStatus;
+  remainingDays: number;
+  trialEndsAt: string | null;
+  paidUntil: string | null;
+  checkoutUrl: string;
+  pricingHeadline: string;
+  pricingSubheadline: string;
+  pricingCtaLabel: string;
+  pricingAmountLabel: string;
+  machineId: string;
+  source: 'supabase' | 'cache' | 'offline-grace' | 'fallback';
+  checkedAt: string;
+  isBetaUser?: boolean;
+  betaUsersCount?: number;
   launchMode?: string;
   monetizationEnabled?: boolean;
 }
+
+export type LicenseStatusState = AppAccessState;

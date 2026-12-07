@@ -11,8 +11,11 @@ import type {
 } from "../shared/meetingTypes"
 import type { AppSettings, AppSettingsPatch } from "../shared/appSettings"
 import type {
+  AppAccessState,
   AppDownloadProgress,
   AppUpdateInfo,
+  AuthActionResult,
+  AuthState,
   AvailableLocalSttAccelerators,
   DebugSuccessPayload,
   DiarizationModelStatus,
@@ -143,6 +146,19 @@ export interface ElectronAPI {
   sendEmailVerificationOtp: (email: string) => Promise<IpcActionResult>
   verifyEmailVerificationOtp: (email: string, token: string) => Promise<{ success: boolean; error?: string; status?: EmailAuthStatus }>
   clearEmailAuthSession: () => Promise<IpcActionResult>
+  getAuthState: () => Promise<AuthState>
+  authSignUp: (email: string, password: string, fullName: string) => Promise<AuthActionResult>
+  authSignIn: (email: string, password: string) => Promise<AuthActionResult>
+  authResendConfirmation: (email: string) => Promise<AuthActionResult>
+  authSendOtp: (email: string) => Promise<IpcActionResult>
+  authVerifyOtp: (email: string, token: string, type?: 'email' | 'signup') => Promise<{ success: boolean; error?: string; status?: EmailAuthStatus; authState?: AuthState }>
+  authSignOut: () => Promise<AuthActionResult>
+  onAuthStateChanged: (callback: (state: AuthState) => void) => () => void
+  getAccessState: () => Promise<AppAccessState>
+  refreshAccessState: () => Promise<AppAccessState>
+  openCheckoutUrl: () => Promise<IpcActionResult>
+  redeemLicenseCode: (code: string) => Promise<{ success: boolean; error?: string; accessState?: AppAccessState }>
+  onAccessStateChanged: (callback: (state: AppAccessState) => void) => () => void
   testSttConnection: (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson', apiKey: string, region?: string) => Promise<IpcActionResult>
 
   // Native Audio Service Events
@@ -574,6 +590,31 @@ contextBridge.exposeInMainWorld("electronAPI", {
   sendEmailVerificationOtp: (email: string) => ipcRenderer.invoke("send-email-verification-otp", email),
   verifyEmailVerificationOtp: (email: string, token: string) => ipcRenderer.invoke("verify-email-verification-otp", email, token),
   clearEmailAuthSession: () => ipcRenderer.invoke("clear-email-auth-session"),
+  getAuthState: () => ipcRenderer.invoke("auth-get-state"),
+  authSignUp: (email: string, password: string, fullName: string) => ipcRenderer.invoke("auth-sign-up", email, password, fullName),
+  authSignIn: (email: string, password: string) => ipcRenderer.invoke("auth-sign-in", email, password),
+  authResendConfirmation: (email: string) => ipcRenderer.invoke("auth-resend-confirmation", email),
+  authSendOtp: (email: string) => ipcRenderer.invoke("auth-send-otp", email),
+  authVerifyOtp: (email: string, token: string, type: 'email' | 'signup' = 'email') => ipcRenderer.invoke("auth-verify-otp", email, token, type),
+  authSignOut: () => ipcRenderer.invoke("auth-sign-out"),
+  onAuthStateChanged: (callback: (state: AuthState) => void) => {
+    const subscription = (_: Electron.IpcRendererEvent, state: AuthState) => callback(state)
+    ipcRenderer.on("auth-state-changed", subscription)
+    return () => {
+      ipcRenderer.removeListener("auth-state-changed", subscription)
+    }
+  },
+  getAccessState: () => ipcRenderer.invoke("get-license-status"),
+  refreshAccessState: () => ipcRenderer.invoke("refresh-license"),
+  openCheckoutUrl: () => ipcRenderer.invoke("open-checkout-url"),
+  redeemLicenseCode: (code: string) => ipcRenderer.invoke("redeem-license-code", code),
+  onAccessStateChanged: (callback: (state: AppAccessState) => void) => {
+    const subscription = (_: Electron.IpcRendererEvent, state: AppAccessState) => callback(state)
+    ipcRenderer.on("access-state-changed", subscription)
+    return () => {
+      ipcRenderer.removeListener("access-state-changed", subscription)
+    }
+  },
   testSttConnection: (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson', apiKey: string, region?: string) => ipcRenderer.invoke("test-stt-connection", provider, apiKey, region),
 
   // Native Audio Status

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Cpu, Github, Heart, Mail, Shield, Star, User, Briefcase, Building2, AtSign, Edit2, Check, X, Loader2 } from 'lucide-react';
+import { Cpu, Github, Heart, Mail, Shield, Star, User, Briefcase, Building2, AtSign, Edit2, Check, X, Loader2, LogOut, RefreshCw } from 'lucide-react';
 import evinProfile from './icon.ico';
 import { APP_VERSION } from '../lib/appVersion';
+import type { AppAccessState, AuthState } from '../../shared/ipcTypes';
 import { createRendererLogger } from '../lib/logger';
 const log = createRendererLogger('AboutSection');
 
@@ -22,6 +23,9 @@ export const AboutSection: React.FC = () => {
     const [isSaving, setIsSaving] = useState(false);
     const [saveSuccess, setSaveSuccess] = useState(false);
     const [saveError, setSaveError] = useState('');
+    const [authState, setAuthState] = useState<AuthState | null>(null);
+    const [accessState, setAccessState] = useState<AppAccessState | null>(null);
+    const [refreshingAccess, setRefreshingAccess] = useState(false);
 
     useEffect(() => {
         if (window.electronAPI?.getUserProfile) {
@@ -38,7 +42,35 @@ export const AboutSection: React.FC = () => {
                 }
             });
         }
+        if (window.electronAPI?.getAuthState) {
+            window.electronAPI.getAuthState().then(setAuthState).catch(() => undefined);
+        }
+        if (window.electronAPI?.getAccessState) {
+            window.electronAPI.getAccessState().then(setAccessState).catch(() => undefined);
+        }
     }, []);
+
+    const handleRefreshAccess = async () => {
+        if (!window.electronAPI?.refreshAccessState) return;
+        setRefreshingAccess(true);
+        try {
+            const next = await window.electronAPI.refreshAccessState();
+            setAccessState(next);
+        } catch (err) {
+            log.error('Failed to refresh account access:', err);
+        } finally {
+            setRefreshingAccess(false);
+        }
+    };
+
+    const handleSignOut = async () => {
+        if (!window.electronAPI?.authSignOut) return;
+        try {
+            await window.electronAPI.authSignOut();
+        } catch (err) {
+            log.error('Failed to sign out:', err);
+        }
+    };
 
     const openExternal = (url: string) => {
         if (window.electronAPI?.invoke) {
@@ -150,6 +182,41 @@ export const AboutSection: React.FC = () => {
                     </p>
                 </div>
             </div>
+
+            {authState?.authenticated && (
+                <div className="bg-[var(--bg-card-alpha)] backdrop-blur-xl border border-border-subtle rounded-2xl p-5 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-text-primary uppercase tracking-wider">Account &amp; Access</span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                                {accessState?.planStatus || 'free'}
+                            </span>
+                        </div>
+                        <p className="text-xs text-text-secondary truncate mt-1">
+                            {authState.email || 'Signed in'}
+                        </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                        <button
+                            type="button"
+                            onClick={handleRefreshAccess}
+                            disabled={refreshingAccess}
+                            className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-text-primary transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                            <RefreshCw size={12} className={refreshingAccess ? 'animate-spin' : ''} />
+                            Refresh
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleSignOut}
+                            className="px-3 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-xs text-red-300 transition-colors flex items-center gap-1.5"
+                        >
+                            <LogOut size={12} />
+                            Sign Out
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {profile && (profile.fullName || profile.email) && (
                 <div className="bg-[var(--bg-card-alpha)] backdrop-blur-xl border border-border-subtle rounded-2xl overflow-hidden shadow-xl animated slideInUp">

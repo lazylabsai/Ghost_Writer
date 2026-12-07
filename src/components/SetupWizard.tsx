@@ -7,12 +7,14 @@ import {
     ShieldCheck,
     Brain,
     User,
-    Mail,
     ChevronRight,
     Cpu,
     Fingerprint,
-    Network
+    Network,
+    LogOut
 } from 'lucide-react';
+import type { AuthState } from '../../shared/ipcTypes';
+import AuthForm from './AuthForm';
 import {
     SetupWizardFullPrivacyStatus,
     SetupWizardGpuStatus,
@@ -32,6 +34,8 @@ const log = createRendererLogger('SetupWizard');
 
 interface SetupWizardProps {
     onComplete: () => void;
+    initialAuthState?: AuthState | null;
+    onAuthChanged?: (authState: AuthState) => void;
 }
 
 interface UserProfileFormState {
@@ -43,13 +47,18 @@ interface UserProfileFormState {
     targetRole: string;
 }
 
-const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
+const SetupWizard: React.FC<SetupWizardProps> = ({
+    onComplete,
+    initialAuthState = null,
+    onAuthChanged,
+}) => {
     const [currentStep, setCurrentStep] = useState(0);
     const [telemetryEnabled, setTelemetryEnabled] = useState(false);
+    const [authState, setAuthState] = useState<AuthState | null>(initialAuthState);
     const [profile, setProfile] = useState<UserProfileFormState>({
-        fullName: '',
+        fullName: initialAuthState?.fullName || '',
         preferredName: '',
-        email: '',
+        email: initialAuthState?.email || '',
         currentRole: '',
         company: '',
         targetRole: ''
@@ -57,12 +66,6 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     const [profileError, setProfileError] = useState('');
     const [cloudSyncWarning, setCloudSyncWarning] = useState('');
     const [savingProfile, setSavingProfile] = useState(false);
-    const [emailAuthEnabled, setEmailAuthEnabled] = useState(false);
-    const [emailVerified, setEmailVerified] = useState(false);
-    const [otpCode, setOtpCode] = useState('');
-    const [otpSent, setOtpSent] = useState(false);
-    const [otpBusy, setOtpBusy] = useState(false);
-    const [otpError, setOtpError] = useState('');
     const [installingLocalStt, setInstallingLocalStt] = useState(false);
     const [installError, setInstallError] = useState('');
     const [systemInfo, setSystemInfo] = useState<SetupWizardSystemInfo>({
@@ -74,7 +77,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
     const steps = [
         { id: 'welcome', title: 'Welcome', description: 'Private, local-first assistant.' },
-        { id: 'identity', title: 'Profile (Optional)', description: 'Optional local workspace info.' },
+        { id: 'account', title: 'Account', description: 'Sign in or create an account.' },
         { id: 'calibration', title: 'Hardware & Speech', description: 'Check models and speech engine.' },
         { id: 'activation', title: 'Ready', description: 'Ready to start.' }
     ];
@@ -137,17 +140,21 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     useEffect(() => {
         Promise.all([
             window.electronAPI.getTelemetrySettings(),
-            window.electronAPI.getUserProfile()
-        ]).then(([settings, savedProfile]) => {
+            window.electronAPI.getUserProfile(),
+            window.electronAPI.getAuthState?.() ?? Promise.resolve(null)
+        ]).then(([settings, savedProfile, loadedAuth]) => {
             setTelemetryEnabled(!!settings.enabled);
-            if (savedProfile) {
+            if (loadedAuth) {
+                setAuthState(loadedAuth);
+            }
+            if (savedProfile || loadedAuth) {
                 setProfile({
-                    fullName: savedProfile.fullName || '',
-                    preferredName: savedProfile.preferredName || '',
-                    email: savedProfile.email || '',
-                    currentRole: savedProfile.currentRole || '',
-                    company: savedProfile.company || '',
-                    targetRole: savedProfile.targetRole || ''
+                    fullName: savedProfile?.fullName || loadedAuth?.fullName || '',
+                    preferredName: savedProfile?.preferredName || '',
+                    email: savedProfile?.email || loadedAuth?.email || '',
+                    currentRole: savedProfile?.currentRole || '',
+                    company: savedProfile?.company || '',
+                    targetRole: savedProfile?.targetRole || ''
                 });
             }
         }).catch(err => log.error('Failed to initialize setup wizard state:', err));
@@ -189,97 +196,71 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
         };
     }, [currentStep]);
 
-    useEffect(() => {
-        if (currentStep !== 1) return;
+    const isAccountReady = Boolean(!authState?.required || authState?.authenticated);
 
-        let cancelled = false;
-        (async () => {
-            try {
-                const status = await window.electronAPI.getEmailAuthStatus?.();
-                if (cancelled || !status) return;
-                setEmailAuthEnabled(Boolean(status.enabled));
-                setEmailVerified(Boolean(status.verified && status.matchesProfile));
-            } catch {
-                if (!cancelled) {
-                    setEmailAuthEnabled(false);
-                }
-            }
-        })();
-
-        return () => {
-            cancelled = true;
+    const handleAuthComplete = (nextAuth?: AuthState) => {
+        const resolved = nextAuth ?? {
+            required: true,
+            authenticated: true,
+            userId: null,
+            email: profile.email || null,
+            fullName: profile.fullName || null,
+            sessionVerifiedAt: new Date().toISOString(),
+            offlineGrace: false,
         };
-    }, [currentStep, profile.email]);
-
-    const handleSendVerificationOtp = async () => {
-        setOtpError('');
-        if (!profile.email.trim()) {
-            setOtpError('Enter your email before requesting a code.');
-            return;
-        }
-        setOtpBusy(true);
-        try {
-            const result = await window.electronAPI.sendEmailVerificationOtp?.(profile.email.trim());
-            if (!result?.success) {
-                setOtpError(result?.error || 'Could not send verification code.');
-                return;
-            }
-            setOtpSent(true);
-        } catch {
-            setOtpError('Could not send verification code.');
-        } finally {
-            setOtpBusy(false);
-        }
+        setAuthState(resolved);
+        setProfileError('');
+        setProfile((prev) => ({
+            ...prev,
+            email: resolved.email || prev.email,
+            fullName: resolved.fullName || prev.fullName,
+        }));
+        onAuthChanged?.(resolved);
     };
 
-    const handleVerifyOtp = async () => {
-        setOtpError('');
-        setOtpBusy(true);
+    const handleSwitchAccount = async () => {
         try {
-            const result = await window.electronAPI.verifyEmailVerificationOtp?.(
-                profile.email.trim(),
-                otpCode.trim()
-            );
-            if (!result?.success) {
-                setOtpError(result?.error || 'Verification failed.');
-                return;
+            const res = await window.electronAPI.authSignOut();
+            if (res.authState) {
+                setAuthState(res.authState);
+                onAuthChanged?.(res.authState);
+            } else {
+                const unauth: AuthState = {
+                    required: true,
+                    authenticated: false,
+                    userId: null,
+                    email: null,
+                    fullName: null,
+                    sessionVerifiedAt: null,
+                    offlineGrace: false,
+                };
+                setAuthState(unauth);
+                onAuthChanged?.(unauth);
             }
-            setEmailVerified(Boolean(result.status?.verified && result.status?.matchesProfile));
-            setOtpCode('');
-        } catch {
-            setOtpError('Verification failed.');
-        } finally {
-            setOtpBusy(false);
+        } catch (err) {
+            log.error('Failed to sign out during onboarding:', err);
         }
     };
 
     const handleNext = async () => {
         if (currentStep === 1) {
-            const hasAnyProfileInput = Boolean(
-                profile.fullName.trim() || profile.email.trim() || profile.preferredName.trim()
-            );
+            if (!isAccountReady) {
+                setProfileError('Sign in or create an account before continuing.');
+                return;
+            }
 
-            if (hasAnyProfileInput) {
-                if (!profile.fullName.trim()) {
-                    setProfileError('Full name is required when saving a profile, or click Skip for now.');
-                    return;
-                }
-                if (!profile.email.trim()) {
-                    setProfileError('Email is required when saving a profile, or click Skip for now.');
-                    return;
-                }
-                if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(profile.email.trim().toLowerCase())) {
-                    setProfileError('Enter a valid email address.');
-                    return;
-                }
-                if (emailAuthEnabled && !emailVerified) {
-                    setProfileError('Verify your email with the one-time code before continuing.');
-                    return;
-                }
+            const emailToSave = (authState?.email || profile.email).trim();
+            const fullNameToSave = (profile.fullName || authState?.fullName || emailToSave.split('@')[0] || 'Ghost Writer User').trim();
+
+            if (emailToSave) {
                 try {
                     setSavingProfile(true);
                     setCloudSyncWarning('');
-                    const saved = await window.electronAPI.saveUserProfile({ ...profile });
+                    const saved = await window.electronAPI.saveUserProfile({
+                        ...profile,
+                        email: emailToSave,
+                        fullName: fullNameToSave,
+                    });
                     if (!saved?.success) {
                         setProfileError(saved?.error || 'Failed to save profile. Please try again.');
                         return;
@@ -304,21 +285,9 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
         }
     };
 
-    const handleSkipProfile = () => {
-        setProfileError('');
-        setCloudSyncWarning('');
-        setCurrentStep(2);
-    };
-
     const updateProfileField = (field: keyof UserProfileFormState, value: string) => {
         setProfile(p => ({ ...p, [field]: value }));
         if (profileError) setProfileError('');
-        if (field === 'email') {
-            setEmailVerified(false);
-            setOtpSent(false);
-            setOtpCode('');
-            setOtpError('');
-        }
     };
 
     const handleTelemetryToggle = async () => {
@@ -460,7 +429,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                                 Your local-first <span className="italic text-accent-primary">meeting &amp; interview</span> copilot.
                                             </h1>
                                             <p className="text-white/50 leading-relaxed font-light">
-                                                No account required. Audio and transcripts stay on your PC unless you configure a cloud provider. Telemetry is OFF by default.
+                                                Sign in to activate your workspace. Audio and transcripts stay on your PC unless you configure a cloud provider. Telemetry is OFF by default.
                                             </p>
                                         </div>
 
@@ -497,92 +466,83 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                                 )}
 
                                 {currentStep === 1 && (
-                                    <div className="space-y-8">
-                                        <div className="space-y-3">
-                                            <h2 className="text-4xl font-heading font-light text-white tracking-tight">Profile (Optional)</h2>
-                                            <p className="text-white/40 leading-relaxed font-light">Add your details to personalize your workspace, or skip straight to audio &amp; model setup.</p>
-                                        </div>
-
-                                        <div className="flex flex-col gap-y-6 max-w-sm mx-auto">
-                                            {[
-                                                { id: 'fullName', label: 'FULL NAME (OPTIONAL)', icon: <User />, placeholder: 'Enter your full name' },
-                                                { id: 'email', label: 'EMAIL (OPTIONAL)', icon: <Mail />, placeholder: 'Enter your email' },
-                                                { id: 'preferredName', label: 'PREFERRED NAME (OPTIONAL)', icon: <Fingerprint />, placeholder: 'How Ghost Writer should address you' }
-                                            ].map((f) => (
-                                                <div key={f.id} className="space-y-3">
-                                                    <div className="flex items-center gap-2 px-1">
-                                                        <span className="text-[10px] font-mono tracking-[0.2em] text-accent-primary/40 leading-none">{f.label}</span>
-                                                    </div>
-                                                    <div className="group relative">
-                                                        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-white/20 group-focus-within:text-accent-primary/60 transition-colors">
-                                                            {React.cloneElement(f.icon as React.ReactElement, { size: 16 })}
-                                                        </div>
-                                                        <input
-                                                            type={f.id === 'email' ? 'email' : 'text'}
-                                                            value={profile[f.id as keyof typeof profile]}
-                                                            onChange={(e) => updateProfileField(f.id as keyof typeof profile, e.target.value)}
-                                                            className="w-full bg-white/[0.02] border border-white/10 rounded-2xl pl-12 pr-6 py-4 text-white text-sm outline-none focus:border-accent-primary/30 focus:bg-white/[0.04] transition-all placeholder:text-white/10"
-                                                            placeholder={f.placeholder}
-                                                        />
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-
-                                        {emailAuthEnabled && (
-                                            <div className="max-w-sm mx-auto space-y-4 rounded-2xl border border-white/10 bg-white/[0.02] p-4">
-                                                <div className="text-left space-y-1">
-                                                    <div className="text-[10px] font-mono tracking-[0.2em] text-accent-primary/40">EMAIL_VERIFICATION</div>
-                                                    <p className="text-xs text-white/50 font-light">
-                                                        Confirm ownership of your email before syncing your profile to the cloud.
-                                                    </p>
-                                                </div>
-                                                {emailVerified ? (
-                                                    <div className="flex items-center gap-2 text-green-400 text-xs font-mono uppercase tracking-widest">
-                                                        <Check size={14} />
-                                                        Email verified
-                                                    </div>
-                                                ) : (
-                                                    <div className="space-y-3">
-                                                        <button
-                                                            type="button"
-                                                            onClick={handleSendVerificationOtp}
-                                                            disabled={otpBusy || !profile.email.trim()}
-                                                            className="w-full py-3 rounded-xl border border-white/10 text-xs font-mono uppercase tracking-widest text-white/70 hover:text-white hover:border-accent-primary/30 transition-colors disabled:opacity-40"
-                                                        >
-                                                            {otpSent ? 'Resend code' : 'Send verification code'}
-                                                        </button>
-                                                        <input
-                                                            type="text"
-                                                            inputMode="numeric"
-                                                            value={otpCode}
-                                                            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                                                            placeholder="Enter 6-digit code"
-                                                            className="w-full bg-white/[0.02] border border-white/10 rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-accent-primary/30 focus:bg-white/[0.04] transition-all placeholder:text-white/10"
-                                                        />
-                                                        <button
-                                                            type="button"
-                                                            onClick={handleVerifyOtp}
-                                                            disabled={otpBusy || otpCode.trim().length < 6}
-                                                            className="w-full py-3 rounded-xl bg-accent-primary/20 border border-accent-primary/30 text-xs font-mono uppercase tracking-widest text-accent-primary hover:bg-accent-primary/30 transition-colors disabled:opacity-40"
-                                                        >
-                                                            Verify email
-                                                        </button>
-                                                    </div>
-                                                )}
-                                                {otpError && (
-                                                    <p className="text-red-400 text-[10px] font-mono uppercase tracking-widest text-center">
-                                                        {otpError}
-                                                    </p>
-                                                )}
-                                            </div>
-                                        )}
-
-                                        <div className="max-w-xs mx-auto text-center space-y-4">
-                                            <p className="text-[11px] text-white/40 leading-relaxed font-light">
-                                                Optional — saved locally on your PC to personalize your workspace. You can skip this or update it anytime in Settings.
+                                    <div className="space-y-6">
+                                        <div className="space-y-2 text-center">
+                                            <h2 className="text-3xl font-heading font-light text-white tracking-tight">
+                                                {authState?.authenticated ? 'Account Connected' : 'Sign In or Create Account'}
+                                            </h2>
+                                            <p className="text-xs text-white/45 leading-relaxed max-w-md mx-auto">
+                                                {authState?.authenticated
+                                                    ? 'Your Ghost Writer account is verified and synced. Customize your display name below or continue to hardware setup.'
+                                                    : 'An active account is required to use Ghost Writer and keep access synced across updates.'}
                                             </p>
                                         </div>
+
+                                        {authState?.authenticated ? (
+                                            <div className="max-w-sm mx-auto space-y-5">
+                                                <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-4 flex items-center justify-between gap-3">
+                                                    <div className="min-w-0">
+                                                        <div className="flex items-center gap-2 text-emerald-300 text-xs font-semibold">
+                                                            <Check size={14} />
+                                                            <span>Signed in</span>
+                                                        </div>
+                                                        <div className="text-xs text-white/75 truncate mt-1">
+                                                            {authState.email || profile.email}
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleSwitchAccount}
+                                                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-[11px] text-white/70 hover:text-white transition-colors flex items-center gap-1.5 shrink-0"
+                                                    >
+                                                        <LogOut size={12} />
+                                                        Switch
+                                                    </button>
+                                                </div>
+
+                                                <div className="space-y-4">
+                                                    <div className="space-y-2">
+                                                        <span className="text-[10px] font-mono tracking-[0.2em] text-accent-primary/50 uppercase px-1 block">
+                                                            Full Name
+                                                        </span>
+                                                        <div className="relative">
+                                                            <User size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/25" />
+                                                            <input
+                                                                type="text"
+                                                                value={profile.fullName}
+                                                                onChange={(e) => updateProfileField('fullName', e.target.value)}
+                                                                placeholder="Your full name"
+                                                                className="w-full bg-white/[0.03] border border-white/10 rounded-2xl pl-11 pr-4 py-3.5 text-white text-sm outline-none focus:border-accent-primary/40"
+                                                            />
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="space-y-2">
+                                                        <span className="text-[10px] font-mono tracking-[0.2em] text-accent-primary/50 uppercase px-1 block">
+                                                            Preferred Name (Optional)
+                                                        </span>
+                                                        <div className="relative">
+                                                            <Fingerprint size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/25" />
+                                                            <input
+                                                                type="text"
+                                                                value={profile.preferredName}
+                                                                onChange={(e) => updateProfileField('preferredName', e.target.value)}
+                                                                placeholder="How Ghost Writer should address you"
+                                                                className="w-full bg-white/[0.03] border border-white/10 rounded-2xl pl-11 pr-4 py-3.5 text-white text-sm outline-none focus:border-accent-primary/40"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <AuthForm
+                                                initialMode="signup"
+                                                initialEmail={profile.email}
+                                                initialFullName={profile.fullName}
+                                                onAuthenticated={handleAuthComplete}
+                                                compact
+                                            />
+                                        )}
 
                                         {profileError && (
                                             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-red-400 text-[10px] font-mono uppercase tracking-widest text-center py-2 px-4 rounded-xl bg-red-400/5 border border-red-400/10">
@@ -779,24 +739,12 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                         </button>
 
                         <div className="flex items-center gap-4">
-                            {currentStep === 1 && (
-                                <button
-                                    type="button"
-                                    onClick={handleSkipProfile}
-                                    disabled={savingProfile || otpBusy}
-                                    className="text-xs font-medium text-white/50 hover:text-white transition-colors px-4 py-2"
-                                >
-                                    Skip for now
-                                </button>
-                            )}
-
                             <button
                                 onClick={handleNext}
                                 disabled={
                                     savingProfile
                                     || installingLocalStt
-                                    || otpBusy
-                                    || (currentStep === 1 && Boolean(profile.fullName.trim() || profile.email.trim()) && (!profile.fullName.trim() || !profile.email.trim() || (emailAuthEnabled && !emailVerified)))
+                                    || (currentStep === 1 && !isAccountReady)
                                     || (currentStep === 2 && !canProceedFromDiagnosis(systemInfo))
                                 }
                                 className="group relative flex items-center justify-center gap-4 bg-accent-primary text-[#020205] px-12 h-16 rounded-2xl font-mono font-bold text-[10px] uppercase tracking-[0.3em] overflow-hidden transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-20 disabled:grayscale disabled:scale-100"

@@ -5,10 +5,14 @@ import StartupSequence from "./components/StartupSequence"
 import { AnimatePresence, motion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
 import Maintenance from "./components/Maintenance"
+import AuthScreen from "./components/AuthScreen"
+import ForceUpdateScreen from "./components/ForceUpdateScreen"
+import PaywallScreen from "./components/PaywallScreen"
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
 import ScreenshotFeedback from "./components/ScreenshotFeedback"
-import { reconcileOnboardingFlag, shouldShowSetupWizard } from "./lib/onboardingSetup"
+import { reconcileOnboardingFlag, shouldRequireAuthGate, shouldShowSetupWizard } from "./lib/onboardingSetup"
+import type { AppAccessState, AuthState } from "../shared/ipcTypes"
 import { WebAudioFallback } from "./lib/audio/WebAudioFallback"
 import type { MeetingAudioMode, MeetingStartMetadata } from "../shared/meetingTypes"
 import { migrateLegacyRendererSettings } from "./lib/appSettingsClient"
@@ -117,7 +121,10 @@ const App: React.FC = () => {
 
   // State
   const [showStartup, setShowStartup] = useState(true);
-  const [showSetupWizard, setShowSetupWizard] = useState(false);
+  const [showSetupWizard, setShowSetupWizard] = useState<boolean>(
+    () => (isLauncherWindow || isDefault) && localStorage.getItem('setupComplete') !== 'true'
+  );
+  const [initialGateLoaded, setInitialGateLoaded] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [showMeetingStart, setShowMeetingStart] = useState(false);
   const [meetingStartError, setMeetingStartError] = useState('');
@@ -149,70 +156,105 @@ const App: React.FC = () => {
     };
   }, []);
 
-  // Service availability state
-  const [isServiceActive, setIsServiceActive] = useState(true);
-  const [maintenanceMessage, setMaintenanceMessage] = useState('');
+  // Service, Auth & Entitlement availability state
+  const [authState, setAuthState] = useState<AuthState | null>(null);
+  const [accessState, setAccessState] = useState<AppAccessState | null>(null);
+  const [profileHint, setProfileHint] = useState<{ email?: string; fullName?: string }>({});
 
-  // Check onboarding / service availability on mount (launcher window only)
-  useEffect(() => {
-    if (!isLauncherWindow && !isDefault) return;
-    const checkStatus = async () => {
-      try {
-        const profile = await window.electronAPI.getUserProfile();
-        const setupComplete = localStorage.getItem('setupComplete');
-        if (shouldShowSetupWizard(profile, setupComplete)) {
-          setShowSetupWizard(true);
-          reconcileOnboardingFlag(profile);
-          return;
-        }
-
-        const state = await window.electronAPI.invoke<import('../shared/ipcTypes').LicenseStatusState>('get-license-status');
-        setIsServiceActive(state?.isServiceActive ?? true);
-        setMaintenanceMessage(state?.maintenanceMessage || '');
-      } catch (err) {
-        log.error('Status check failed:', err);
-      }
-    };
-    if (!showStartup) {
-      checkStatus();
-    }
-  }, [showStartup, isLauncherWindow, isDefault]);
-
-  const handleSetupComplete = async () => {
-    setShowSetupWizard(false);
+  const refreshAccessAndAuth = async () => {
     try {
-      const state = await window.electronAPI.invoke<import('../shared/ipcTypes').LicenseStatusState>('get-license-status');
-      setIsServiceActive(state?.isServiceActive ?? true);
-      setMaintenanceMessage(state?.maintenanceMessage || '');
+      const [nextAuth, nextAccess] = await Promise.all([
+        window.electronAPI.getAuthState(),
+        window.electronAPI.refreshAccessState(),
+      ]);
+      setAuthState(nextAuth);
+      setAccessState(nextAccess);
     } catch (err) {
-      log.error('onboarding status sync failed:', err);
+      log.error('Status check failed:', err);
     }
   };
 
-  // Check for first run setup
   useEffect(() => {
-    const launcherSurface = isLauncherWindow || isDefault;
-    if (!showStartup && launcherSurface) {
-      const evaluateOnboarding = async () => {
-        try {
-          const profile = await window.electronAPI.getUserProfile();
-          const setupComplete = localStorage.getItem('setupComplete');
-          if (shouldShowSetupWizard(profile, setupComplete)) {
-            setShowSetupWizard(true);
-            reconcileOnboardingFlag(profile);
-            return;
-          }
-        } catch (error) {
-          log.error('Failed to load user profile for onboarding check:', error);
-          setShowSetupWizard(true);
-        }
-      };
+    let active = true;
+    const loadInitialGates = async () => {
+      try {
+        const [profile, initialAuth, initialAccess] = await Promise.all([
+          window.electronAPI.getUserProfile().catch(() => null),
+          window.electronAPI.getAuthState(),
+          window.electronAPI.getAccessState(),
+        ]);
+        if (!active) return;
 
-      evaluateOnboarding();
-    } else if (showStartup || !launcherSurface) {
-      setShowSetupWizard(false);
+        setProfileHint({
+          email: profile?.email || initialAuth.email || '',
+          fullName: profile?.fullName || initialAuth.fullName || '',
+        });
+        setAuthState(initialAuth);
+        setAccessState(initialAccess);
+
+        if (isLauncherWindow || isDefault) {
+          const setupComplete = localStorage.getItem('setupComplete');
+          const needsWizard = shouldShowSetupWizard(profile, setupComplete, initialAuth);
+          setShowSetupWizard(needsWizard);
+          if (needsWizard) {
+            reconcileOnboardingFlag(profile);
+          }
+        }
+      } catch (err) {
+        log.error('Initial auth/access check failed:', err);
+      } finally {
+        if (active) {
+          setInitialGateLoaded(true);
+        }
+      }
+    };
+
+    void loadInitialGates();
+
+    const unsubAuth = window.electronAPI.onAuthStateChanged?.((nextAuth) => {
+      if (!active) return;
+      setAuthState(nextAuth);
+    });
+    const unsubAccess = window.electronAPI.onAccessStateChanged?.((nextAccess) => {
+      if (!active) return;
+      setAccessState(nextAccess);
+    });
+
+    return () => {
+      active = false;
+      unsubAuth?.();
+      unsubAccess?.();
+    };
+  }, [isLauncherWindow, isDefault]);
+
+  const handleSetupComplete = async () => {
+    setShowSetupWizard(false);
+    await refreshAccessAndAuth();
+  };
+
+  const handleSignOut = async () => {
+    try {
+      const res = await window.electronAPI.authSignOut();
+      if (res.authState) {
+        setAuthState(res.authState);
+      }
+      const nextAccess = await window.electronAPI.refreshAccessState();
+      setAccessState(nextAccess);
+    } catch (err) {
+      log.error('Sign out failed:', err);
     }
-  }, [showStartup, isLauncherWindow, isDefault]);
+  };
+
+  const handleAuthenticated = async (nextAuth?: AuthState) => {
+    if (nextAuth) {
+      setAuthState(nextAuth);
+    } else {
+      const loadedAuth = await window.electronAPI.getAuthState();
+      setAuthState(loadedAuth);
+    }
+    const nextAccess = await window.electronAPI.refreshAccessState();
+    setAccessState(nextAccess);
+  };
 
   useEffect(() => {
     const restartOnboarding = () => {
@@ -338,9 +380,7 @@ const App: React.FC = () => {
   const handleRefreshApp = async () => {
     log.info('🔄 Manual refresh triggered');
     try {
-      const state = await window.electronAPI.invoke<import('../shared/ipcTypes').LicenseStatusState>('get-license-status');
-      setIsServiceActive(state?.isServiceActive ?? true);
-      setMaintenanceMessage(state?.maintenanceMessage || '');
+      await refreshAccessAndAuth();
 
       // 2. Refresh meetings/calendar (Backend task)
       if (window.electronAPI.calendarRefresh) {
@@ -351,13 +391,84 @@ const App: React.FC = () => {
     }
   };
 
-  // --- MAINTENANCE / KILL SWITCH ---
-  if (!isServiceActive) {
+  // --- GLOBAL REMOTE KILL SWITCH ---
+  if (accessState && !accessState.isServiceActive) {
     return (
       <ErrorBoundary label="Maintenance view">
-        <Maintenance message={maintenanceMessage} />
+        <Maintenance
+          message={accessState.maintenanceMessage}
+          onRetry={handleRefreshApp}
+        />
       </ErrorBoundary>
     );
+  }
+
+  // --- MINIMUM VERSION FORCE UPDATE ---
+  if (accessState && accessState.updateRequired) {
+    return (
+      <ErrorBoundary label="Force update view">
+        <ForceUpdateScreen
+          minSupportedVersion={accessState.minSupportedVersion}
+          message={accessState.forceUpdateMessage}
+          onRefreshAccess={handleRefreshApp}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  const effectiveAuthState: AuthState | null = authState
+    ? {
+        ...authState,
+        required: authState.required && (accessState?.requireAuth ?? true),
+      }
+    : null;
+  const needsAuth = shouldRequireAuthGate(effectiveAuthState);
+  const launcherSurface = isLauncherWindow || isDefault;
+
+  // --- PER-USER DISABLEMENT ---
+  if (accessState && accessState.isUserDisabled && !needsAuth) {
+    return (
+      <ErrorBoundary label="Account disabled view">
+        <Maintenance
+          title="Account Disabled"
+          message={accessState.userDisabledReason || 'Your Ghost Writer account has been paused by an administrator.'}
+          onRetry={handleRefreshApp}
+          onSignOut={handleSignOut}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  // --- FUTURE PAYWALL GATE ---
+  if (accessState && accessState.paywallEnabled && !accessState.hasActiveAccess && !needsAuth) {
+    return (
+      <ErrorBoundary label="Subscription required view">
+        <PaywallScreen
+          accessState={accessState}
+          userEmail={effectiveAuthState?.email || null}
+          onRefreshAccess={handleRefreshApp}
+          onSignOut={handleSignOut}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  // --- RETURNING-USER AUTH GATE (AND OVERLAY AUTH ENFORCEMENT) ---
+  if (needsAuth && (!launcherSurface || (!showStartup && !showSetupWizard))) {
+    return (
+      <ErrorBoundary label="Authentication view">
+        <AuthScreen
+          initialEmail={profileHint.email}
+          initialFullName={profileHint.fullName}
+          sessionError={effectiveAuthState?.error}
+          onAuthenticated={handleAuthenticated}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (!initialGateLoaded && (!launcherSurface || !showStartup)) {
+    return <LazyFallback label="Checking account status..." />;
   }
 
   // Render Logic
@@ -415,7 +526,11 @@ const App: React.FC = () => {
             </motion.div>
           ) : showSetupWizard ? (
             <Suspense fallback={<LazyFallback />}>
-              <SetupWizard onComplete={handleSetupComplete} />
+              <SetupWizard
+                onComplete={handleSetupComplete}
+                initialAuthState={effectiveAuthState}
+                onAuthChanged={setAuthState}
+              />
             </Suspense>
           ) : (
             <motion.div
