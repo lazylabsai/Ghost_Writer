@@ -1,6 +1,8 @@
 // ProcessingHelper.ts
 
 import { AppState } from "./main"
+import { getErrorMessage } from "../shared/errorUtils"
+import type { ProblemParameter, ProblemTestCase } from "../shared/ipcTypes"
 import { LLMHelper } from "./LLMHelper"
 import { CredentialsManager } from "./services/CredentialsManager"
 import dotenv from "dotenv"
@@ -167,18 +169,18 @@ export class ProcessingHelper {
         const imageResult = await this.llmHelper.analyzeImageFile(lastPath);
         const problemInfo = {
           problem_statement: imageResult.text,
-          input_format: { description: "Generated from screenshot", parameters: [] as any[] },
+          input_format: { description: "Generated from screenshot", parameters: [] as ProblemParameter[] },
           output_format: { description: "Generated from screenshot", type: "string", subtype: "text" },
           complexity: { time: "N/A", space: "N/A" },
-          test_cases: [] as any[],
+          test_cases: [] as ProblemTestCase[],
           validation_type: "manual",
           difficulty: "custom"
         };
         mainWindow.webContents.send(this.appState.PROCESSING_EVENTS.PROBLEM_EXTRACTED, problemInfo);
         this.appState.setProblemInfo(problemInfo);
-      } catch (error: any) {
+      } catch (error: unknown) {
         // console.error("Image processing error:", error)
-        mainWindow.webContents.send(this.appState.PROCESSING_EVENTS.INITIAL_SOLUTION_ERROR, error.message)
+        mainWindow.webContents.send(this.appState.PROCESSING_EVENTS.INITIAL_SOLUTION_ERROR, getErrorMessage(error))
       } finally {
         this.currentProcessingAbortController = null
       }
@@ -219,11 +221,11 @@ export class ProcessingHelper {
           debugResult
         )
 
-      } catch (error: any) {
+      } catch (error: unknown) {
         // console.error("Debug processing error:", error)
         mainWindow.webContents.send(
           this.appState.PROCESSING_EVENTS.DEBUG_ERROR,
-          error.message
+          getErrorMessage(error)
         )
       } finally {
         this.currentExtraProcessingAbortController = null

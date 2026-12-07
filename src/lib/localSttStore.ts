@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   AvailableLocalSttAccelerators,
+  LocalSttAcceleratorSettings,
   LocalSttGpuInfo,
   LocalSttModelStatus,
   LocalSttStatus,
@@ -22,7 +23,7 @@ interface LocalSttStoreState {
   deleteModel: (modelId: string) => Promise<void>;
   useModel: (modelId: string) => Promise<void>;
   useOrDownloadModel: (model: LocalSttModelStatus) => Promise<void>;
-  setAccelerator: (patch: Record<string, any>) => Promise<void>;
+  setAccelerator: (patch: LocalSttAcceleratorSettings) => Promise<void>;
   resetAccelerators: () => Promise<void>;
   benchmarkActiveModel: () => Promise<void>;
   focusModel: (modelId: string) => void;
@@ -109,7 +110,7 @@ export const useLocalSttStore = create<LocalSttStoreState>((set, get) => ({
     await get().downloadModel(model.id);
   },
 
-  setAccelerator: async (patch: Record<string, any>) => {
+  setAccelerator: async (patch: LocalSttAcceleratorSettings) => {
     set({ error: '' });
     try {
       const result = await getElectronApi()?.setSttAccelerator?.(patch);

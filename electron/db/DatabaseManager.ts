@@ -79,6 +79,66 @@ export interface UserProfileSaveResult {
     profile?: UserProfile;
 }
 
+interface UserProfileRow {
+    full_name: string;
+    preferred_name?: string | null;
+    email?: string | null;
+    email_normalized?: string | null;
+    current_role?: string | null;
+    company?: string | null;
+    target_role?: string | null;
+    created_at?: string;
+    updated_at?: string;
+}
+
+interface MeetingRow {
+    id: string;
+    title: string;
+    created_at: string;
+    duration_ms: number;
+    summary_json?: string | null;
+    calendar_event_id?: string | null;
+    source?: string | null;
+    screenshots_json?: string | null;
+    context_json?: string | null;
+}
+
+interface TranscriptRow {
+    segment_id?: string | null;
+    speaker: string;
+    content: string;
+    timestamp_ms: number;
+    start_timestamp_ms?: number | null;
+    end_timestamp_ms?: number | null;
+    source?: AudioSource | null;
+    stt_provider?: string | null;
+    diarization_provider?: string | null;
+    speaker_id?: string | null;
+    speaker_confidence?: number | null;
+    transcript_confidence?: number | null;
+    overlap?: number | null;
+    is_final?: number | null;
+}
+
+interface AiInteractionRow {
+    type: NonNullable<Meeting['usage']>[number]['type'];
+    timestamp: number;
+    user_query?: string | null;
+    ai_response?: string | null;
+    metadata_json?: string | null;
+}
+
+interface TokenUsageRow {
+    id: number;
+    provider: string;
+    model: string;
+    input_tokens: number;
+    output_tokens: number;
+    cost: number;
+    timestamp: string;
+    session_id?: string | null;
+}
+
 export class DatabaseManager {
     private static instance: DatabaseManager;
     private db: Database.Database | null = null;
@@ -144,7 +204,7 @@ export class DatabaseManager {
             SELECT full_name, preferred_name, email, email_normalized, current_role, company, target_role, created_at, updated_at
             FROM user_profile
             WHERE id = 1
-        `).get() as any;
+        `).get() as UserProfileRow | undefined;
 
         if (!row) return null;
 
@@ -354,7 +414,7 @@ export class DatabaseManager {
 
         try {
             // 1. Get current summary_json
-            const row = this.db.prepare('SELECT summary_json FROM meetings WHERE id = ?').get(id) as any;
+            const row = this.db.prepare('SELECT summary_json FROM meetings WHERE id = ?').get(id) as { summary_json?: string | null } | undefined;
             if (!row) return false;
 
             const existingData = JSON.parse(row.summary_json || '{}');
@@ -400,7 +460,7 @@ export class DatabaseManager {
             LIMIT ?
         `);
 
-        const rows = stmt.all(limit) as any[];
+        const rows = stmt.all(limit) as MeetingRow[];
 
         return rows.map(row => {
             const summaryData = JSON.parse(row.summary_json || '{}');
@@ -418,13 +478,13 @@ export class DatabaseManager {
                 duration: durationStr,
                 summary: summaryData.legacySummary || '',
                 detailedSummary: summaryData.detailedSummary,
-                calendarEventId: row.calendar_event_id,
-                source: row.source as any,
+                calendarEventId: row.calendar_event_id ?? undefined,
+                source: row.source === 'calendar' ? 'calendar' : 'manual',
                 // We don't load full transcript/usage for list view to keep it light
-                transcript: [] as any[],
-                usage: [] as any[],
+                transcript: [] as NonNullable<Meeting['transcript']>,
+                usage: [] as NonNullable<Meeting['usage']>,
                 screenshots: [] as string[],
-                context_json: row.context_json
+                context_json: row.context_json ?? undefined
             };
         });
     }
@@ -433,17 +493,17 @@ export class DatabaseManager {
         if (!this.db) return null;
 
         const meetingStmt = this.db.prepare('SELECT * FROM meetings WHERE id = ?');
-        const meetingRow = meetingStmt.get(id) as any;
+        const meetingRow = meetingStmt.get(id) as MeetingRow | undefined;
 
         if (!meetingRow) return null;
 
         // Get Transcript
         const transcriptStmt = this.db.prepare('SELECT * FROM transcripts WHERE meeting_id = ? ORDER BY timestamp_ms ASC');
-        const transcriptRows = transcriptStmt.all(id) as any[];
+        const transcriptRows = transcriptStmt.all(id) as TranscriptRow[];
 
         // Get Usage
         const usageStmt = this.db.prepare('SELECT * FROM ai_interactions WHERE meeting_id = ? ORDER BY timestamp ASC');
-        const usageRows = usageStmt.all(id) as any[];
+        const usageRows = usageStmt.all(id) as AiInteractionRow[];
 
         // Reconstruct
         const summaryData = JSON.parse(meetingRow.summary_json || '{}');
@@ -500,12 +560,12 @@ export class DatabaseManager {
             duration: durationStr,
             summary: summaryData.legacySummary || '',
             detailedSummary: summaryData.detailedSummary,
-            calendarEventId: meetingRow.calendar_event_id,
-            source: meetingRow.source,
+            calendarEventId: meetingRow.calendar_event_id ?? undefined,
+            source: meetingRow.source === 'calendar' ? 'calendar' : 'manual',
             transcript: transcript,
             usage: usage,
             screenshots: screenshotsArray,
-            context_json: meetingRow.context_json
+            context_json: meetingRow.context_json ?? undefined
         };
     }
 
@@ -519,7 +579,7 @@ export class DatabaseManager {
         if (!this.db) return false;
 
         try {
-            const row = this.db.prepare('SELECT screenshots_json FROM meetings WHERE id = ?').get(id) as any;
+            const row = this.db.prepare('SELECT screenshots_json FROM meetings WHERE id = ?').get(id) as { screenshots_json?: string | null } | undefined;
             const stmt = this.db.prepare('DELETE FROM meetings WHERE id = ?');
             const info = stmt.run(id);
             console.log(`[DatabaseManager] Deleted meeting ${id}. Changes: ${info.changes}`);
@@ -550,7 +610,7 @@ export class DatabaseManager {
             ORDER BY created_at DESC
         `);
 
-        const rows = stmt.all() as any[];
+        const rows = stmt.all() as MeetingRow[];
 
         return rows.map(row => {
             // Reconstruct minimal meeting object for processing
@@ -567,11 +627,11 @@ export class DatabaseManager {
                 duration: durationStr,
                 summary: summaryData.legacySummary || '',
                 detailedSummary: summaryData.detailedSummary,
-                calendarEventId: row.calendar_event_id,
-                source: row.source,
+                calendarEventId: row.calendar_event_id ?? undefined,
+                source: row.source === 'calendar' ? 'calendar' : 'manual',
                 isProcessed: false,
-                transcript: [] as any[], // Fetched separately via getMeetingDetails or manually if needed
-                usage: [] as any[]
+                transcript: [] as NonNullable<Meeting['transcript']>, // Fetched separately via getMeetingDetails or manually if needed
+                usage: [] as NonNullable<Meeting['usage']>
             };
         });
     }
@@ -580,7 +640,7 @@ export class DatabaseManager {
         if (!this.db) return false;
 
         try {
-            const meetingRows = this.db.prepare('SELECT screenshots_json FROM meetings').all() as any[];
+            const meetingRows = this.db.prepare('SELECT screenshots_json FROM meetings').all() as Array<{ screenshots_json?: string | null }>;
             for (const row of meetingRows) {
                 try {
                     const screenshots = JSON.parse(row.screenshots_json || '[]');
@@ -777,7 +837,7 @@ https://github.com/lazylabsai/Ghost_Writer/issues`;
             ORDER BY timestamp DESC
         `);
 
-        const rows = stmt.all(cutoffDate.toISOString()) as any[];
+        const rows = stmt.all(cutoffDate.toISOString()) as TokenUsageRow[];
         return rows.map(row => ({
             id: row.id,
             provider: row.provider,
@@ -786,7 +846,7 @@ https://github.com/lazylabsai/Ghost_Writer/issues`;
             outputTokens: row.output_tokens,
             cost: row.cost,
             timestamp: new Date(row.timestamp),
-            sessionId: row.session_id
+            sessionId: row.session_id ?? undefined
         }));
     }
 
@@ -799,7 +859,7 @@ https://github.com/lazylabsai/Ghost_Writer/issues`;
             ORDER BY timestamp DESC
         `);
 
-        const rows = stmt.all(sessionId) as any[];
+        const rows = stmt.all(sessionId) as TokenUsageRow[];
         return rows.map(row => ({
             id: row.id,
             provider: row.provider,
@@ -808,7 +868,7 @@ https://github.com/lazylabsai/Ghost_Writer/issues`;
             outputTokens: row.output_tokens,
             cost: row.cost,
             timestamp: new Date(row.timestamp),
-            sessionId: row.session_id
+            sessionId: row.session_id ?? undefined
         }));
     }
 }

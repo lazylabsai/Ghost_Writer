@@ -164,7 +164,7 @@ const App: React.FC = () => {
           return;
         }
 
-        const state = await window.electronAPI.invoke('get-license-status');
+        const state = await window.electronAPI.invoke<import('../shared/ipcTypes').LicenseStatusState>('get-license-status');
         setIsServiceActive(state?.isServiceActive ?? true);
         setMaintenanceMessage(state?.maintenanceMessage || '');
       } catch (err) {
@@ -179,7 +179,7 @@ const App: React.FC = () => {
   const handleSetupComplete = async () => {
     setShowSetupWizard(false);
     try {
-      const state = await window.electronAPI.invoke('get-license-status');
+      const state = await window.electronAPI.invoke<import('../shared/ipcTypes').LicenseStatusState>('get-license-status');
       setIsServiceActive(state?.isServiceActive ?? true);
       setMaintenanceMessage(state?.maintenanceMessage || '');
     } catch (err) {
@@ -336,7 +336,7 @@ const App: React.FC = () => {
   const handleRefreshApp = async () => {
     console.log('[App] 🔄 Manual refresh triggered');
     try {
-      const state = await window.electronAPI.invoke('get-license-status');
+      const state = await window.electronAPI.invoke<import('../shared/ipcTypes').LicenseStatusState>('get-license-status');
       setIsServiceActive(state?.isServiceActive ?? true);
       setMaintenanceMessage(state?.maintenanceMessage || '');
 

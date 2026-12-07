@@ -110,7 +110,7 @@ const displayName = (provider: string): string => {
     return PROVIDERS.find(option => option.id === provider)?.label || 'STT';
 };
 
-const normalizeNativeLocalSttStatus = (status: any): LocalSttStatus | null => {
+const normalizeNativeLocalSttStatus = (status: import('../../../shared/ipcTypes').LocalSttStatus | null | undefined): LocalSttStatus | null => {
     if (!status) return null;
     return {
         hasBinary: true,

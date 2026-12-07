@@ -5,6 +5,7 @@ import { ipcMain } from "electron";
 import type { AppState } from "../main";
 import { DatabaseManager } from "../db/DatabaseManager";
 import { buildGlobalMemoryAnswer } from "../rag/GlobalMemoryAnswerer";
+import { getErrorMessage } from "../../shared/errorUtils";
 
 // Store active query abort controllers for cancellation
 const activeRAGQueries = new Map<string, AbortController>();
@@ -39,9 +40,9 @@ export function registerRAGHandlers(appState: AppState): void {
       event.sender.send("rag:stream-complete", { meetingId });
       return { success: true };
 
-    } catch (error: any) {
-      if (error.name !== 'AbortError') {
-        const msg = error.message || "";
+    } catch (error: unknown) {
+      if (!(error instanceof Error && error.name === 'AbortError')) {
+        const msg = getErrorMessage(error, "");
         if (msg.includes('NO_RELEVANT_CONTEXT') || msg.includes('NO_MEETING_EMBEDDINGS')) {
           console.log(`[RAG] Query failed with '${msg}', falling back to regular chat`);
           return { fallback: true };
@@ -49,7 +50,7 @@ export function registerRAGHandlers(appState: AppState): void {
         console.error("[RAG] Query error:", error);
         event.sender.send("rag:stream-error", { meetingId, error: msg });
       }
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     } finally {
       activeRAGQueries.delete(queryKey);
     }
@@ -63,8 +64,8 @@ export function registerRAGHandlers(appState: AppState): void {
         event.sender.send("rag:stream-chunk", { global: true, activeSession: true, chunk: answer });
         event.sender.send("rag:stream-complete", { global: true, activeSession: true });
         return { success: true, activeSession: true };
-      } catch (error: any) {
-        const message = error?.message || "Active session query failed";
+      } catch (error: unknown) {
+        const message = getErrorMessage(error, "Active session query failed");
         event.sender.send("rag:stream-chunk", {
           global: true,
           activeSession: true,
@@ -103,9 +104,9 @@ export function registerRAGHandlers(appState: AppState): void {
       event.sender.send("rag:stream-complete", { global: true });
       return { success: true };
 
-    } catch (error: any) {
-      if (error.name !== 'AbortError') {
-        const msg = error.message || "";
+    } catch (error: unknown) {
+      if (!(error instanceof Error && error.name === 'AbortError')) {
+        const msg = getErrorMessage(error, "");
         if (/memory layout|out of memory|allocation|cannot be allocated/i.test(msg)) {
           event.sender.send("rag:stream-chunk", {
             global: true,
@@ -116,7 +117,7 @@ export function registerRAGHandlers(appState: AppState): void {
         }
         event.sender.send("rag:stream-error", { global: true, error: msg });
       }
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     } finally {
       activeRAGQueries.delete(queryKey);
     }

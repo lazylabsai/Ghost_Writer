@@ -14,6 +14,43 @@ import {
 } from '../ollamaModelCatalog';
 import { UNIVERSAL_SYSTEM_PROMPT } from "../prompts";
 import { ILLMProvider, ChatPayload, estimateTokens } from "./ILLMProvider";
+import { getErrorMessage } from "../../../shared/errorUtils";
+
+interface OllamaTagInfo {
+    name?: string;
+    model?: string;
+    size?: number;
+    remote_host?: string;
+    details?: {
+        family?: string;
+        parameter_size?: string;
+        quantization_level?: string;
+    };
+}
+
+interface OllamaRunningInfo extends OllamaTagInfo {
+    size_vram?: number;
+    context_length?: number;
+}
+
+interface OllamaChatMessagePayload {
+    role: 'system' | 'user' | 'assistant';
+    content: string;
+    images?: string[];
+}
+
+interface OllamaRequestPayload {
+    model: string;
+    stream: boolean;
+    prompt?: string;
+    messages?: OllamaChatMessagePayload[];
+    think?: boolean;
+    options?: {
+        temperature: number;
+        num_ctx: number;
+        num_thread?: number;
+    };
+}
 
 const execAsync = promisify(exec);
 const OLLAMA_CAPABILITY_TIMEOUT_MS = 3000;
@@ -133,7 +170,7 @@ export class OllamaProvider implements ILLMProvider {
                 // Fetch detailed model info from Ollama
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 5000);
-                let detailedModels: any[] = [];
+                let detailedModels: OllamaTagInfo[] = [];
                 try {
                     const response = await fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal });
                     clearTimeout(timeoutId);
@@ -175,15 +212,15 @@ export class OllamaProvider implements ILLMProvider {
                     const vramBytes = (this.gpuInfo?.vramGB || 4) * 1024 * 1024 * 1024;
                     const maxModelSizeBytes = Math.max(1 * 1024 * 1024 * 1024, vramBytes - (2.5 * 1024 * 1024 * 1024));
 
-                    chatModels.sort((a, b) => b.size - a.size);
+                    chatModels.sort((a, b) => (b.size ?? 0) - (a.size ?? 0));
 
-                    let selectedModel = chatModels.find(m => m.size <= maxModelSizeBytes);
+                    let selectedModel = chatModels.find(m => (m.size ?? 0) <= maxModelSizeBytes);
                     if (!selectedModel) {
                         selectedModel = chatModels[chatModels.length - 1];
                     }
 
-                    this.ollamaModel = selectedModel.name;
-                    const sizeGB = (selectedModel.size / 1024 / 1024 / 1024).toFixed(1);
+                    this.ollamaModel = selectedModel.name || '';
+                    const sizeGB = ((selectedModel.size ?? 0) / 1024 / 1024 / 1024).toFixed(1);
                     console.log(`[OllamaProvider] Smart selection: Auto-assigned ${this.ollamaModel} (${sizeGB} GB) safely inside ${this.gpuInfo?.vramGB}GB VRAM threshold.`);
                 }
 
@@ -238,7 +275,7 @@ export class OllamaProvider implements ILLMProvider {
             .map(item => item.toLowerCase());
     }
 
-    private async getModelMetadata(modelName: string, tagInfo?: any): Promise<OllamaVisionModel | null> {
+    private async getModelMetadata(modelName: string, tagInfo?: OllamaTagInfo): Promise<OllamaVisionModel | null> {
         const normalizedName = modelName.trim();
         if (!normalizedName) {
             return null;
@@ -319,7 +356,7 @@ export class OllamaProvider implements ILLMProvider {
         return sorted[0] ?? null;
     }
 
-    private applyFastResponseDefaults(body: any, modelId: string): void {
+    private applyFastResponseDefaults(body: OllamaRequestPayload, modelId: string): void {
         if (shouldDisableThinkingForFastResponse(modelId)) {
             body.think = false;
         }
@@ -338,9 +375,9 @@ export class OllamaProvider implements ILLMProvider {
             if (!response.ok) return [];
 
             const data = await response.json();
-            const rawModels = data.models || [];
+            const rawModels = (data.models || []) as OllamaTagInfo[];
 
-            const modelMetadata = await Promise.all(rawModels.map(async (m: any) => {
+            const modelMetadata = await Promise.all(rawModels.map(async (m) => {
                 const modelName = m.name || m.model;
                 if (!modelName) {
                     return null;
@@ -406,7 +443,7 @@ export class OllamaProvider implements ILLMProvider {
         const promptTokens = estimateTokens(prompt);
         const contextWindow = Math.max(4096, Math.min(8192, promptTokens + (allPaths.size > 0 ? 2048 : 1024)));
 
-        const body: any = {
+        const body: OllamaRequestPayload = {
             model: modelId,
             stream: false,
             options: {
@@ -468,7 +505,7 @@ export class OllamaProvider implements ILLMProvider {
 
         // Standardize plain text/fallback calls to attempt /api/chat first for maximum compatibility
         try {
-            const chatBody: any = {
+            const chatBody: OllamaRequestPayload = {
                 model: modelId,
                 stream: false,
                 messages: [
@@ -596,7 +633,7 @@ export class OllamaProvider implements ILLMProvider {
 
             let lineBuffer = "";
             try {
-                const body: any = {
+                const body: OllamaRequestPayload = {
                     model: modelToUse,
                     stream: true,
                     options: {
@@ -607,12 +644,12 @@ export class OllamaProvider implements ILLMProvider {
                 };
                 this.applyFastResponseDefaults(body, modelToUse);
 
-                const messages = [
+                const messages: OllamaChatMessagePayload[] = [
                     { role: 'system', content: systemPrompt },
                     { role: 'user', content: context ? `CONTEXT: ${context}\n\nQUESTION: ${message}` : message }
                 ];
                 if (images.length > 0) {
-                    (messages[1] as any).images = images;
+                    messages[1].images = images;
                 }
                 body.messages = messages;
 
@@ -628,7 +665,7 @@ export class OllamaProvider implements ILLMProvider {
                 if (!response.ok) {
                     console.warn(`[OllamaProvider] Streaming /api/chat failed with status ${response.status}. Trying legacy /api/generate fallback...`);
                     // Fallback to /api/generate
-                    const fallbackBody: any = {
+                    const fallbackBody: OllamaRequestPayload = {
                         model: modelToUse,
                         stream: true,
                         prompt: fullPrompt,
@@ -681,12 +718,12 @@ export class OllamaProvider implements ILLMProvider {
             } finally {
                 clearTimeout(timeoutId);
             }
-        } catch (error: any) {
-            if (error.name === 'AbortError') {
+        } catch (error: unknown) {
+            if (error instanceof Error && error.name === 'AbortError') {
                 yield "\n\nResponse timed out. Try a shorter question or a smaller model.";
             } else {
                 console.error("[OllamaProvider] Stream error:", error);
-                yield `\n\nError: ${error.message}`;
+                yield `\n\nError: ${getErrorMessage(error)}`;
             }
         }
     }
@@ -721,8 +758,8 @@ export class OllamaProvider implements ILLMProvider {
 
             const tagsData = await tagsResponse.json();
             const psData = psResponse?.ok
-                ? await psResponse.json().catch((): { models: any[] } => ({ models: [] }))
-                : { models: [] as any[] };
+                ? await (psResponse.json() as Promise<{ models?: OllamaRunningInfo[] }>).catch((): { models: OllamaRunningInfo[] } => ({ models: [] }))
+                : { models: [] as OllamaRunningInfo[] };
             return buildOllamaModelCatalog(tagsData.models || [], psData.models || []);
         } catch (error) {
             clearTimeout(timeoutId);
@@ -855,8 +892,8 @@ export class OllamaProvider implements ILLMProvider {
                 console.log(`[OllamaProvider] ✅ Ollama summary generated successfully.`);
                 return processResponse(response);
             }
-        } catch (e: any) {
-            console.warn(`[OllamaProvider] ⚠️ Ollama summary failed: ${e.message}`);
+        } catch (e: unknown) {
+            console.warn(`[OllamaProvider] ⚠️ Ollama summary failed: ${getErrorMessage(e)}`);
         }
 
         throw new Error("Failed to generate summary after all fallback attempts.");

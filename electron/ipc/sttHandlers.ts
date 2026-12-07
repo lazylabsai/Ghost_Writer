@@ -11,6 +11,7 @@ import {
   MIN_LOCAL_STT_CHUNK_INTERVAL_MS,
   resolveLocalSttChunkIntervalMs,
 } from "../utils/localSttTiming";
+import { getErrorMessage } from "../../shared/errorUtils";
 
 let sttHandlersInitialized = false;
 
@@ -35,14 +36,14 @@ export function registerSTTHandlers(appState: AppState): void {
       await appState.reconfigureSttProvider();
       appState.prewarmMeetingPipeline();
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error setting STT provider:", error);
       try {
         creds.setSttProvider(previousProvider);
       } catch (rollbackErr) {
         console.error("Failed to roll back STT provider:", rollbackErr);
       }
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -75,8 +76,8 @@ export function registerSTTHandlers(appState: AppState): void {
       const manager = LocalSttModelManager.getInstance();
       const status = await manager.downloadModel(modelId, source);
       return { success: true, status };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -85,8 +86,8 @@ export function registerSTTHandlers(appState: AppState): void {
       const { LocalSttModelManager } = require('../audio/LocalSttModelManager');
       const status = LocalSttModelManager.getInstance().cancelDownload(modelId);
       return { success: true, status };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -96,8 +97,8 @@ export function registerSTTHandlers(appState: AppState): void {
       const status = LocalSttModelManager.getInstance().deleteModel(modelId);
       await appState.reconfigureSttProvider();
       return { success: true, status };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -109,8 +110,8 @@ export function registerSTTHandlers(appState: AppState): void {
       await appState.reconfigureSttProvider();
       appState.prewarmMeetingPipeline();
       return { success: true, status };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -126,8 +127,8 @@ export function registerSTTHandlers(appState: AppState): void {
       await appState.reconfigureSttProvider();
       appState.prewarmMeetingPipeline();
       return { success: true };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -136,8 +137,8 @@ export function registerSTTHandlers(appState: AppState): void {
       const { LocalSttModelManager } = require('../audio/LocalSttModelManager');
       const results = await LocalSttModelManager.getInstance().benchmarkModels(modelIds);
       return { success: true, results };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -150,9 +151,9 @@ export function registerSTTHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().setGroqSttApiKey(apiKey);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error saving Groq STT API key:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -161,9 +162,9 @@ export function registerSTTHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().setOpenAiSttApiKey(apiKey);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error saving OpenAI STT API key:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -172,9 +173,9 @@ export function registerSTTHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().setDeepgramApiKey(apiKey);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error saving Deepgram API key:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -184,9 +185,9 @@ export function registerSTTHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setGroqSttModel(model);
       await appState.reconfigureSttProvider();
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error setting Groq STT model:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -195,9 +196,9 @@ export function registerSTTHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().setElevenLabsApiKey(apiKey);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error saving ElevenLabs API key:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -206,9 +207,9 @@ export function registerSTTHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().setAzureApiKey(apiKey);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error saving Azure API key:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -218,9 +219,9 @@ export function registerSTTHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setAzureRegion(region);
       await appState.reconfigureSttProvider();
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error setting Azure region:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -229,9 +230,9 @@ export function registerSTTHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().setIbmWatsonApiKey(apiKey);
       return { success: true };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error saving IBM Watson API key:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -261,9 +262,9 @@ export function registerSTTHandlers(appState: AppState): void {
             resolve({ success: true });
           });
 
-          ws.on('error', (err: any) => {
+          ws.on('error', (err: unknown) => {
             clearTimeout(timeout);
-            resolve({ success: false, error: err.message || 'Connection failed' });
+            resolve({ success: false, error: getErrorMessage(err, 'Connection failed') });
           });
         });
       }
@@ -342,8 +343,9 @@ export function registerSTTHandlers(appState: AppState): void {
       }
 
       return { success: true };
-    } catch (error: any) {
-      const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error.message || 'Connection failed';
+    } catch (error: unknown) {
+      const axiosResp = (error as { response?: { data?: { error?: { message?: string }; message?: string } } })?.response;
+      const msg = axiosResp?.data?.error?.message || axiosResp?.data?.message || getErrorMessage(error, 'Connection failed');
       console.error("STT connection test failed:", msg);
       return { success: false, error: msg };
     }
@@ -389,8 +391,8 @@ export function registerSTTHandlers(appState: AppState): void {
     try {
       const { DiarizationModelManager } = require('../audio/DiarizationModelManager');
       return { success: true, status: await DiarizationModelManager.getInstance().download() };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -405,8 +407,8 @@ export function registerSTTHandlers(appState: AppState): void {
       const { SpeakerIdentityService } = require('../audio/SpeakerIdentityService');
       new SpeakerIdentityService().deleteProfile();
       return { success: true, status: DiarizationModelManager.getInstance().delete() };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -421,16 +423,16 @@ export function registerSTTHandlers(appState: AppState): void {
         success: true,
         ...(await appState.captureVoiceEnrollmentSample(deviceId, durationMs)),
       };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
   ipcMain.handle("complete-voice-enrollment", async (_, name?: string) => {
     try {
       return { success: true, profile: await appState.completeVoiceEnrollment(name) };
-    } catch (error: any) {
-      return { success: false, error: error.message || String(error) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 

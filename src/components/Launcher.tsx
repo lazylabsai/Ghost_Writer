@@ -10,6 +10,7 @@ import { analytics } from '../lib/analytics/analytics.service'; // Added analyti
 import { APP_VERSION } from '../lib/appVersion';
 import { usePlatform } from '../hooks/usePlatform';
 import type { MeetingStartMetadata } from '../../shared/meetingTypes';
+import type { CalendarEventSummary } from '../../shared/ipcTypes';
 
 interface Meeting {
     id: string;
@@ -74,9 +75,9 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
     const [isDetectable, setIsDetectable] = useState(false);
     const [isAirGap, setIsAirGap] = useState(false);
     const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
-    const [upcomingEvents] = useState<any[]>([]);
+    const [upcomingEvents] = useState<CalendarEventSummary[]>([]);
     const [isPrepared, setIsPrepared] = useState(false);
-    const [preparedEvent, setPreparedEvent] = useState<any>(null);
+    const [preparedEvent, setPreparedEvent] = useState<CalendarEventSummary | null>(null);
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [showNotification, setShowNotification] = useState(false);
     const [notificationConfig, setNotificationConfig] = useState<{ title: string, sub: string }>({
@@ -191,7 +192,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
         return diff > -5 * 60000 && diff < 60 * 60000; // -5 min to +60 min
     });
 
-    const handlePrepare = (event: any) => {
+    const handlePrepare = (event: CalendarEventSummary) => {
         setPreparedEvent(event);
         setIsPrepared(true);
     };
@@ -597,15 +598,15 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                         {/* Premium Tab Switcher */}
                                         <div className="relative flex items-center justify-center border-b border-white/5 pb-1">
                                             <div className="flex items-center gap-1">
-                                                {[
+                                                {([
                                                     { id: 'all', label: 'All Sessions', icon: LayoutGrid },
                                                     { id: 'meetings', label: 'Meetings', icon: Users },
                                                     { id: 'interviews', label: 'Interviews', icon: User }
-                                                ].map((tab) => (
+                                                ] as const).map((tab) => (
                                                     <button
                                                         key={tab.id}
                                                         onClick={() => {
-                                                            setActiveTab(tab.id as any);
+                                                            setActiveTab(tab.id);
                                                             analytics.trackCommandExecuted(`switch_tab_${tab.id}`);
                                                         }}
                                                         className={`

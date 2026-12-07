@@ -231,10 +231,10 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                         <div className="flex flex-wrap items-center justify-between gap-y-4 mb-4">
                             {/* Segmented Control Tabs */}
                             <div className="bg-white/[0.03] p-1 rounded-full inline-flex items-center gap-1 border border-white/5 backdrop-blur-3xl shadow-2xl">
-                                {['summary', 'transcript', 'usage', 'screenshots', 'context'].map((tab) => (
+                                {(['summary', 'transcript', 'usage', 'screenshots', 'context'] as const).map((tab) => (
                                     <button
                                         key={tab}
-                                        onClick={() => setActiveTab(tab as any)}
+                                        onClick={() => setActiveTab(tab)}
                                         className={`
                                             relative px-6 py-2.5 text-[10px] font-mono font-bold uppercase tracking-[0.2em] rounded-full transition-all duration-300 z-10
                                             ${activeTab === tab ? 'text-[#08080c]' : 'text-text-tertiary hover:text-white hover:bg-white/5'}

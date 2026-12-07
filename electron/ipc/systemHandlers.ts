@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import { GPUHelper } from '../utils/GPUHelper';
 import axios from 'axios';
+import { getErrorMessage } from '../../shared/errorUtils';
 
 let systemHandlersInitialized = false;
 
@@ -16,10 +17,10 @@ export function setupSystemHandlers() {
                 success: true,
                 info: gpu
             };
-        } catch (error: any) {
+        } catch (error: unknown) {
             return {
                 success: false,
-                error: error.message
+                error: getErrorMessage(error)
             };
         }
     });

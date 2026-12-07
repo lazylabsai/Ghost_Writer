@@ -167,7 +167,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
                 .then((settings) => setShowTranscript(settings.participantTranscriptVisible))
                 .catch(console.error);
 
-            window.electronAPI.getContextDocuments?.().then((docs: any) => {
+            window.electronAPI.getContextDocuments?.().then((docs) => {
                 if (docs && docs.isMeetingMode) {
                     setIsMeetingMode(true);
                 }
@@ -210,21 +210,21 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     useEffect(() => {
         // Fetch initial model
         if (window.electronAPI?.invoke) {
-            window.electronAPI.invoke('get-current-llm-config')
-                .then((config: any) => {
+            window.electronAPI.invoke<{ provider: string; model: string; isOllama: boolean }>('get-current-llm-config')
+                .then((config) => {
                     if (config && config.model) {
                         const normalizedModel = config.isOllama ? `ollama-${config.model}` : config.model;
                         setCurrentModel(normalizedModel);
                     }
                 })
-                .catch((err: any) => console.error("Failed to fetch model config:", err));
+                .catch((err: unknown) => console.error("Failed to fetch model config:", err));
         }
 
         if (!window.electronAPI?.on) {
             return;
         }
 
-        return window.electronAPI.on('model-selected', (payload: { modelId?: string }) => {
+        return window.electronAPI.on<[ { modelId?: string } ]>('model-selected', (payload) => {
             if (payload?.modelId) {
                 setCurrentModel(payload.modelId);
             }
@@ -234,7 +234,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const handleModelSelect = (modelId: string) => {
         setCurrentModel(modelId);
         window.electronAPI.invoke('set-model', modelId)
-            .catch((err: any) => console.error("Failed to set model:", err));
+            .catch((err: unknown) => console.error("Failed to set model:", err));
     };
 
     // Global State Sync
@@ -1392,18 +1392,18 @@ Provide only the answer, nothing else.`;
                                         remarkPlugins={[remarkGfm, remarkMath]}
                                         rehypePlugins={[rehypeKatex]}
                                         components={{
-                                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-white" {...props} />,
-                                            em: ({ node: _node, ...props }: any) => <em className="italic text-slate-300" {...props} />,
-                                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                                            ol: ({ node: _node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
-                                            h1: ({ node: _node, ...props }: any) => <h1 className="text-lg font-bold text-white mb-2 mt-3" {...props} />,
-                                            h2: ({ node: _node, ...props }: any) => <h2 className="text-base font-bold text-white mb-2 mt-3" {...props} />,
-                                            h3: ({ node: _node, ...props }: any) => <h3 className="text-sm font-bold text-white mb-1 mt-2" {...props} />,
-                                            code: ({ node: _node, ...props }: any) => <code className="bg-slate-700/50 rounded px-1 py-0.5 text-xs font-mono text-purple-200" {...props} />,
-                                            blockquote: ({ node: _node, ...props }: any) => <blockquote className="border-l-2 border-purple-500/50 pl-3 italic text-slate-400 my-2" {...props} />,
-                                            a: ({ node: _node, ...props }: any) => <a className="text-blue-400 hover:text-blue-300 hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
+                                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-white" {...props} />,
+                                            em: ({ node: _node, ...props }) => <em className="italic text-slate-300" {...props} />,
+                                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                                            ol: ({ node: _node, ...props }) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
+                                            h1: ({ node: _node, ...props }) => <h1 className="text-lg font-bold text-white mb-2 mt-3" {...props} />,
+                                            h2: ({ node: _node, ...props }) => <h2 className="text-base font-bold text-white mb-2 mt-3" {...props} />,
+                                            h3: ({ node: _node, ...props }) => <h3 className="text-sm font-bold text-white mb-1 mt-2" {...props} />,
+                                            code: ({ node: _node, ...props }) => <code className="bg-slate-700/50 rounded px-1 py-0.5 text-xs font-mono text-purple-200" {...props} />,
+                                            blockquote: ({ node: _node, ...props }) => <blockquote className="border-l-2 border-purple-500/50 pl-3 italic text-slate-400 my-2" {...props} />,
+                                            a: ({ node: _node, ...props }) => <a className="text-blue-400 hover:text-blue-300 hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
                                         }}
                                     >
                                         {part}
@@ -1429,10 +1429,10 @@ Provide only the answer, nothing else.`;
                     </div>
                     <div className="text-slate-200 text-[13px] leading-relaxed markdown-content">
                         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-cyan-100" {...props} />,
-                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
-                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
+                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-cyan-100" {...props} />,
+                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
                         }}>
                             {msg.text}
                         </ReactMarkdown>
@@ -1453,10 +1453,10 @@ Provide only the answer, nothing else.`;
                     </div>
                     <div className="text-slate-200 text-[13px] leading-relaxed markdown-content">
                         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-indigo-100" {...props} />,
-                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
-                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
+                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-indigo-100" {...props} />,
+                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
                         }}>
                             {msg.text}
                         </ReactMarkdown>
@@ -1477,10 +1477,10 @@ Provide only the answer, nothing else.`;
                     </div>
                     <div className="text-slate-200 text-[13px] leading-relaxed markdown-content">
                         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-[#FFF9C4]" {...props} />,
-                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
-                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
+                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-[#FFF9C4]" {...props} />,
+                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
                         }}>
                             {msg.text}
                         </ReactMarkdown>
@@ -1549,12 +1549,12 @@ Provide only the answer, nothing else.`;
                                         remarkPlugins={[remarkGfm, remarkMath]}
                                         rehypePlugins={[rehypeKatex]}
                                         components={{
-                                            p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                                            strong: ({ node: _node, ...props }: any) => <strong className="font-bold text-emerald-100" {...props} />,
-                                            em: ({ node: _node, ...props }: any) => <em className="italic text-emerald-200/80" {...props} />,
-                                            ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                                            ol: ({ node: _node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                                            li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
+                                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-emerald-100" {...props} />,
+                                            em: ({ node: _node, ...props }) => <em className="italic text-emerald-200/80" {...props} />,
+                                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                                            ol: ({ node: _node, ...props }) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
                                         }}
                                     >
                                         {part}
@@ -1578,14 +1578,14 @@ Provide only the answer, nothing else.`;
                     remarkPlugins={[remarkGfm, remarkMath]}
                     rehypePlugins={[rehypeKatex]}
                     components={{
-                        p: ({ node: _node, ...props }: any) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
-                        strong: ({ node: _node, ...props }: any) => <strong className="font-bold opacity-100" {...props} />,
-                        em: ({ node: _node, ...props }: any) => <em className="italic opacity-90" {...props} />,
-                        ul: ({ node: _node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                        ol: ({ node: _node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                        li: ({ node: _node, ...props }: any) => <li className="pl-1" {...props} />,
-                        code: ({ node: _node, ...props }: any) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
-                        a: ({ node: _node, ...props }: any) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
+                        p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
+                        strong: ({ node: _node, ...props }) => <strong className="font-bold opacity-100" {...props} />,
+                        em: ({ node: _node, ...props }) => <em className="italic opacity-90" {...props} />,
+                        ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                        ol: ({ node: _node, ...props }) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                        li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
+                        code: ({ node: _node, ...props }) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
+                        a: ({ node: _node, ...props }) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
                     }}
                 >
                     {msg.text}

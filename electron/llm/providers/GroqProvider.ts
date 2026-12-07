@@ -1,5 +1,6 @@
 import Groq from "groq-sdk";
 import { ILLMProvider, ChatPayload } from "./ILLMProvider";
+import { getErrorMessage } from "../../../shared/errorUtils";
 
 let GROQ_MODEL = "llama-3.3-70b-versatile";
 
@@ -25,8 +26,8 @@ export class GroqProvider implements ILLMProvider {
                 max_tokens: 10
             });
             return response?.choices?.[0]?.message?.content ? { success: true } : { success: false, error: "Empty response" };
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     }
 
@@ -62,10 +63,10 @@ export class GroqProvider implements ILLMProvider {
             clearTimeout(timeoutId);
             if (res.ok) {
                 const data = await res.json();
-                const models = data.data || [];
-                const llamaModels = models.filter((m: any) => m.id.includes('llama-3') && m.id.includes('versatile'));
+                const models = (data.data || []) as Array<{ id: string }>;
+                const llamaModels = models.filter((m) => m.id.includes('llama-3') && m.id.includes('versatile'));
                 if (llamaModels.length > 0) {
-                    llamaModels.sort((a: any, b: any) => b.id.length - a.id.length);
+                    llamaModels.sort((a, b) => b.id.length - a.id.length);
                     GROQ_MODEL = llamaModels[0].id;
                 } else if (models.length > 0) {
                     GROQ_MODEL = models[0].id;
@@ -140,8 +141,8 @@ export class GroqProvider implements ILLMProvider {
 
             if (hasContent) return;
             console.warn("[GroqProvider] Groq stream returned empty. Falling back to Gemini...");
-        } catch (e: any) {
-            console.warn(`[GroqProvider] Groq stream failed: ${e.message}. Falling back to Gemini...`);
+        } catch (e: unknown) {
+            console.warn(`[GroqProvider] Groq stream failed: ${getErrorMessage(e)}. Falling back to Gemini...`);
         }
 
         // Fallback to Gemini

@@ -159,6 +159,12 @@ export const logger = Logger.getInstance();
  * Install global console overrides that route through the structured logger.
  * Call once at app startup to capture console.log/warn/error from all modules.
  */
+interface ConsoleWithOriginals extends Console {
+  _originalLog?: typeof console.log;
+  _originalWarn?: typeof console.warn;
+  _originalError?: typeof console.error;
+}
+
 export function installConsoleOverrides(): void {
   const log = logger.createChild('Console');
 
@@ -182,8 +188,9 @@ export function installConsoleOverrides(): void {
   };
 
   // Preserve original console for direct output
-  (console as any)._originalLog = originalLog;
-  (console as any)._originalWarn = originalWarn;
-  (console as any)._originalError = originalError;
+  const consoleExt = console as ConsoleWithOriginals;
+  consoleExt._originalLog = originalLog;
+  consoleExt._originalWarn = originalWarn;
+  consoleExt._originalError = originalError;
 }
 

@@ -23,6 +23,22 @@ export function isGoogleCalendarConfigured(): boolean {
     return GOOGLE_CLIENT_ID !== DEFAULT_GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET !== DEFAULT_GOOGLE_CLIENT_SECRET;
 }
 
+interface GoogleTokenResponse {
+    access_token: string;
+    refresh_token?: string;
+    expires_in: number;
+}
+
+interface GoogleCalendarApiItem {
+    id: string;
+    summary?: string;
+    description?: string;
+    hangoutLink?: string;
+    start: { dateTime?: string; date?: string };
+    end: { dateTime?: string; date?: string };
+    attendees?: Array<{ email?: string; displayName?: string }>;
+}
+
 export interface CalendarEvent {
     id: string;
     title: string;
@@ -30,6 +46,7 @@ export interface CalendarEvent {
     endTime: string; // ISO
     link?: string;
     source: 'google';
+    attendees?: Array<{ email?: string; displayName?: string }>;
 }
 
 export class CalendarManager extends EventEmitter {
@@ -191,7 +208,7 @@ export class CalendarManager extends EventEmitter {
         this.emit('events-updated');
     }
 
-    private handleTokenResponse(data: any) {
+    private handleTokenResponse(data: GoogleTokenResponse) {
         this.accessToken = data.access_token;
         if (data.refresh_token) {
             this.refreshToken = data.refresh_token; // Only returned on first consent
@@ -319,7 +336,7 @@ export class CalendarManager extends EventEmitter {
             sound: true
         });
 
-        notif.on('action', (event_unused: any, index: number) => {
+        notif.on('action', (_event: unknown, index: number) => {
             if (index === 0) {
                 // Start Meeting
                 // We need to tell the main process to open window and start meeting
@@ -373,10 +390,10 @@ export class CalendarManager extends EventEmitter {
                 }
             });
 
-            const items = response.data.items || [];
+            const items = (response.data.items || []) as GoogleCalendarApiItem[];
 
             return items
-                .filter((item: any) => {
+                .filter((item) => {
                     // Filter: >= 5 mins, no all-day
                     if (!item.start.dateTime || !item.end.dateTime) return false; // All-day events have .date instead of .dateTime
 
@@ -386,13 +403,14 @@ export class CalendarManager extends EventEmitter {
 
                     return durationMins >= 5;
                 })
-                .map((item: any) => ({
+                .map((item) => ({
                     id: item.id,
                     title: item.summary || '(No Title)',
-                    startTime: item.start.dateTime,
-                    endTime: item.end.dateTime,
+                    startTime: item.start.dateTime!,
+                    endTime: item.end.dateTime!,
                     link: this.resolveMeetingLink(item),
-                    source: 'google'
+                    source: 'google' as const,
+                    attendees: Array.isArray(item.attendees) ? item.attendees : undefined,
                 }));
 
         } catch (error) {
@@ -402,7 +420,7 @@ export class CalendarManager extends EventEmitter {
     }
 
     // Intelligent Link Extraction
-    private resolveMeetingLink(item: any): string | undefined {
+    private resolveMeetingLink(item: GoogleCalendarApiItem): string | undefined {
         // 1. Prefer explicit Hangout link (Google Meet) if valid
         if (item.hangoutLink) return item.hangoutLink;
 

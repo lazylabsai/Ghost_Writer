@@ -271,7 +271,7 @@ export class CredentialsManager {
         }
         const envProvider = process.env.STT_PROVIDER;
         if (envProvider && ['groq', 'openai', 'deepgram', 'elevenlabs', 'azure', 'ibmwatson', 'local-native'].includes(envProvider)) {
-            return envProvider as any;
+            return envProvider as SttProvider;
         }
         return 'deepgram';
     }
@@ -584,8 +584,8 @@ export class CredentialsManager {
         this.saveCredentials();
         console.log(`[CredentialsManager] Full Privacy Mode set to: ${enabled} (STT: ${this.credentials.sttProvider})`);
 
-        const { BrowserWindow } = require('electron');
-        BrowserWindow.getAllWindows().forEach((win: any) => {
+        const { BrowserWindow } = require('electron') as { BrowserWindow: typeof import('electron').BrowserWindow };
+        BrowserWindow.getAllWindows().forEach((win) => {
             win.webContents.send('air-gap-changed', enabled);
         });
     }

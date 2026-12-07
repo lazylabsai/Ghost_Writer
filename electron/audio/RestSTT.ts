@@ -17,6 +17,16 @@ import FormData from 'form-data';
 
 export type RestSttProvider = 'groq' | 'openai' | 'elevenlabs' | 'azure' | 'ibmwatson';
 
+interface RestTranscriptResponse {
+    text?: unknown;
+    DisplayText?: unknown;
+    results?: Array<{
+        alternatives?: Array<{
+            transcript?: unknown;
+        }>;
+    }>;
+}
+
 interface RestSttProviderConfig {
     endpoint: string;
     model: string;
@@ -24,10 +34,16 @@ interface RestSttProviderConfig {
     uploadType: 'multipart' | 'binary';
     extraFormFields?: Record<string, string>;
     /** Extract transcript text from the API response */
-    extractTranscript: (data: any) => string;
+    extractTranscript: (data: unknown) => string;
 }
 
 type ProviderConfigFactory = (apiKey: string, region?: string) => RestSttProviderConfig;
+
+const extractTextField = (data: unknown): string => {
+    if (typeof data === 'string') return data;
+    const text = (data as RestTranscriptResponse | null | undefined)?.text;
+    return typeof text === 'string' ? text : '';
+};
 
 const PROVIDER_CONFIGS: Record<RestSttProvider, ProviderConfigFactory> = {
     groq: (apiKey) => ({
@@ -40,38 +56,30 @@ const PROVIDER_CONFIGS: Record<RestSttProvider, ProviderConfigFactory> = {
             response_format: 'json',
             language: 'en',
         },
-        extractTranscript: (data: any) => {
-            if (typeof data === 'string') return data;
-            return data?.text ?? '';
-        },
+        extractTranscript: extractTextField,
     }),
     openai: (apiKey) => ({
         endpoint: 'https://api.openai.com/v1/audio/transcriptions',
         model: 'whisper-1',
         authHeader: { Authorization: `Bearer ${apiKey}` },
         uploadType: 'multipart',
-        extractTranscript: (data: any) => {
-            if (typeof data === 'string') return data;
-            return data?.text ?? '';
-        },
+        extractTranscript: extractTextField,
     }),
     elevenlabs: (apiKey) => ({
         endpoint: 'https://api.elevenlabs.io/v1/speech-to-text',
         model: 'scribe_v1',
         authHeader: { 'xi-api-key': apiKey },
         uploadType: 'multipart',
-        extractTranscript: (data: any) => {
-            if (typeof data === 'string') return data;
-            return data?.text ?? '';
-        },
+        extractTranscript: extractTextField,
     }),
     azure: (apiKey, region = 'eastus') => ({
         endpoint: `https://${region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US`,
         model: '',
         authHeader: { 'Ocp-Apim-Subscription-Key': apiKey },
         uploadType: 'binary',
-        extractTranscript: (data: any) => {
-            return data?.DisplayText ?? '';
+        extractTranscript: (data: unknown) => {
+            const displayText = (data as RestTranscriptResponse | null | undefined)?.DisplayText;
+            return typeof displayText === 'string' ? displayText : '';
         },
     }),
     ibmwatson: (apiKey, region = 'us-south') => ({
@@ -79,9 +87,10 @@ const PROVIDER_CONFIGS: Record<RestSttProvider, ProviderConfigFactory> = {
         model: '',
         authHeader: { Authorization: `Basic ${Buffer.from(`apikey:${apiKey}`).toString('base64')}` },
         uploadType: 'binary',
-        extractTranscript: (data: any) => {
+        extractTranscript: (data: unknown) => {
             try {
-                return data?.results?.[0]?.alternatives?.[0]?.transcript ?? '';
+                const transcript = (data as RestTranscriptResponse | null | undefined)?.results?.[0]?.alternatives?.[0]?.transcript;
+                return typeof transcript === 'string' ? transcript : '';
             } catch {
                 return '';
             }

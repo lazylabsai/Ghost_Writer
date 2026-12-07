@@ -19,7 +19,16 @@ import { VoiceEnrollmentGuide } from './settings/VoiceEnrollmentGuide';
 import { motion, AnimatePresence } from 'framer-motion';
 import { APP_VERSION } from '../lib/appVersion';
 import type { DiarizationMode, VoiceEnrollmentProfile } from '../../shared/meetingTypes';
+import type { DiarizationModelStatus, RecognitionLanguageOption } from '../../shared/ipcTypes';
 import { VOICE_ENROLLMENT_SAMPLE_DURATION_SECONDS } from '../lib/voiceEnrollmentGuidance';
+
+interface AudioContextWithSink extends AudioContext {
+    setSinkId?: (sinkId: string) => Promise<void>;
+}
+
+interface AudioContextWindow extends Window {
+    webkitAudioContext?: typeof AudioContext;
+}
 
 interface CustomSelectProps {
     label: string;
@@ -240,7 +249,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
 
     useEffect(() => {
         if (window.electronAPI?.onDisguiseChanged) {
-            const unsubscribe = window.electronAPI.onDisguiseChanged((newMode: any) => {
+            const unsubscribe = window.electronAPI.onDisguiseChanged((newMode) => {
                 setDisguiseMode(newMode);
             });
             return () => unsubscribe();
@@ -261,7 +270,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
         const loadGpuInfo = async () => {
             if (window.electronAPI?.getGpuInfo) {
                 const res = await window.electronAPI.getGpuInfo();
-                if (res.success) setGpuInfo(res.info);
+                if (res.success && res.info) setGpuInfo(res.info);
             }
         };
         loadGpuInfo();
@@ -287,8 +296,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
 
     // Recognition Language
     const [recognitionLanguage, setRecognitionLanguage] = useState('');
-    const [availableLanguages, setAvailableLanguages] = useState<Record<string, any>>({});
-    const [languageOptions, setLanguageOptions] = useState<any[]>([]);
+    const [availableLanguages, setAvailableLanguages] = useState<Record<string, RecognitionLanguageOption>>({});
+    const [languageOptions, setLanguageOptions] = useState<MediaDeviceInfo[]>([]);
 
     useEffect(() => {
         const loadLanguages = async () => {
@@ -352,13 +361,13 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
         loadLanguages();
     }, []);
 
-    const applyAutoLanguage = (langs: any) => {
+    const applyAutoLanguage = (langs: Record<string, RecognitionLanguageOption>) => {
         const systemLocale = navigator.language;
         let match = 'english-us';
 
         // Logic to find best match from available langs
         for (const [key, config] of Object.entries(langs)) {
-            if ((config as any).primary === systemLocale || (config as any).alternates.includes(systemLocale)) {
+            if (config.primary === systemLocale || config.alternates.includes(systemLocale)) {
                 match = key;
                 break;
             }
@@ -412,7 +421,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
     const [selectedInput, setSelectedInput] = useState('');
     const [selectedOutput, setSelectedOutput] = useState('');
     const [micLevel, setMicLevel] = useState(0);
-    const [diarizationModelStatus, setDiarizationModelStatus] = useState<any>(null);
+    const [diarizationModelStatus, setDiarizationModelStatus] = useState<DiarizationModelStatus | null>(null);
     const [voiceProfile, setVoiceProfile] = useState<VoiceEnrollmentProfile | null>(null);
     const [voiceSampleCount, setVoiceSampleCount] = useState(0);
     const [voiceSetupBusy, setVoiceSetupBusy] = useState(false);
@@ -463,7 +472,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                 const creds = await window.electronAPI?.getStoredCredentials?.();
                 if (creds) {
                     setSttProvider((creds.sttProvider || 'deepgram') as typeof sttProvider);
-                    if ((creds as any).groqSttModel) setGroqSttModel((creds as any).groqSttModel);
+                    if (creds.groqSttModel) setGroqSttModel(creds.groqSttModel);
                     setHasStoredSttGroqKey(creds.hasSttGroqKey);
                     setHasStoredSttOpenaiKey(creds.hasSttOpenaiKey);
                     setHasStoredDeepgramKey(creds.hasDeepgramKey);
@@ -500,7 +509,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
         try {
             const result = await window.electronAPI.downloadDiarizationModel();
             if (!result.success) throw new Error(result.error || 'Model download failed.');
-            setDiarizationModelStatus(result.status);
+            setDiarizationModelStatus(result.status ?? null);
         } catch (error) {
             setVoiceSetupError(error instanceof Error ? error.message : String(error));
         } finally {
@@ -633,9 +642,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                 setSttTestStatus('error');
                 setSttTestError(result?.error || 'Connection failed');
             }
-        } catch (e: any) {
+        } catch (e: unknown) {
             setSttTestStatus('error');
-            setSttTestError(e.message || 'Test failed');
+            setSttTestError(e instanceof Error ? e.message : 'Test failed');
         }
     };
 
@@ -702,7 +711,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                     ]);
 
                     // Map to shape compatible with CustomSelect (which expects MediaDeviceInfo-like objects)
-                    const formatDevices = (devs: any[]) => devs.map(d => ({
+                    const formatDevices = (devs: Array<{ id: string; name: string }>) => devs.map(d => ({
                         deviceId: d.id,
                         label: d.name,
                         kind: 'audioinput' as MediaDeviceKind,
@@ -717,13 +726,13 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                     const savedInput = settings.preferredInputDeviceId;
                     const savedOutput = settings.preferredOutputDeviceId;
 
-                    if (savedInput && inputs.find((d: any) => d.id === savedInput)) {
+                    if (savedInput && inputs.find((d) => d.id === savedInput)) {
                         setSelectedInput(savedInput);
                     } else if (inputs.length > 0 && !selectedInput) {
                         setSelectedInput(inputs[0].id);
                     }
 
-                    if (savedOutput && outputs.find((d: any) => d.id === savedOutput)) {
+                    if (savedOutput && outputs.find((d) => d.id === savedOutput)) {
                         setSelectedOutput(savedOutput);
                     } else if (outputs.length > 0 && !selectedOutput) {
                         setSelectedOutput(outputs[0].id);
@@ -1099,15 +1108,15 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                             {/* Dropdown Menu */}
                                                             {isThemeDropdownOpen && (
                                                                 <div className="absolute right-0 top-full mt-1 w-full bg-bg-elevated border border-border-subtle rounded-lg shadow-xl overflow-hidden z-20 p-1 animated fadeIn select-none">
-                                                                    {[
+                                                                    {([
                                                                         { mode: 'system', label: 'System', icon: <Monitor size={14} /> },
                                                                         { mode: 'light', label: 'Light', icon: <Sun size={14} /> },
                                                                         { mode: 'dark', label: 'Dark', icon: <Moon size={14} /> }
-                                                                    ].map((option) => (
+                                                                    ] as const).map((option) => (
                                                                         <button
                                                                             key={option.mode}
                                                                             onClick={() => {
-                                                                                handleSetTheme(option.mode as any);
+                                                                                handleSetTheme(option.mode);
                                                                                 setIsThemeDropdownOpen(false);
                                                                             }}
                                                                             className={`w-full text-left px-2 py-1.5 rounded-md text-xs flex items-center gap-2 transition-colors ${themeMode === option.mode ? 'text-text-primary bg-bg-item-active/50' : 'text-text-secondary hover:bg-bg-input hover:text-text-primary'}`}
@@ -1307,7 +1316,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                     <div className="relative">
                                                         <ProviderSelect
                                                             value={sttProvider}
-                                                            onChange={(val) => handleSttProviderChange(val as any)}
+                                                            onChange={(val) => handleSttProviderChange(val as typeof sttProvider)}
                                                             options={[
                                                                 { id: 'local-native', label: 'Local Native', badge: 'Private', desc: 'Unified native local models (Free)', color: 'emerald', icon: <Cpu size={14} /> },
                                                                 { id: 'groq', label: 'Groq Whisper', badge: 'Fast', desc: 'Ultra-fast REST transcription', color: 'orange', icon: <Mic size={14} /> },
@@ -1404,7 +1413,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                                         groq: sttGroqKey, openai: sttOpenaiKey, deepgram: sttDeepgramKey,
                                                                         elevenlabs: sttElevenLabsKey, azure: sttAzureKey, ibmwatson: sttIbmKey,
                                                                     };
-                                                                    handleSttKeySubmit(sttProvider as any, keyMap[sttProvider] || '');
+                                                                    handleSttKeySubmit(sttProvider as Exclude<typeof sttProvider, 'local-native'>, keyMap[sttProvider] || '');
                                                                 }}
                                                                 disabled={sttSaving || !(() => {
                                                                     const keyMap: Record<string, string> = {
@@ -1670,13 +1679,13 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                     <button
                                                         onClick={async () => {
                                                             try {
-                                                                const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
+                                                                const AudioContext = window.AudioContext || (window as AudioContextWindow).webkitAudioContext;
                                                                 if (!AudioContext) {
                                                                     console.error("Web Audio API not supported");
                                                                     return;
                                                                 }
 
-                                                                const ctx = new AudioContext();
+                                                                const ctx = new AudioContext() as AudioContextWithSink;
 
                                                                 if (ctx.state === 'suspended') {
                                                                     await ctx.resume();
@@ -1693,9 +1702,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                                 gainNode.gain.setValueAtTime(0.5, ctx.currentTime);
                                                                 gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 1.0);
 
-                                                                if (selectedOutput && (ctx as any).setSinkId) {
+                                                                if (selectedOutput && ctx.setSinkId) {
                                                                     try {
-                                                                        await (ctx as any).setSinkId(selectedOutput);
+                                                                        await ctx.setSinkId(selectedOutput);
                                                                     } catch (e) {
                                                                         console.warn("Error setting sink for AudioContext", e);
                                                                     }

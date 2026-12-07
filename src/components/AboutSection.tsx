@@ -23,7 +23,7 @@ export const AboutSection: React.FC = () => {
 
     useEffect(() => {
         if (window.electronAPI?.getUserProfile) {
-            window.electronAPI.getUserProfile().then((savedProfile: any) => {
+            window.electronAPI.getUserProfile().then((savedProfile) => {
                 if (savedProfile) {
                     setProfile({
                         fullName: savedProfile.fullName || '',

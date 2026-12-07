@@ -1,6 +1,8 @@
 import { EventEmitter } from 'events';
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, type ContentListUnion, type GenerateContentParameters, type GenerateContentResponse, type Part } from "@google/genai";
 import { Anthropic } from "@anthropic-ai/sdk";
+import type { OpenRouterModelEntry } from "../shared/ipcTypes";
+import { getErrorMessage } from "../shared/errorUtils";
 import OpenAI from "openai";
 import Groq from "groq-sdk";
 import fs from "fs";
@@ -93,7 +95,7 @@ export class LLMHelper extends EventEmitter {
   
   private openrouterApiKey: string = ""
   private openrouterClient: OpenAI | null = null
-  private openrouterModelsCache: { models: any[], timestamp: number } | null = null;
+  private openrouterModelsCache: { models: OpenRouterModelEntry[], timestamp: number } | null = null;
 
   private gpuInfo: GPUInfo | null = null
   private isInitializing: boolean = false
@@ -384,9 +386,10 @@ export class LLMHelper extends EventEmitter {
     for (let i = 0; i < retries; i++) {
       try {
         return await fn();
-      } catch (error: any) {
+      } catch (error: unknown) {
         if (i === retries - 1) throw error;
-        if (error.message?.includes("503") || error.message?.includes("overloaded")) {
+        const msg = getErrorMessage(error, "");
+        if (msg.includes("503") || msg.includes("overloaded")) {
           await this.delay(1000 * (i + 1));
         } else {
           throw error;
@@ -723,8 +726,8 @@ ${descriptions.join('\n\n')}
             finalPayload.imagePath = undefined;
             finalPayload.imagePaths = undefined;
             console.log(`[VisionGateway] Successfully injected visual context for ${processedPaths.length} image(s) into primary text-only model. Model ID: ${this.currentModelId}`);
-          } catch (proxyError: any) {
-            console.warn(`[VisionGateway] Proxy analysis failed:`, proxyError.message);
+          } catch (proxyError: unknown) {
+            console.warn(`[VisionGateway] Proxy analysis failed:`, getErrorMessage(proxyError));
             finalPayload.context = this.appendContextNote(
               finalPayload.context,
               `[SCREENSHOT PROCESSING]
@@ -836,17 +839,17 @@ The attached screenshot could not be analyzed visually by the available vision h
 
   // ─── GEMINI PROVIDER DELEGATIONS ──────────────────────────────────
 
-  public async generateWithPro(contents: any[]): Promise<string> {
+  public async generateWithPro(contents: ContentListUnion): Promise<string> {
     const provider = new GeminiProvider(this.client!);
     return provider.generateWithPro(contents);
   }
 
-  public async generateWithFlash(contents: any[]): Promise<string> {
+  public async generateWithFlash(contents: ContentListUnion): Promise<string> {
     const provider = new GeminiProvider(this.client!);
     return provider.generateWithFlash(contents);
   }
 
-  public async generateContent(contents: any[]): Promise<string> {
+  public async generateContent(contents: ContentListUnion): Promise<string> {
     const provider = new GeminiProvider(this.client!);
     return provider.generateContent(contents, this.geminiModel);
   }
@@ -854,7 +857,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   // ─── GEMINI LLMHELPER METHODS (previously missed) ─────────────────
 
   public async extractProblemFromImages(imagePaths: string[]) {
-    const parts: any[] = [];
+    const parts: Part[] = [];
     for (const imagePath of imagePaths) {
       const imageData = await fs.promises.readFile(imagePath);
       parts.push({
@@ -867,14 +870,14 @@ The attached screenshot could not be analyzed visually by the available vision h
     return JSON.parse(this.cleanJsonResponse(text));
   }
 
-  public async generateSolution(problemInfo: any) {
+  public async generateSolution(problemInfo: unknown) {
     const prompt = `${IMAGE_ANALYSIS_PROMPT}\n\nGiven this problem or situation:\n${JSON.stringify(problemInfo, null, 2)}\n\nPlease provide your response in the following JSON format:\n{\n  "solution": {\n    "code": "...",\n    "problem_statement": "...",\n    "context": "...",\n    "suggested_responses": ["..."],\n    "reasoning": "..."\n  }\n}\nImportant: Return ONLY the JSON object.`;
     const text = await this.generateWithFlash([{ text: prompt }]);
     return JSON.parse(this.cleanJsonResponse(text));
   }
 
-  public async debugSolutionWithImages(problemInfo: any, currentCode: string, debugImagePaths: string[]) {
-    const parts: any[] = [];
+  public async debugSolutionWithImages(problemInfo: unknown, currentCode: string, debugImagePaths: string[]) {
+    const parts: Part[] = [];
     for (const imagePath of debugImagePaths) {
       const imageData = await fs.promises.readFile(imagePath);
       parts.push({
@@ -939,7 +942,7 @@ The attached screenshot could not be analyzed visually by the available vision h
     return provider.createRobustClient(realClient);
   }
 
-  private async generateWithFallback(client: GoogleGenAI, args: any): Promise<any> {
+  private async generateWithFallback(client: GoogleGenAI, args: GenerateContentParameters): Promise<GenerateContentResponse> {
     const provider = new GeminiProvider(client);
     return provider.generateWithFallback(client, args);
   }
@@ -1087,10 +1090,11 @@ The attached screenshot could not be analyzed visually by the available vision h
     };
   }
 
-  private extractConnectionErrorResponse(error: any): unknown {
+  private extractConnectionErrorResponse(error: unknown): unknown {
+    const errObj = error as { status?: unknown; response?: { status?: unknown; data?: unknown }; error?: unknown; message?: unknown } | null | undefined;
     return {
-      status: error?.status || error?.response?.status || 'error',
-      body: error?.response?.data || error?.error || error?.message || 'Connection failed'
+      status: errObj?.status || errObj?.response?.status || 'error',
+      body: errObj?.response?.data || errObj?.error || errObj?.message || 'Connection failed'
     };
   }
 
@@ -1115,7 +1119,7 @@ The attached screenshot could not be analyzed visually by the available vision h
           return response?.text ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'groq': {
-          const body: any = { model: GROQ_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 };
+          const body = { model: GROQ_MODEL, messages: [{ role: "user" as const, content: "Say hello" }], max_tokens: 10 };
           debugRequest = {
             transport: 'Groq SDK',
             method: 'POST',
@@ -1137,7 +1141,7 @@ The attached screenshot could not be analyzed visually by the available vision h
           return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'openai': {
-          const body: any = { model: OPENAI_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 };
+          const body = { model: OPENAI_MODEL, messages: [{ role: "user" as const, content: "Say hello" }], max_tokens: 10 };
           debugRequest = {
             transport: 'OpenAI SDK',
             method: 'POST',
@@ -1159,7 +1163,7 @@ The attached screenshot could not be analyzed visually by the available vision h
           return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'claude': {
-          const body: any = { model: CLAUDE_MODEL, max_tokens: 10, messages: [{ role: "user", content: "Say hello" }] };
+          const body = { model: CLAUDE_MODEL, max_tokens: 10, messages: [{ role: "user" as const, content: "Say hello" }] };
           debugRequest = {
             transport: 'Anthropic SDK',
             method: 'POST',
@@ -1178,7 +1182,7 @@ The attached screenshot could not be analyzed visually by the available vision h
           return text ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'nvidia': {
-          const body: any = { model: NVIDIA_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 };
+          const body = { model: NVIDIA_MODEL, messages: [{ role: "user" as const, content: "Say hello" }], max_tokens: 10 };
           debugRequest = {
             transport: 'OpenAI-compatible SDK',
             method: 'POST',
@@ -1200,7 +1204,7 @@ The attached screenshot could not be analyzed visually by the available vision h
           return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'deepseek': {
-          const body: any = { model: DEEPSEEK_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 };
+          const body = { model: DEEPSEEK_MODEL, messages: [{ role: "user" as const, content: "Say hello" }], max_tokens: 10 };
           debugRequest = {
             transport: 'OpenAI-compatible SDK',
             method: 'POST',
@@ -1239,10 +1243,11 @@ The attached screenshot could not be analyzed visually by the available vision h
         default:
           return { success: false, error: `Unknown provider: ${provider}` };
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const responseMsg = (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
       return {
         success: false,
-        error: error?.response?.data?.error?.message || error?.message || 'Connection failed',
+        error: responseMsg || getErrorMessage(error, 'Connection failed'),
         debug: this.buildConnectionDebug(provider, debugRequest || { provider }, this.extractConnectionErrorResponse(error), startedAt)
       };
     }
@@ -1279,10 +1284,10 @@ The attached screenshot could not be analyzed visually by the available vision h
         error: "Empty response from custom provider",
         debug: this.buildConnectionDebug('custom', debugRequest, { status: 'empty', body: '' }, startedAt)
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       return {
         success: false,
-        error: error.message,
+        error: getErrorMessage(error),
         debug: this.buildConnectionDebug('custom', debugRequest, this.extractConnectionErrorResponse(error), startedAt)
       };
     }
@@ -1320,8 +1325,8 @@ The attached screenshot could not be analyzed visually by the available vision h
           return { success: false, error: "Empty response from Gemini", debug: this.buildConnectionDebug('gemini', request, { status: 'empty' }, startedAt) };
         }
       }
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   }
 
@@ -1600,9 +1605,9 @@ The attached screenshot could not be analyzed visually by the available vision h
     const trySelectedProvider = async (name: string, request: Promise<string>): Promise<string | null> => {
       try {
         return await processProviderResponse(request);
-      } catch (error: any) {
+      } catch (error: unknown) {
         if (preparedPayload.options?.strictSelectedProvider) throw error;
-        console.warn(`[LLMHelper] Selected provider ${name} failed, trying configured fallbacks: ${error?.message || error}`);
+        console.warn(`[LLMHelper] Selected provider ${name} failed, trying configured fallbacks: ${getErrorMessage(error)}`);
         return null;
       }
     };
@@ -1739,15 +1744,16 @@ The attached screenshot could not be analyzed visually by the available vision h
       }
 
       return "I apologize, but I couldn't generate a response. Please try again.";
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (preparedPayload.options?.strictSelectedProvider) throw error;
-      if (error.message.includes("503") || error.message.includes("overloaded")) {
+      const errMsg = getErrorMessage(error, "Unknown error");
+      if (errMsg.includes("503") || errMsg.includes("overloaded")) {
         return "The AI service is currently overloaded. Please try again in a moment.";
       }
-      if (error.message.includes("API key")) {
+      if (errMsg.includes("API key")) {
         return "Authentication failed. Please check your API key in settings.";
       }
-      return `I encountered an error: ${error.message || "Unknown error"}. Please try again.`;
+      return `I encountered an error: ${errMsg}. Please try again.`;
     } finally {
       await this.cleanupPreparedPayload(cleanupPaths);
     }
@@ -1829,8 +1835,8 @@ The attached screenshot could not be analyzed visually by the available vision h
           if (hasContent) {
             return;
           }
-        } catch (error: any) {
-          console.warn(`[LLMHelper] Stream attempt failed for ${attempt.name}: ${error.message}`);
+        } catch (error: unknown) {
+          console.warn(`[LLMHelper] Stream attempt failed for ${attempt.name}: ${getErrorMessage(error)}`);
         }
       }
 
@@ -1948,7 +1954,7 @@ The attached screenshot could not be analyzed visually by the available vision h
     }
   }
 
-  public async getOpenRouterModels(): Promise<any[]> {
+  public async getOpenRouterModels(): Promise<OpenRouterModelEntry[]> {
     if (!this.openrouterApiKey) return [];
 
     // Cache for 1 hour
@@ -1967,7 +1973,13 @@ The attached screenshot could not be analyzed visually by the available vision h
       if (!response.ok) throw new Error('Failed to fetch OpenRouter models');
 
       const data = await response.json();
-      const models = (data.data || []).map((m: any) => ({
+      const models: OpenRouterModelEntry[] = ((data.data || []) as Array<{
+        id: string;
+        name: string;
+        description?: string;
+        pricing?: { prompt?: string; completion?: string };
+        context_length?: number;
+      }>).map((m) => ({
         id: m.id,
         name: m.name,
         description: m.description,
