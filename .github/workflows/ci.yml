@@ -2,9 +2,9 @@ name: Windows Private Beta CI
 
 on:
   push:
-    branches: [main, "codex/**"]
+    branches: [main, develop, "codex/**"]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 permissions:
   contents: read
@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
