@@ -89,34 +89,22 @@
                 <h2 class="text-3xl font-bold">Installation & Setup</h2>
             </div>
             <div class="space-y-4 text-gray-300 font-light leading-relaxed">
-                <p><strong class="text-white">Windows Users:</strong> Download the <code>.exe</code> file from the home
-                    page. Double-click it to install. If Windows shows a "Windows protected your PC" popup, click "More
-                    info" and then "Run anyway" (this just means we are a new app).</p>
-                <p><strong class="text-white">Mac Users:</strong> Download the <code>.dmg</code> file. Open it, and drag
-                    the Ghost Writer icon into your Applications folder.</p>
-                <p>When you open the app for the first time, you will see a <strong
-                        class="text-white text-gradient-accent">Settings Menu</strong>. You just need to paste in an
-                    "API Key" to give the AI its brain.</p>
+                <p><strong class="text-white">1. Install on Windows (x64):</strong> Download <code class="text-gray-200">Ghost.Writer.Setup.exe</code> from the home page (or run the PowerShell installer) and double-click it to install. If Windows shows a &ldquo;Windows protected your PC&rdquo; popup on early unsigned builds, click <strong>More info</strong> and then <strong>Run anyway</strong>.</p>
+                <p><strong class="text-white">2. Create or Sign In to Your Free Account:</strong> On first launch, the onboarding wizard guides you through signing in with your email and a verification code, and lets you install fast offline <strong>Local Native Speech-to-Text</strong> in one click.</p>
+                <p><strong class="text-white">3. Connect Your AI Brain:</strong> Open the <strong class="text-white text-gradient-accent">Settings Menu</strong> to use local <strong>Ollama</strong> models offline or paste a free-tier cloud API key.</p>
 
                 <div class="bg-black/50 p-6 rounded-xl border border-white/5 my-4">
                     <h4 class="font-bold text-lg mb-3 text-white"><i class="fa-solid fa-key text-yellow-500 mr-2"></i>
-                        Recommended Free API Tiers</h4>
+                        Recommended Free AI &amp; Speech Options</h4>
                     <ul class="space-y-4 text-sm">
-                        <li><strong class="text-brand-blue">Google Gemini</strong>: Highly capable intelligence with a
-                            generous free tier. <a href="https://aistudio.google.com/app/apikey" target="_blank"
-                                class="text-white underline hover:text-gray-300 transition-colors">Get a free Gemini API
-                                Key here</a>.</li>
-                        <li><strong class="text-brand-purple">Groq</strong>: Lightning-fast open source models with a
-                            free tier. <a href="https://console.groq.com/keys" target="_blank"
-                                class="text-white underline hover:text-gray-300 transition-colors">Get a free Groq API
-                                Key here</a>.</li>
-                        <li><strong class="text-gray-300">Fast Free Transcription (STT)</strong>: In the Audio settings,
-                            you can select "Groq (Whisper)" and use the exact same Groq API key you got above for
-                            completely free, instant speech-to-text!</li>
+                        <li><strong class="text-brand-blue">Google Gemini</strong>: Fast, capable reasoning with a generous free tier. <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer"
+                                class="text-white underline hover:text-gray-300 transition-colors">Get a free Gemini API Key here</a>.</li>
+                        <li><strong class="text-brand-purple">Groq</strong>: Low-latency open-source models with a free tier. <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer"
+                                class="text-white underline hover:text-gray-300 transition-colors">Get a free Groq API Key here</a>.</li>
+                        <li><strong class="text-gray-300">Offline Local STT &amp; Ollama</strong>: Use built-in Local Native STT (downloaded during onboarding) and Ollama for local transcription and answers, or select &ldquo;Groq (Whisper)&rdquo; / &ldquo;Deepgram&rdquo; in Audio Settings.</li>
                     </ul>
                 </div>
-                <p>Just copy the long string of text from those websites, paste it into the Ghost Writer settings box,
-                    and hit Save!</p>
+                <p>Paste your API key into Settings &rarr; AI Providers, click Save, and Ghost Writer is ready for live calls and automatic in-app updates.</p>
             </div>
         </div>
 
@@ -164,27 +152,23 @@
 
                 <div class="bg-black/50 p-6 rounded-xl border border-white/5 mt-6">
                     <h3 class="text-xl font-semibold mb-3 text-white"><i
-                            class="fa-solid fa-ear-listen text-brand-purple mr-2"></i> How it listons</h3>
-                    <p class="text-sm">Ghost Writer automatically listens to the speakers coming through your headphones
-                        and your own microphone. It types out the transcript in real-time. You don't need to change any
-                        Zoom settings—it just works.</p>
+                            class="fa-solid fa-ear-listen text-brand-purple mr-2"></i> How it listens</h3>
+                    <p class="text-sm">Ghost Writer captures your microphone and Windows system audio separately when the meeting is on this PC (or room mic + voice profile when the meeting is on another device) and builds a real-time transcript without joining your call as a bot.</p>
                 </div>
 
                 <div class="bg-black/50 p-6 rounded-xl border border-white/5 mt-6">
                     <h3 class="text-xl font-semibold mb-3 text-white"><i
-                            class="fa-solid fa-magic-wand-sparkles text-brand-blue mr-2"></i> Automatic Answers</h3>
-                    <p class="text-sm">As soon as the interviewer finishes asking a question, a glowing box will appear
-                        on your screen with a context-aware draft. Review it and answer in your own words.</p>
+                            class="fa-solid fa-magic-wand-sparkles text-brand-blue mr-2"></i> Instant Drafts with Ctrl+J</h3>
+                    <p class="text-sm">Whenever an interviewer or teammate asks a question, press <kbd
+                            class="px-2 py-1 bg-white/10 rounded font-mono text-white text-xs mx-1">Ctrl+J</kbd> (or click Answer) to generate one grounded draft from the latest question, transcript context, and your uploaded documents. You can also view answers on your phone using the optional 6-digit PIN Mobile Companion.</p>
                 </div>
 
                 <div class="bg-black/50 p-6 rounded-xl border border-white/5 mt-6">
                     <h3 class="text-xl font-semibold mb-3 text-white"><i
-                            class="fa-solid fa-camera text-gray-400 mr-2"></i> The Magic Screenshot Button</h3>
-                    <p class="text-sm">If the interviewer shares their screen to show you a chart, a block of code, or a
-                        presentation, press <kbd
-                            class="px-2 py-1 bg-white/10 rounded font-mono text-white text-xs mx-1">Ctrl+H</kbd> on your
-                        keyboard. Ghost Writer will silently take a screenshot of your screen, read the image, and tell
-                        you what to say about it!</p>
+                            class="fa-solid fa-camera text-gray-400 mr-2"></i> Screenshot &amp; Coding Context</h3>
+                    <p class="text-sm">If someone shares a chart, code editor, or system diagram, press <kbd
+                            class="px-2 py-1 bg-white/10 rounded font-mono text-white text-xs mx-1">Ctrl+H</kbd> to capture screen context for your next answer, then use <kbd
+                            class="px-2 py-1 bg-white/10 rounded font-mono text-white text-xs mx-1">Ctrl+B</kbd> anytime to show or collapse the overlay.</p>
                 </div>
             </div>
         </div>
@@ -196,9 +180,7 @@
                 <div class="glass-card p-6">
                     <h4 class="font-bold text-lg mb-2 text-white">Can the interviewer see Ghost Writer on my screen?
                     </h4>
-                    <p class="text-gray-400 text-sm font-light leading-relaxed">Screen-capture behavior varies by operating system, meeting application, and policy. Ghost Writer uses available content-protection
-                        windows. If you share your screen on Zoom, Teams, or Meet, Ghost Writer becomes completely
-                        controls, but invisibility is not guaranteed. Use the application only with appropriate consent and authorization.</p>
+                    <p class="text-gray-400 text-sm font-light leading-relaxed">Screen-capture behavior varies by operating system, meeting application, and organizational policy. Ghost Writer uses Windows content-protection APIs where supported, but invisibility is never guaranteed. Use the application only with appropriate consent and authorization.</p>
                 </div>
                 <div class="glass-card p-6">
                     <h4 class="font-bold text-lg mb-2 text-white">It's not hearing the audio. What do I do?</h4>
@@ -223,7 +205,7 @@
             class="inline-block px-6 py-3 glass-card text-brand-white font-medium hover:bg-white/10 transition-colors mb-8">
             <i class="fa-solid fa-arrow-left mr-2"></i> Back to Home
         </a>
-        <p class="text-xs font-light">Ghost Writer Enterprise &copy; 2026. All rights reserved.</p>
+        <p class="text-xs font-light">&copy; 2026 LaZy Labs &mdash; Ghost Writer. All rights reserved.</p>
     </footer>
 
 </body>

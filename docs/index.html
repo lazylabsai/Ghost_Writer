@@ -11,6 +11,27 @@
     <meta name="theme-color" content="#000000">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            black: '#000000',
+                            white: '#ffffff',
+                            gray: '#18181b',
+                            darkGray: '#09090b',
+                            purple: '#8b5cf6',
+                            blue: '#3b82f6',
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body class="bg-brand-black text-brand-white font-sans antialiased overflow-x-hidden relative selection:bg-brand-blue selection:text-brand-white">
@@ -458,6 +479,7 @@
                     <ul class="space-y-4 text-sm font-medium">
                         <li><a href="#demo" class="text-gray-500 hover:text-white transition-colors">Watch Demo</a></li>
                         <li><a href="#setup" class="text-gray-500 hover:text-white transition-colors">Setup Guide</a></li>
+                        <li><a href="onboarding.html" class="text-gray-500 hover:text-white transition-colors">Onboarding Guide</a></li>
                         <li><a href="#features" class="text-gray-500 hover:text-white transition-colors">Features</a></li>
                         <li><a href="#install" class="text-gray-500 hover:text-brand-blue transition-colors">One-Click Install</a></li>
                     </ul>
@@ -492,16 +514,28 @@
     </footer>
 
     <script>
+        const copyTimers = new Map();
+
         function copyText(text, btnId) {
             navigator.clipboard.writeText(text);
             const btn = document.getElementById(btnId);
-            const originalContent = btn.innerHTML;
-            
+            if (!btn) return;
+
+            if (!btn.dataset.originalHtml) {
+                btn.dataset.originalHtml = btn.innerHTML;
+            }
+
+            if (copyTimers.has(btnId)) {
+                clearTimeout(copyTimers.get(btnId));
+            }
+
             btn.innerHTML = '<svg class="w-4 h-4 text-green-400 font-bold" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg>';
-            
-            setTimeout(() => {
-                btn.innerHTML = originalContent;
+
+            const timer = setTimeout(() => {
+                btn.innerHTML = btn.dataset.originalHtml;
+                copyTimers.delete(btnId);
             }, 2000);
+            copyTimers.set(btnId, timer);
         }
 
         function copyCmd(os) {
@@ -509,18 +543,29 @@
                 ? 'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1 | iex"'
                 : 'curl -fsSL https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.sh | bash';
 
-            copyText(cmd, os === 'win' ? 'copyBtnWin' : 'copyBtnMac');
-            
+            navigator.clipboard.writeText(cmd);
+
             const btnId = os === 'win' ? 'copyBtnWin' : 'copyBtnMac';
             const btn = document.getElementById(btnId);
-            const originalText = btn.innerText;
-            btn.innerText = 'Copied';
+            if (!btn) return;
+
+            if (!btn.dataset.originalText) {
+                btn.dataset.originalText = btn.textContent || 'Copy';
+            }
+
+            if (copyTimers.has(btnId)) {
+                clearTimeout(copyTimers.get(btnId));
+            }
+
+            btn.textContent = 'Copied';
             btn.classList.add('bg-green-500/20', 'text-green-400');
 
-            setTimeout(() => {
-                btn.innerText = originalText;
+            const timer = setTimeout(() => {
+                btn.textContent = btn.dataset.originalText;
                 btn.classList.remove('bg-green-500/20', 'text-green-400');
+                copyTimers.delete(btnId);
             }, 2000);
+            copyTimers.set(btnId, timer);
         }
     </script>
 </body>
