@@ -97,10 +97,24 @@ jobs:
 
       - name: Build native audio
         working-directory: electron/native
-        shell: cmd
+        shell: pwsh
         run: |
+          foreach ($dir in @(
+            "target\debug\deps",
+            "target\debug\examples",
+            "target\release\deps",
+            "target\release\examples",
+            "target\x86_64-pc-windows-msvc\debug\deps",
+            "target\x86_64-pc-windows-msvc\debug\examples",
+            "target\x86_64-pc-windows-msvc\release\deps",
+            "target\x86_64-pc-windows-msvc\release\examples"
+          )) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          }
           cargo check --locked --target x86_64-pc-windows-msvc
-          ..\..\node_modules\.bin\napi.cmd build --platform --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ..\..\node_modules\.bin\napi.cmd build --platform --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stamp release version
         shell: pwsh
