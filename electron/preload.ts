@@ -10,6 +10,7 @@ import type {
   VoiceEnrollmentProfile,
 } from "../shared/meetingTypes"
 import type { AppSettings, AppSettingsPatch } from "../shared/appSettings"
+import type { MeetingSummaryTemplateId } from "../shared/meetingTemplates"
 import type {
   AppAccessState,
   AppDownloadProgress,
@@ -36,6 +37,7 @@ import type {
   PromptSettingsRecord,
   PromptTemplateMap,
   RecognitionLanguageOption,
+  RegenerateMeetingSummaryOptions,
   SolutionSuccessPayload,
   StoredCredentialsSummary,
   UserProfileRecord,
@@ -230,9 +232,15 @@ export interface ElectronAPI {
   endMeeting: () => Promise<IpcActionResult>
   getRecentMeetings: () => Promise<MeetingRecord[]>
   getMeetingDetails: (id: string) => Promise<MeetingRecord | null>
-  regenerateMeetingSummary: (id: string) => Promise<MeetingRecord | null>
+  regenerateMeetingSummary: (id: string, options?: RegenerateMeetingSummaryOptions) => Promise<MeetingRecord | null>
   updateMeetingTitle: (id: string, title: string) => Promise<boolean>
   updateMeetingSummary: (id: string, updates: MeetingSummaryUpdates) => Promise<boolean>
+  updateMeetingUserNotes: (id: string, userNotes: string) => Promise<boolean>
+  setActiveSessionNotes: (notes: string) => Promise<IpcActionResult>
+  getActiveSessionNotes: () => Promise<string>
+  setActiveSessionTemplate: (templateId: MeetingSummaryTemplateId | null) => Promise<IpcActionResult>
+  getActiveSessionTemplate: () => Promise<MeetingSummaryTemplateId | null>
+  exportMeetingMarkdown: (filename: string, content: string) => Promise<{ success: boolean; filePath?: string; cancelled?: boolean; error?: string }>
   onMeetingsUpdated: (callback: () => void) => () => void
   onMeetingStartRequested: (callback: (metadata: MeetingStartMetadata) => void) => () => void
   takePendingMeetingStartRequest: () => Promise<MeetingStartMetadata | null>
@@ -790,9 +798,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
   endMeeting: () => ipcRenderer.invoke("end-meeting"),
   getRecentMeetings: () => ipcRenderer.invoke("get-recent-meetings"),
   getMeetingDetails: (id: string) => ipcRenderer.invoke("get-meeting-details", id),
-  regenerateMeetingSummary: (id: string) => ipcRenderer.invoke("regenerate-meeting-summary", id),
+  regenerateMeetingSummary: (id: string, options?: RegenerateMeetingSummaryOptions) => ipcRenderer.invoke("regenerate-meeting-summary", id, options),
   updateMeetingTitle: (id: string, title: string) => ipcRenderer.invoke("update-meeting-title", { id, title }),
   updateMeetingSummary: (id: string, updates: MeetingSummaryUpdates) => ipcRenderer.invoke("update-meeting-summary", { id, updates }),
+  updateMeetingUserNotes: (id: string, userNotes: string) => ipcRenderer.invoke("update-meeting-user-notes", { id, userNotes }),
+  setActiveSessionNotes: (notes: string) => ipcRenderer.invoke("set-active-session-notes", notes),
+  getActiveSessionNotes: () => ipcRenderer.invoke("get-active-session-notes"),
+  setActiveSessionTemplate: (templateId: MeetingSummaryTemplateId | null) => ipcRenderer.invoke("set-active-session-template", templateId),
+  getActiveSessionTemplate: () => ipcRenderer.invoke("get-active-session-template"),
+  exportMeetingMarkdown: (filename: string, content: string) => ipcRenderer.invoke("export-meeting-markdown", { filename, content }),
   onMeetingsUpdated: (callback: () => void) => {
     const subscription = () => callback()
     ipcRenderer.on("meetings-updated", subscription)

@@ -1,4 +1,5 @@
 import type { AudioSource, SpeakerRole } from './meetingTypes';
+import type { MeetingSummaryTemplateId } from './meetingTemplates';
 
 export interface IpcActionResult {
   success: boolean;
@@ -373,6 +374,8 @@ export interface MeetingRecord {
   isProcessed?: boolean;
   screenshots?: string[];
   context_json?: string;
+  userNotes?: string;
+  summaryTemplate?: MeetingSummaryTemplateId;
 }
 
 export interface MeetingSummaryUpdates {
@@ -381,6 +384,11 @@ export interface MeetingSummaryUpdates {
   keyPoints?: string[];
   actionItemsTitle?: string;
   keyPointsTitle?: string;
+}
+
+export interface RegenerateMeetingSummaryOptions {
+  templateId?: MeetingSummaryTemplateId;
+  userNotes?: string;
 }
 
 export interface CalendarEventSummary {

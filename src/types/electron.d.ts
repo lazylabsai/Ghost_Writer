@@ -9,6 +9,7 @@ import type {
   VoiceEnrollmentProfile,
 } from '../../shared/meetingTypes';
 import type { AppSettings, AppSettingsPatch } from '../../shared/appSettings';
+import type { MeetingSummaryTemplateId } from '../../shared/meetingTemplates';
 import type {
   AppAccessState,
   AppDownloadProgress,
@@ -36,6 +37,7 @@ import type {
   PromptSettingsRecord,
   PromptTemplateMap,
   RecognitionLanguageOption,
+  RegenerateMeetingSummaryOptions,
   SolutionSuccessPayload,
   StoredCredentialsSummary,
   UserProfileRecord,
@@ -216,9 +218,15 @@ export interface ElectronAPI {
   endMeeting: () => Promise<IpcActionResult>;
   getRecentMeetings: () => Promise<MeetingRecord[]>;
   getMeetingDetails: (id: string) => Promise<MeetingRecord | null>;
-  regenerateMeetingSummary: (id: string) => Promise<MeetingRecord | null>;
+  regenerateMeetingSummary: (id: string, options?: RegenerateMeetingSummaryOptions) => Promise<MeetingRecord | null>;
   updateMeetingTitle: (id: string, title: string) => Promise<boolean>;
   updateMeetingSummary: (id: string, updates: MeetingSummaryUpdates) => Promise<boolean>;
+  updateMeetingUserNotes: (id: string, userNotes: string) => Promise<boolean>;
+  setActiveSessionNotes: (notes: string) => Promise<IpcActionResult>;
+  getActiveSessionNotes: () => Promise<string>;
+  setActiveSessionTemplate: (templateId: MeetingSummaryTemplateId | null) => Promise<IpcActionResult>;
+  getActiveSessionTemplate: () => Promise<MeetingSummaryTemplateId | null>;
+  exportMeetingMarkdown: (filename: string, content: string) => Promise<{ success: boolean; filePath?: string; cancelled?: boolean; error?: string }>;
   deleteMeeting: (id: string) => Promise<boolean>;
   setWindowMode: (mode: 'launcher' | 'overlay') => Promise<void>;
 

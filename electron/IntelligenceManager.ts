@@ -63,6 +63,10 @@ import { DatabaseManager, Meeting } from './db/DatabaseManager';
 import { ContextDocumentManager } from './services/ContextDocumentManager';
 import { CredentialsManager } from './services/CredentialsManager';
 import type { RAGManager } from './rag/RAGManager';
+import {
+    MeetingSummaryTemplateId,
+    normalizeSummaryTemplateId,
+} from '../shared/meetingTemplates';
 const crypto = require('crypto');
 import { app } from 'electron';
 const log = logger.createChild('IntelligenceManager');
@@ -245,6 +249,8 @@ export class IntelligenceManager extends EventEmitter {
     private answerCancellationToken: AbortController | null = null;
     private readonly completedAnswerRequests = new Map<string, AnswerStreamEvent>();
     private ragManager: RAGManager | null = null;
+    private currentSessionUserNotes: string = '';
+    private currentSessionTemplate: MeetingSummaryTemplateId | null = null;
 
 
 
@@ -288,6 +294,22 @@ export class IntelligenceManager extends EventEmitter {
     public setRAGManager(ragManager: RAGManager | null): void {
         this.ragManager = ragManager;
         this.wireMeetingMemoryProvider();
+    }
+
+    public setActiveSessionNotes(notes: string): void {
+        this.currentSessionUserNotes = typeof notes === 'string' ? notes : '';
+    }
+
+    public getActiveSessionNotes(): string {
+        return this.currentSessionUserNotes;
+    }
+
+    public setActiveSessionTemplate(templateId: MeetingSummaryTemplateId | null): void {
+        this.currentSessionTemplate = templateId;
+    }
+
+    public getActiveSessionTemplate(): MeetingSummaryTemplateId | null {
+        return this.currentSessionTemplate;
     }
 
     private wireMeetingMemoryProvider(): void {
@@ -1205,7 +1227,9 @@ export class IntelligenceManager extends EventEmitter {
             context: this.getFullSessionContext(), // Use FULL session context, not just recent window
             screenshots: [...this.currentScreenshots],
             meetingMetadata: this.currentMeetingMetadata ? { ...this.currentMeetingMetadata } : null,
-            context_json: JSON.stringify(contextSnapshot)
+            context_json: JSON.stringify(contextSnapshot),
+            userNotes: this.currentSessionUserNotes,
+            summaryTemplate: this.currentSessionTemplate || undefined,
         };
 
         // 2. Reset state immediately so new meeting can start or UI is clean
@@ -1226,7 +1250,9 @@ export class IntelligenceManager extends EventEmitter {
             calendarEventId: snapshot.meetingMetadata?.calendarEventId,
             source: snapshot.meetingMetadata?.source || 'manual',
             isProcessed: false, // Mark as unprocessed initially
-            screenshots: snapshot.screenshots
+            screenshots: snapshot.screenshots,
+            userNotes: snapshot.userNotes,
+            summaryTemplate: snapshot.summaryTemplate,
         };
 
         try {
@@ -1248,7 +1274,10 @@ export class IntelligenceManager extends EventEmitter {
     /**
      * Heavy lifting: LLM Title, Summary, and DB Write
      */
-    public async regenerateMeetingSummary(meetingId: string): Promise<Meeting | null> {
+    public async regenerateMeetingSummary(
+        meetingId: string,
+        options?: { templateId?: MeetingSummaryTemplateId; userNotes?: string }
+    ): Promise<Meeting | null> {
         this.log.info(`Regenerating summary for meeting: ${meetingId}`);
         const db = DatabaseManager.getInstance();
         const meeting = db.getMeetingDetails(meetingId);
@@ -1259,19 +1288,37 @@ export class IntelligenceManager extends EventEmitter {
         }
 
         const sessionMode = this.resolveSummarySessionMode(meeting.context_json);
+        const resolvedTemplate = normalizeSummaryTemplateId(
+            options?.templateId || meeting.summaryTemplate,
+            sessionMode
+        );
+        const resolvedUserNotes = options?.userNotes !== undefined
+            ? options.userNotes
+            : (meeting.userNotes || '');
+
+        if (options?.userNotes !== undefined) {
+            db.updateMeetingUserNotes(meetingId, options.userNotes);
+        }
+        db.updateMeetingTemplate(meetingId, resolvedTemplate);
         
         try {
             // 2. Generate summary using the new specialized service
             const result = await this.meetingSummarizer.summarize(meeting.transcript.map(s => ({
                 ...s,
                 final: true
-            })), { sessionMode });
+            })), {
+                sessionMode,
+                templateId: resolvedTemplate,
+                userNotes: resolvedUserNotes,
+            });
 
             if (result) {
                 const summaryData = {
                     overview: result.context || '',
                     keyPoints: result.decisions || [],
-                    actionItems: result.actionItems || []
+                    actionItems: result.actionItems || [],
+                    actionItemsTitle: result.actionItemsTitle,
+                    keyPointsTitle: result.keyPointsTitle,
                 };
                 
                 db.updateMeetingSummary(meetingId, summaryData);
@@ -1281,7 +1328,7 @@ export class IntelligenceManager extends EventEmitter {
                 AnalyticsManager.getInstance().reportMeetingSession({
                     duration_ms: 0, // Regeneration doesn't change duration
                     summary_status: 'regenerated',
-                    metadata: { meetingId, source: 'manual_regeneration', sessionMode }
+                    metadata: { meetingId, source: 'manual_regeneration', sessionMode, templateId: resolvedTemplate }
                 }).catch(() => {});
                 
                 // Fetch updated meeting to return
@@ -1373,9 +1420,11 @@ export class IntelligenceManager extends EventEmitter {
             source?: 'manual' | 'calendar';
         } | null;
         context_json?: string;
+        userNotes?: string;
+        summaryTemplate?: MeetingSummaryTemplateId;
     }, meetingId: string, options: { skipLlm?: boolean; recoveryMode?: boolean } = {}): Promise<void> {
         let title = "Untitled Session";
-        let summaryData: { overview?: string, actionItems: string[], keyPoints: string[] } = { actionItems: [], keyPoints: [] };
+        let summaryData: { overview?: string, actionItems: string[], keyPoints: string[], actionItemsTitle?: string, keyPointsTitle?: string } = { actionItems: [], keyPoints: [] };
         let calendarEventId: string | undefined;
         let source: 'manual' | 'calendar' = 'manual';
 
@@ -1386,6 +1435,7 @@ export class IntelligenceManager extends EventEmitter {
         }
 
         const sessionMode = this.resolveSummarySessionMode(data.context_json);
+        const resolvedTemplate = normalizeSummaryTemplateId(data.summaryTemplate, sessionMode);
 
         try {
             if (options.skipLlm) {
@@ -1403,13 +1453,19 @@ export class IntelligenceManager extends EventEmitter {
 
                 // Generate structured summary (robust strategy)
                 if (data.transcript.length > 2) {
-                    const result = await this.meetingSummarizer.summarize(data.transcript, { sessionMode });
+                    const result = await this.meetingSummarizer.summarize(data.transcript, {
+                        sessionMode,
+                        templateId: resolvedTemplate,
+                        userNotes: data.userNotes,
+                    });
 
                     if (result) {
                         summaryData = {
                             overview: result.context || '',
                             keyPoints: result.decisions || [],
-                            actionItems: result.actionItems || []
+                            actionItems: result.actionItems || [],
+                            actionItemsTitle: result.actionItemsTitle,
+                            keyPointsTitle: result.keyPointsTitle,
                         };
                         log.info(`Summary generated via MeetingSummarizer`);
                     } else {
@@ -1445,7 +1501,9 @@ export class IntelligenceManager extends EventEmitter {
                 source: source,
                 isProcessed: true, // Mark as processed
                 screenshots: [...data.screenshots],
-                context_json: data.context_json
+                context_json: data.context_json,
+                userNotes: data.userNotes || '',
+                summaryTemplate: resolvedTemplate,
             };
 
             // Save to SQLite
@@ -1552,6 +1610,8 @@ export class IntelligenceManager extends EventEmitter {
         this.currentScreenshotMetadata = [];
         this.currentMeetingSessionId = null;
         this.meetingScreenshotSessionDir = null;
+        this.currentSessionUserNotes = '';
+        this.currentSessionTemplate = null;
         this.activeMode = 'idle';
         if (this.assistCancellationToken) {
             this.assistCancellationToken.abort();
