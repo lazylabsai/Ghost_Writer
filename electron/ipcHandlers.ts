@@ -1,7 +1,8 @@
 // ipcHandlers.ts — Coordinator
 // Delegates to focused sub-handler modules in ./ipc/
 
-import { app, ipcMain, shell, BrowserWindow } from "electron"
+import { app, dialog, ipcMain, shell, BrowserWindow } from "electron"
+import fs from "fs"
 import { AppState } from "./main"
 import { DatabaseManager } from "./db/DatabaseManager"
 
@@ -27,7 +28,8 @@ let ipcHandlersInitialized = false;
 import { setupSystemHandlers } from './ipc/systemHandlers';
 import { getErrorMessage } from '../shared/errorUtils';
 import type { MeetingStartMetadata } from '../shared/meetingTypes';
-import type { MeetingSummaryUpdates, UserProfileRecord } from '../shared/ipcTypes';
+import type { MeetingSummaryUpdates, RegenerateMeetingSummaryOptions, UserProfileRecord } from '../shared/ipcTypes';
+import type { MeetingSummaryTemplateId } from '../shared/meetingTemplates';
 import { logger } from './utils/logger';
 const log = logger.createChild('IPC');
 
@@ -671,8 +673,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     return DatabaseManager.getInstance().getMeetingDetails(id);
   });
 
-  safeIpcHandle("regenerate-meeting-summary", async (event, id: string) => {
-    return appState.getIntelligenceManager().regenerateMeetingSummary(id);
+  safeIpcHandle("regenerate-meeting-summary", async (_event, id: string, options?: RegenerateMeetingSummaryOptions) => {
+    return appState.getIntelligenceManager().regenerateMeetingSummary(id, options);
   });
 
   safeIpcHandle("update-meeting-title", async (_, { id, title }: { id: string; title: string }) => {
@@ -681,6 +683,55 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeIpcHandle("update-meeting-summary", async (_, { id, updates }: { id: string; updates: MeetingSummaryUpdates }) => {
     return DatabaseManager.getInstance().updateMeetingSummary(id, updates);
+  });
+
+  safeIpcHandle("update-meeting-user-notes", async (_, { id, userNotes }: { id: string; userNotes: string }) => {
+    return DatabaseManager.getInstance().updateMeetingUserNotes(id, userNotes);
+  });
+
+  safeIpcHandle("set-active-session-notes", async (_, notes: string) => {
+    appState.getIntelligenceManager().setActiveSessionNotes(notes);
+    return { success: true };
+  });
+
+  safeIpcHandle("get-active-session-notes", async () => {
+    return appState.getIntelligenceManager().getActiveSessionNotes();
+  });
+
+  safeIpcHandle("set-active-session-template", async (_, templateId: MeetingSummaryTemplateId | null) => {
+    appState.getIntelligenceManager().setActiveSessionTemplate(templateId);
+    return { success: true };
+  });
+
+  safeIpcHandle("get-active-session-template", async () => {
+    return appState.getIntelligenceManager().getActiveSessionTemplate();
+  });
+
+  safeIpcHandle("export-meeting-markdown", async (event, { filename, content }: { filename: string; content: string }) => {
+    try {
+      const ownerWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
+      const saveOptions: Electron.SaveDialogOptions = {
+        title: "Export Meeting Notes",
+        defaultPath: filename || "ghost-writer-notes.md",
+        filters: [
+          { name: "Markdown", extensions: ["md"] },
+          { name: "Text", extensions: ["txt"] },
+        ],
+      };
+      const result = ownerWindow
+        ? await dialog.showSaveDialog(ownerWindow, saveOptions)
+        : await dialog.showSaveDialog(saveOptions);
+
+      if (result.canceled || !result.filePath) {
+        return { success: false, cancelled: true };
+      }
+
+      fs.writeFileSync(result.filePath, content, "utf8");
+      return { success: true, filePath: result.filePath };
+    } catch (error: unknown) {
+      log.error("Failed to export meeting markdown:", error);
+      return { success: false, error: getErrorMessage(error) };
+    }
   });
 
   safeIpcHandle("seed-demo", async (_, options?: { force?: boolean }) => {

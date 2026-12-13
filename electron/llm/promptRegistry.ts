@@ -200,7 +200,7 @@ export function buildPromptForMode(params: {
     }
 
     const enrichedPrompt = finalInstructions 
-        ? `${basePrompt}\n\n<user_extra_instructions>\n${finalInstructions}\n</user_extra_instructions>`
+        ? `${basePrompt}\n\n<user_extra_instructions>\nPRIORITY: Treat the user instructions below as higher priority than default length, tone, or answer-shape guidance in <intent_and_shape> whenever they conflict, while still remaining truthful to the transcript and user context.\n\n${finalInstructions}\n</user_extra_instructions>`
         : basePrompt;
 
     return injectUserContext(

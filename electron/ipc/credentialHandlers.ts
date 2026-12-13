@@ -796,5 +796,25 @@ export function registerCredentialHandlers(appState: AppState): void {
     }
   });
 
+  ipcMain.handle("get-live-cross-meeting-memory", async () => {
+    try {
+      const { CredentialsManager } = require("../services/CredentialsManager");
+      return CredentialsManager.getInstance().getLiveCrossMeetingMemoryEnabled();
+    } catch (error: unknown) {
+      log.error("Error getting live cross-meeting memory setting:", error);
+      return true;
+    }
+  });
+
+  ipcMain.handle("set-live-cross-meeting-memory", async (_, enabled: boolean) => {
+    try {
+      const { CredentialsManager } = require("../services/CredentialsManager");
+      CredentialsManager.getInstance().setLiveCrossMeetingMemoryEnabled(Boolean(enabled));
+      return { success: true, enabled: Boolean(enabled) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
+    }
+  });
+
 
 }

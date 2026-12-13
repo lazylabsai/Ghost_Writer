@@ -11,6 +11,7 @@ export interface SessionAnswerRequest {
     intentResult?: IntentResult;
     imagePaths?: string[];
     signal?: AbortSignal;
+    activeMeetingId?: string;
 }
 
 export class SessionAnswerOrchestrator {
@@ -26,7 +27,8 @@ export class SessionAnswerOrchestrator {
                 request.temporalContext,
                 request.intentResult,
                 request.imagePaths,
-                request.signal
+                request.signal,
+                request.activeMeetingId
             );
         }
 
@@ -43,10 +45,11 @@ export class SessionAnswerOrchestrator {
         sessionMode: SessionMode,
         question: string,
         context?: string,
-        signal?: AbortSignal
+        signal?: AbortSignal,
+        activeMeetingId?: string
     ): Promise<string> {
         return sessionMode === "meeting"
-            ? this.meetingCopilot.generateManualAnswer(question, context, signal)
+            ? this.meetingCopilot.generateManualAnswer(question, context, signal, activeMeetingId)
             : this.interviewCopilot.generateManualAnswer(question, context, signal);
     }
 }

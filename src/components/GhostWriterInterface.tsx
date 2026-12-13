@@ -16,7 +16,8 @@ import {
     Code,
     Copy,
     Check,
-    Info
+    Info,
+    StickyNote
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CodeBlock } from './ui/CodeBlock';
@@ -30,6 +31,11 @@ import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { analytics, detectProviderType } from '../lib/analytics/analytics.service';
 import type { MeetingAudioHealth, SpeakerRole } from '../../shared/meetingTypes';
+import {
+    MEETING_SUMMARY_TEMPLATES,
+    MEETING_SUMMARY_TEMPLATE_ORDER,
+    type MeetingSummaryTemplateId,
+} from '../../shared/meetingTemplates';
 import { createRendererLogger } from '../lib/logger';
 const log = createRendererLogger('GhostWriterInterface');
 
@@ -208,6 +214,11 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
     // Model Selection State
     const [currentModel, setCurrentModel] = useState<string>('gemini-3-flash-preview');
+    // Live Scratchpad & Note Template State
+    const [isScratchpadOpen, setIsScratchpadOpen] = useState(false);
+    const [scratchpadNotes, setScratchpadNotes] = useState('');
+    const [sessionTemplate, setSessionTemplate] = useState<MeetingSummaryTemplateId | ''>('');
+    const notesSyncTimerRef = useRef<NodeJS.Timeout | null>(null);
 
     useEffect(() => {
         // Fetch initial model
@@ -403,6 +414,15 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
             setVoiceInput('');
             setIsProcessing(false);
             setTranscriptHistory([]);
+            setScratchpadNotes('');
+            setSessionTemplate('');
+            setIsScratchpadOpen(false);
+            window.electronAPI.setActiveSessionNotes?.('').catch((err: unknown) => {
+                log.warn('Failed to clear session notes:', err);
+            });
+            window.electronAPI.setActiveSessionTemplate?.(null).catch((err: unknown) => {
+                log.warn('Failed to reset session template:', err);
+            });
             window.electronAPI.invoke('clear-llm-session-context').catch((err: unknown) => {
                 log.warn('Failed to clear LLM session context:', err);
             });
@@ -1860,6 +1880,22 @@ Provide only the answer, nothing else.`;
                                     <HelpCircle className="w-3 h-3 opacity-70" /> Follow Up Question
                                 </button>
                                 <button
+                                    type="button"
+                                    onClick={() => setIsScratchpadOpen((prev) => !prev)}
+                                    title="Jot quick notes to merge into the meeting summary"
+                                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium transition-all active:scale-95 duration-200 interaction-base interaction-press whitespace-nowrap shrink-0 ${
+                                        isScratchpadOpen
+                                            ? 'bg-accent-primary/15 text-accent-primary border border-accent-primary/30'
+                                            : 'text-slate-400 bg-white/5 border border-white/0 hover:text-slate-200 hover:bg-white/10 hover:border-white/5'
+                                    }`}
+                                >
+                                    <StickyNote className="w-3 h-3 opacity-80" />
+                                    <span>My Notes</span>
+                                    {scratchpadNotes.trim().length > 0 && (
+                                        <span className="w-1.5 h-1.5 rounded-full bg-accent-primary" />
+                                    )}
+                                </button>
+                                <button
                                     onClick={handleAnswerNow}
                                     className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium transition-all active:scale-95 duration-200 interaction-base interaction-press min-w-[74px] whitespace-nowrap shrink-0 ${isManualRecording
                                         ? 'bg-red-500/10 text-red-400 ring-1 ring-red-500/20'
@@ -1876,6 +1912,63 @@ Provide only the answer, nothing else.`;
                                     )}
                                 </button>
                             </div>
+
+                            {/* Collapsible Live Scratchpad Drawer */}
+                            <AnimatePresence>
+                                {isScratchpadOpen && (
+                                    <motion.div
+                                        initial={{ opacity: 0, height: 0 }}
+                                        animate={{ opacity: 1, height: 'auto' }}
+                                        exit={{ opacity: 0, height: 0 }}
+                                        className="overflow-hidden border-t border-white/5 bg-black/25"
+                                    >
+                                        <div className="px-4 py-3 space-y-2">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400">
+                                                    Scratchpad (merged with transcript summary)
+                                                </span>
+                                                <select
+                                                    value={sessionTemplate}
+                                                    onChange={(e) => {
+                                                        const nextTemplate = e.target.value as MeetingSummaryTemplateId | '';
+                                                        setSessionTemplate(nextTemplate);
+                                                        window.electronAPI.setActiveSessionTemplate?.(nextTemplate || null).catch((err: unknown) => {
+                                                            log.warn('Failed to set active session template:', err);
+                                                        });
+                                                    }}
+                                                    className="bg-[#12121a] border border-white/10 rounded-lg px-2 py-1 text-[10px] text-slate-200 outline-none focus:border-accent-primary/40"
+                                                    aria-label="Summary template"
+                                                >
+                                                    <option value="">Auto Template</option>
+                                                    {MEETING_SUMMARY_TEMPLATE_ORDER.map((id) => (
+                                                        <option key={id} value={id}>
+                                                            {MEETING_SUMMARY_TEMPLATES[id].shortLabel}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <textarea
+                                                value={scratchpadNotes}
+                                                onChange={(e) => {
+                                                    const nextVal = e.target.value;
+                                                    setScratchpadNotes(nextVal);
+                                                    if (notesSyncTimerRef.current) {
+                                                        clearTimeout(notesSyncTimerRef.current);
+                                                    }
+                                                    notesSyncTimerRef.current = setTimeout(() => {
+                                                        window.electronAPI.setActiveSessionNotes?.(nextVal).catch((err: unknown) => {
+                                                            log.warn('Failed to sync live scratchpad notes:', err);
+                                                        });
+                                                    }, 250);
+                                                }}
+                                                rows={3}
+                                                placeholder="Jot rough bullets, metrics, names, or follow-ups — Ghost Writer keeps these intact and merges them with the transcript on stop."
+                                                className="w-full bg-white/[0.03] border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 outline-none focus:border-accent-primary/40 resize-none"
+                                            />
+                                        </div>
+                                    </motion.div>
+                                )}
+                            </AnimatePresence>
 
                             {/* Input Area */}
                             <div className="p-3 pt-0">

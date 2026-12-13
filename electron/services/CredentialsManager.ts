@@ -113,6 +113,8 @@ export interface StoredCredentials {
     // Global Instructions
     globalInterviewInstructions?: string;
     globalMeetingInstructions?: string;
+    // Meeting Memory
+    liveCrossMeetingMemoryEnabled?: boolean;
 }
 
 export class CredentialsManager {
@@ -323,6 +325,10 @@ export class CredentialsManager {
 
     public getAirGapMode(): boolean {
         return !!this.credentials.airGapMode;
+    }
+
+    public getLiveCrossMeetingMemoryEnabled(): boolean {
+        return this.credentials.liveCrossMeetingMemoryEnabled !== false;
     }
 
     public getFullPrivacyPreviousSttProvider(): SttProvider | undefined {
@@ -796,6 +802,12 @@ export class CredentialsManager {
             this.credentials.globalMeetingInstructions = instructions;
         }
         this.saveCredentials();
+    }
+
+    public setLiveCrossMeetingMemoryEnabled(enabled: boolean): void {
+        this.credentials.liveCrossMeetingMemoryEnabled = Boolean(enabled);
+        this.saveCredentials();
+        log.info(`Live cross-meeting memory set to: ${Boolean(enabled)}`);
     }
 
     public saveCustomProvider(provider: CustomProvider): void {
