@@ -9,7 +9,9 @@ import { chunkTranscript } from './SemanticChunker';
 import { VectorStore } from './VectorStore';
 import { EmbeddingPipeline } from './EmbeddingPipeline';
 import { RAGRetriever } from './RAGRetriever';
-import { buildRAGPrompt, NO_CONTEXT_FALLBACK, NO_GLOBAL_CONTEXT_FALLBACK } from './prompts';
+import { buildRAGPrompt, NO_GLOBAL_CONTEXT_FALLBACK } from './prompts';
+import { logger } from '../utils/logger';
+const log = logger.createChild('RAGManager');
 
 export interface RAGManagerConfig {
     db: Database.Database;
@@ -78,7 +80,7 @@ export class RAGManager {
         const chunks = chunkTranscript(meetingId, cleaned);
 
         if (chunks.length === 0) {
-            console.log(`[RAGManager] No chunks to save for meeting ${meetingId}`);
+            log.info(`No chunks to save for meeting ${meetingId}`);
             return { chunkCount: 0 };
         }
 
@@ -94,7 +96,7 @@ export class RAGManager {
         if (this.embeddingPipeline.isReady()) {
             await this.embeddingPipeline.queueMeeting(meetingId);
         } else {
-            console.log(`[RAGManager] Embeddings not ready, chunks saved without embeddings`);
+            log.info(`Embeddings not ready, chunks saved without embeddings`);
         }
 
         return { chunkCount: chunks.length };
@@ -239,17 +241,17 @@ export class RAGManager {
         const meeting = DatabaseManager.getInstance().getMeetingDetails(meetingId);
 
         if (!meeting) {
-            console.error(`[RAGManager] Meeting ${meetingId} not found for reprocessing`);
+            log.error(`Meeting ${meetingId} not found for reprocessing`);
             return;
         }
 
         if (!meeting.transcript || meeting.transcript.length === 0) {
-            console.log(`[RAGManager] Meeting ${meetingId} has no transcript, skipping`);
+            log.info(`Meeting ${meetingId} has no transcript, skipping`);
             return;
         }
 
         // Convert to RawSegment format
-        const segments = meeting.transcript.map((t: any) => ({
+        const segments = meeting.transcript.map((t: { speaker: string; text: string; timestamp: number }) => ({
             speaker: t.speaker,
             text: t.text,
             timestamp: t.timestamp
@@ -261,7 +263,7 @@ export class RAGManager {
             summary = [
                 ...(meeting.detailedSummary.overview ? [meeting.detailedSummary.overview] : []),
                 ...(meeting.detailedSummary.keyPoints || []),
-                ...(meeting.detailedSummary.actionItems || []).map((a: any) => `Action: ${a}`)
+                ...(meeting.detailedSummary.actionItems || []).map((a: string) => `Action: ${a}`)
             ].join('. ');
         } else if (meeting.summary) {
             summary = meeting.summary;
@@ -293,13 +295,41 @@ export class RAGManager {
         }
 
         // Double check queue to avoid double-queueing
-        const queueStatus = this.getQueueStatus();
+        this.getQueueStatus();
         // This is a naive check (checks total pending), but good enough for now. 
         // Ideally we check if *this* meeting is in queue. 
         // For now, relies on isMeetingProcessed check mostly.
 
         // console.log('[RAGManager] Demo meeting found but not processed. Processing now...');
         await this.reprocessMeeting(demoId);
+    }
+
+    /**
+     * Backfill recent saved sessions so global memory search covers older meetings/interviews.
+     * Runs in the background and skips meetings that already have embeddings.
+     */
+    async processUnindexedRecentMeetings(limit: number = 100): Promise<{ processed: number; skipped: number }> {
+        if (!this.embeddingPipeline.isReady()) {
+            log.info('Embeddings not ready; skipping recent meeting backfill for now');
+            return { processed: 0, skipped: 0 };
+        }
+
+        const { DatabaseManager } = require('../db/DatabaseManager');
+        const meetings = DatabaseManager.getInstance().getRecentMeetings(limit);
+        let processed = 0;
+        let skipped = 0;
+
+        for (const meeting of meetings) {
+            if (this.isMeetingProcessed(meeting.id)) {
+                skipped += 1;
+                continue;
+            }
+
+            await this.reprocessMeeting(meeting.id);
+            processed += 1;
+        }
+
+        return { processed, skipped };
     }
 
     /**
@@ -315,7 +345,7 @@ export class RAGManager {
                 // console.log(`[RAGManager] Cleaned up ${info.changes} stale queue items`);
             }
         } catch (error) {
-            console.error('[RAGManager] Failed to cleanup stale queue items:', error);
+            log.error('Failed to cleanup stale queue items:', error);
         }
     }
 }

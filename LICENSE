@@ -1,32 +1,32 @@
-# PROPRIETARY END-USER LICENSE AGREEMENT (EULA)
+# GHOST WRITER PROPRIETARY LICENSE AGREEMENT
 
-**Product**: Ghost Writer Enterprise
-**Owner**: Sasidhar-7302
+**Product**: Ghost Writer  
+**Owner**: LaZy Labs
 
-Copyright (c) 2026. All rights reserved.
+Copyright (c) 2026 LaZy Labs. All rights reserved.
 
 ### 1. GRANT OF LICENSE
-Subject to the terms and conditions of this Agreement, the Owner hereby grants to the individual or entity that has validly purchased or obtained this software a non-exclusive, non-transferable, limited license to use the Software solely for personal or internal business purposes.
+Subject to the terms of this Agreement, LaZy Labs grants you a revocable, non-exclusive, non-transferable, non-sublicensable license, free of charge, to install and use Ghost Writer for personal or internal business purposes.
 
 ### 2. RESTRICTIONS ON USE
 You shall NOT, and shall not permit others to:
-- **Commercial Use**: Sublicense, lease, rent, or otherwise distribute the Software or its derived services to third parties for commercial gain. ONLY the original Owner is authorized to monetize this Product.
-- **Redistribution**: Copy, distribute, or share the source code or binary files of the Software with any third party.
-- **Reverse Engineering**: Decompile, reverse engineer, disassemble, or attempt to derive the source code of the Software.
-- **Modifications**: Create derivative works based on the Software.
+- **Commercial Resale**: Sell, rent, lease, sublicense, or redistribute Ghost Writer or derived commercial services built directly from this software without written permission from LaZy Labs.
+- **Redistribution**: Publish, host, or distribute modified binaries or the proprietary source code as your own product or service.
+- **Reverse Engineering**: Decompile, disassemble, or attempt to extract proprietary components except where expressly permitted by applicable law.
+- **Misrepresentation**: Remove copyright notices or claim authorship or endorsement by LaZy Labs.
 
 ### 3. INTELLECTUAL PROPERTY
-The Software and all intellectual property rights therein are and shall remain the exclusive property of the Owner. This includes, but is not limited to, the core LLM orchestration logic, visual design systems, and specialized prompts.
+Ghost Writer and all intellectual property rights therein remain the exclusive property of LaZy Labs.
 
 ### 4. TERMINATION
-This license is effective until terminated. Your rights under this license will terminate automatically without notice from the Owner if you fail to comply with any term(s) of this license.
+This license is effective until terminated. Your rights terminate automatically if you fail to comply with any term of this Agreement.
 
 ### 5. NO WARRANTY
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
 
 ### 6. LIMITATION OF LIABILITY
-IN NO EVENT SHALL THE OWNER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE.
+IN NO EVENT SHALL LAZY LABS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM OR IN CONNECTION WITH THE SOFTWARE OR THE USE THEREOF.
 
 ---
 
-**By installing or using Ghost Writer Enterprise, you agree to be bound by the terms of this Agreement.**
+**By downloading, installing, or using Ghost Writer, you agree to be bound by the terms of this Agreement.**

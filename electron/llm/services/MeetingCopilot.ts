@@ -6,6 +6,8 @@ import { IntentResult } from "../IntentClassifier";
 import { ContextDocumentManager } from "../../services/ContextDocumentManager";
 import { CostTracker } from "../../utils/costTracker";
 import { sanitizeTranscriptBlock, sanitizeUserContent } from "../promptSanitizer";
+import { logger } from '../../utils/logger';
+const log = logger.createChild('MeetingCopilot');
 
 export class MeetingCopilot {
     private llmHelper: LLMHelper;
@@ -43,8 +45,6 @@ export class MeetingCopilot {
 
             const projectKnowledge = this.contextManager.getProjectKnowledgeText();
             const agendaText = this.contextManager.getAgendaText();
-            const resumeText = "";
-            const jdText = "";
 
             const creds = CredentialsManager.getInstance();
             const prompt = this.injectTemporalContext(
@@ -84,13 +84,13 @@ export class MeetingCopilot {
             const provider = this.llmHelper.getCurrentProvider();
             if (currentModel && provider) {
                 costTracker.trackUsage(provider, currentModel, inputTokens, outputTokens).catch(err => {
-                    console.error("Failed to track cost:", err);
+                    log.error("Failed to track cost:", err);
                 });
             }
 
         } catch (error) {
-            console.error("[MeetingCopilot] Stream failed:", error);
-            yield "Could you repeat that? I want to make sure I address your question properly.";
+            log.error("Stream failed:", error);
+            throw error;
         }
     }
 
@@ -98,8 +98,6 @@ export class MeetingCopilot {
         try {
             const projectKnowledge = this.contextManager.getProjectKnowledgeText();
             const agendaText = this.contextManager.getAgendaText();
-            const resumeText = "";
-            const jdText = "";
 
             const creds = CredentialsManager.getInstance();
             const prompt = buildPromptForMode({
@@ -126,8 +124,8 @@ export class MeetingCopilot {
             return fullResponse.trim();
 
         } catch (error) {
-            console.error("[MeetingCopilot] Manual generation failed:", error);
-            return "";
+            log.error("Manual generation failed:", error);
+            throw error;
         }
     }
 

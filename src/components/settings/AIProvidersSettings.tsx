@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Edit2, AlertCircle, CheckCircle, Save, ChevronDown, Check, RefreshCw, Zap } from 'lucide-react';
 import { validateCurl } from '../../lib/curl-validator';
+import { ConnectionDebugDetails, type ConnectionTestResult } from '../ui/ConnectionDebugDetails';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('AIProvidersSettings');
 
 interface CustomProvider {
     id: string;
@@ -30,7 +33,7 @@ export const AIProvidersSettings: React.FC = () => {
     const [savingStatus, setSavingStatus] = useState<Record<string, boolean>>({});
     const [hasStoredKey, setHasStoredKey] = useState<Record<string, boolean>>({});
     const [testingStatus, setTestingStatus] = useState<Record<string, boolean>>({});
-    const [testResult, setTestResult] = useState<Record<string, { success: boolean; error?: string } | null>>({});
+    const [testResult, setTestResult] = useState<Record<string, ConnectionTestResult | null>>({});
 
     // --- Custom Providers ---
     const [customProviders, setCustomProviders] = useState<CustomProvider[]>([]);
@@ -53,7 +56,6 @@ export const AIProvidersSettings: React.FC = () => {
     useEffect(() => {
         const loadCredentials = async () => {
             try {
-                // @ts-ignore
                 const creds = await window.electronAPI?.getStoredCredentials?.();
                 if (creds) {
                     setHasStoredKey({
@@ -67,8 +69,7 @@ export const AIProvidersSettings: React.FC = () => {
                     });
                 }
 
-                // @ts-ignore
-                const custom = await window.electronAPI?.invoke('get-custom-providers');
+                const custom = await window.electronAPI?.invoke<CustomProvider[]>('get-custom-providers');
                 if (custom) {
                     setCustomProviders(custom);
                 }
@@ -77,7 +78,7 @@ export const AIProvidersSettings: React.FC = () => {
                 checkOllama();
 
             } catch (e) {
-                console.error("Failed to load settings:", e);
+                log.error("Failed to load settings:", e);
             }
         };
         loadCredentials();
@@ -86,8 +87,7 @@ export const AIProvidersSettings: React.FC = () => {
     const checkOllama = async (isInitial = true) => {
         if (isInitial) setOllamaStatus('checking');
         try {
-            // @ts-ignore
-            const models = await window.electronAPI?.invoke('get-available-ollama-models');
+            const models = await window.electronAPI?.invoke<string[]>('get-available-ollama-models');
             if (models && models.length > 0) {
                 setOllamaModels(models);
                 setOllamaStatus('detected');
@@ -99,7 +99,7 @@ export const AIProvidersSettings: React.FC = () => {
                 }
             }
         } catch (e) {
-            console.warn("Ollama check failed:", e);
+            log.warn("Ollama check failed:", e);
             if (isInitial && !ollamaRestarted) {
                 handleFixOllama();
             } else {
@@ -111,8 +111,7 @@ export const AIProvidersSettings: React.FC = () => {
     const handleFixOllama = async () => {
         setOllamaStatus('fixing');
         try {
-            // @ts-ignore
-            const result = await window.electronAPI?.invoke('force-restart-ollama');
+            const result = await window.electronAPI?.invoke<{ success: boolean; error?: string }>('force-restart-ollama');
             if (result && result.success) {
                 setOllamaRestarted(true);
                 // Wait for server to be ready
@@ -121,7 +120,7 @@ export const AIProvidersSettings: React.FC = () => {
                 setOllamaStatus('not-found');
             }
         } catch (e) {
-            console.error("Fix failed", e);
+            log.error("Fix failed", e);
             setOllamaStatus('not-found');
         }
     };
@@ -134,20 +133,13 @@ export const AIProvidersSettings: React.FC = () => {
         setSavingStatus(prev => ({ ...prev, [provider]: true }));
         try {
             let result;
-            // @ts-ignore
             if (provider === 'gemini') result = await window.electronAPI.setGeminiApiKey(key);
-            // @ts-ignore
             else if (provider === 'groq') result = await window.electronAPI.setGroqApiKey(key);
-            // @ts-ignore
             else if (provider === 'openai') result = await window.electronAPI.setOpenaiApiKey(key);
-            // @ts-ignore
             else if (provider === 'claude') result = await window.electronAPI.setClaudeApiKey(key);
-            // @ts-ignore
             else if (provider === 'nvidia') result = await window.electronAPI.setNvidiaApiKey(key);
-            // @ts-ignore
             else if (provider === 'deepseek') result = await window.electronAPI.setDeepseekApiKey(key);
-            // @ts-ignore
-            else if (provider === 'openrouter') result = await window.electronAPI.invoke('set-openrouter-api-key', key);
+            else if (provider === 'openrouter') result = await window.electronAPI.invoke<{ success: boolean; error?: string }>('set-openrouter-api-key', key);
 
             if (result && result.success) {
                 setSavedStatus(prev => ({ ...prev, [provider]: true }));
@@ -156,7 +148,7 @@ export const AIProvidersSettings: React.FC = () => {
                 setTimeout(() => setSavedStatus(prev => ({ ...prev, [provider]: false })), 2000);
             }
         } catch (e) {
-            console.error(`Failed to save ${provider} key:`, e);
+            log.error(`Failed to save ${provider} key:`, e);
         } finally {
             setSavingStatus(prev => ({ ...prev, [provider]: false }));
         }
@@ -167,7 +159,6 @@ export const AIProvidersSettings: React.FC = () => {
         try {
             // Re-using set-api-key with empty string effectively clears it in most managers
             // Or use specific clear logic if available
-            // @ts-ignore
             let result;
             if (provider === 'gemini') result = await window.electronAPI.setGeminiApiKey('');
             else if (provider === 'groq') result = await window.electronAPI.setGroqApiKey('');
@@ -175,13 +166,13 @@ export const AIProvidersSettings: React.FC = () => {
             else if (provider === 'claude') result = await window.electronAPI.setClaudeApiKey('');
             else if (provider === 'nvidia') result = await window.electronAPI.setNvidiaApiKey('');
             else if (provider === 'deepseek') result = await window.electronAPI.setDeepseekApiKey('');
-            else if (provider === 'openrouter') result = await window.electronAPI.invoke('set-openrouter-api-key', '');
+            else if (provider === 'openrouter') result = await window.electronAPI.invoke<{ success: boolean; error?: string }>('set-openrouter-api-key', '');
 
             if (result && result.success) {
                 setHasStoredKey(prev => ({ ...prev, [provider]: false }));
             }
         } catch (e) {
-            console.error(`Failed to delete ${provider} key:`, e);
+            log.error(`Failed to delete ${provider} key:`, e);
         }
     };
 
@@ -194,11 +185,10 @@ export const AIProvidersSettings: React.FC = () => {
         setTestResult(prev => ({ ...prev, [provider]: null }));
 
         try {
-            // @ts-ignore
             const result = await window.electronAPI.testLlmConnection(provider, key);
             setTestResult(prev => ({ ...prev, [provider]: result }));
-        } catch (e: any) {
-            setTestResult(prev => ({ ...prev, [provider]: { success: false, error: e.message } }));
+        } catch (e: unknown) {
+            setTestResult(prev => ({ ...prev, [provider]: { success: false, error: e instanceof Error ? e.message : String(e) } }));
         } finally {
             setTestingStatus(prev => ({ ...prev, [provider]: false }));
         }
@@ -243,34 +233,30 @@ export const AIProvidersSettings: React.FC = () => {
         };
 
         try {
-            // @ts-ignore
-            const result = await window.electronAPI.invoke('save-custom-provider', newProvider);
+            const result = await window.electronAPI.invoke<{ success: boolean; error?: string }>('save-custom-provider', newProvider);
             if (result.success) {
                 // Refresh list
-                // @ts-ignore
-                const updated = await window.electronAPI.invoke('get-custom-providers');
+                const updated = await window.electronAPI.invoke<CustomProvider[]>('get-custom-providers');
                 setCustomProviders(updated);
                 setIsEditingCustom(false);
             } else {
-                setCurlError(result.error);
+                setCurlError(result.error || 'Failed to save custom provider.');
             }
-        } catch (e: any) {
-            setCurlError(e.message);
+        } catch (e: unknown) {
+            setCurlError(e instanceof Error ? e.message : String(e));
         }
     };
 
     const handleDeleteCustom = async (id: string) => {
         if (!confirm("Are you sure you want to delete this provider?")) return;
         try {
-            // @ts-ignore
-            const result = await window.electronAPI.invoke('delete-custom-provider', id);
+            const result = await window.electronAPI.invoke<{ success: boolean; error?: string }>('delete-custom-provider', id);
             if (result.success) {
-                // @ts-ignore
-                const updated = await window.electronAPI.invoke('get-custom-providers');
+                const updated = await window.electronAPI.invoke<CustomProvider[]>('get-custom-providers');
                 setCustomProviders(updated);
             }
         } catch (e) {
-            console.error("Failed to delete provider:", e);
+            log.error("Failed to delete provider:", e);
         }
     };
 
@@ -330,9 +316,12 @@ export const AIProvidersSettings: React.FC = () => {
 
                         {/* Test Result Display */}
                         {testResult[selectedProviderId] && (
-                            <div className={`animated slideInDown flex items-center gap-2 p-3 rounded-xl border ${testResult[selectedProviderId].success ? 'bg-green-500/5 border-green-500/20 text-green-400' : 'bg-red-500/5 border-red-500/20 text-red-400'}`}>
-                                {testResult[selectedProviderId].success ? <CheckCircle size={14} /> : <AlertCircle size={14} />}
-                                <span className="text-xs">{testResult[selectedProviderId].success ? 'Connection verified!' : `Verification failed: ${testResult[selectedProviderId].error}`}</span>
+                            <div className={`animated slideInDown p-3 rounded-xl border ${testResult[selectedProviderId].success ? 'bg-green-500/5 border-green-500/20 text-green-400' : 'bg-red-500/5 border-red-500/20 text-red-400'}`}>
+                                <div className="flex items-center gap-2">
+                                    {testResult[selectedProviderId].success ? <CheckCircle size={14} /> : <AlertCircle size={14} />}
+                                    <span className="text-xs">{testResult[selectedProviderId].success ? 'Connection verified!' : `Verification failed: ${testResult[selectedProviderId].error}`}</span>
+                                </div>
+                                <ConnectionDebugDetails debug={testResult[selectedProviderId]?.debug} />
                             </div>
                         )}
 
@@ -553,11 +542,10 @@ export const AIProvidersSettings: React.FC = () => {
                                     setTestingStatus(prev => ({ ...prev, custom: true }));
                                     setTestResult(prev => ({ ...prev, custom: null }));
                                     try {
-                                        // @ts-ignore
                                         const result = await window.electronAPI.testLlmConnection('custom', customCurl);
                                         setTestResult(prev => ({ ...prev, custom: result }));
-                                    } catch (e: any) {
-                                        setTestResult(prev => ({ ...prev, custom: { success: false, error: e.message } }));
+                                    } catch (e: unknown) {
+                                        setTestResult(prev => ({ ...prev, custom: { success: false, error: e instanceof Error ? e.message : String(e) } }));
                                     } finally {
                                         setTestingStatus(prev => ({ ...prev, custom: false }));
                                     }
@@ -663,9 +651,12 @@ export const AIProvidersSettings: React.FC = () => {
                             </div>
 
                             {testResult.custom && (
-                                <div className={`flex items-start gap-2 p-3 ${testResult.custom.success ? 'bg-green-500/10 border-green-500/20 text-green-400' : 'bg-red-500/10 border-red-500/20 text-red-400'} border rounded-lg text-xs`}>
-                                    {testResult.custom.success ? <CheckCircle size={14} className="shrink-0 mt-0.5" /> : <AlertCircle size={14} className="shrink-0 mt-0.5" />}
-                                    <span>{testResult.custom.success ? 'Connection successful! The provider is responding correctly.' : `Connection failed: ${testResult.custom.error}`}</span>
+                                <div className={`p-3 ${testResult.custom.success ? 'bg-green-500/10 border-green-500/20 text-green-400' : 'bg-red-500/10 border-red-500/20 text-red-400'} border rounded-lg text-xs`}>
+                                    <div className="flex items-start gap-2">
+                                        {testResult.custom.success ? <CheckCircle size={14} className="shrink-0 mt-0.5" /> : <AlertCircle size={14} className="shrink-0 mt-0.5" />}
+                                        <span>{testResult.custom.success ? 'Connection successful! The provider is responding correctly.' : `Connection failed: ${testResult.custom.error}`}</span>
+                                    </div>
+                                    <ConnectionDebugDetails debug={testResult.custom.debug} />
                                 </div>
                             )}
 

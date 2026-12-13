@@ -1,19 +1,20 @@
 import { EventEmitter } from 'events';
-import { app } from 'electron';
-import path from 'path';
+import type { NativeAudioModuleBindings, NativeAudioMonitor } from './nativeAudioTypes';
+import { logger } from '../utils/logger';
+const log = logger.createChild('SystemAudioCapture');
 
-let NativeModule: any = null;
+let NativeModule: NativeAudioModuleBindings | null = null;
 
 try {
-    NativeModule = require('ghost-writer-audio');
+    NativeModule = require('ghost-writer-audio') as NativeAudioModuleBindings;
 } catch (e) {
-    console.error('[SystemAudioCapture] Failed to load native module:', e);
+    log.error('Failed to load native module:', e);
 }
 
 const { SystemAudioCapture: RustAudioCapture } = NativeModule || {};
 
 export class SystemAudioCapture extends EventEmitter {
-    private monitor: any = null;
+    private monitor: NativeAudioMonitor | null = null;
     private isRecording: boolean = false;
     private deviceId: string | null = null;
     private detectedSampleRate: number = 16000;
@@ -23,13 +24,13 @@ export class SystemAudioCapture extends EventEmitter {
         super();
         this.deviceId = deviceId || null;
         if (!RustAudioCapture) {
-            console.error('[SystemAudioCapture] Rust class implementation not found.');
+            log.error('Rust class implementation not found.');
             SystemAudioCapture.isNativeAvailable = false;
         } else {
             // LAZY INIT: Don't create native monitor here - it causes 1-second audio mute + quality drop
             // The monitor will be created in start() when the meeting actually begins
             const platform = process.platform === 'darwin' ? 'macOS' : 'Windows';
-            console.log(`[SystemAudioCapture] Initialized (lazy) for ${platform}. Device ID: ${this.deviceId || 'default'}`);
+            log.info(`Initialized (lazy) for ${platform}. Device ID: ${this.deviceId || 'default'}`);
         }
     }
 
@@ -50,18 +51,18 @@ export class SystemAudioCapture extends EventEmitter {
         if (this.isRecording) return;
 
         if (!RustAudioCapture) {
-            console.error('[SystemAudioCapture] Cannot start: Rust module missing');
+            log.error('Cannot start: Rust module missing');
             return;
         }
 
         // LAZY INIT: Create monitor here when meeting starts (not in constructor)
         // This prevents the 1-second audio mute + quality drop at app launch
         if (!this.monitor) {
-            console.log('[SystemAudioCapture] Creating native monitor (lazy init)...');
+            log.info('Creating native monitor (lazy init)...');
             try {
                 this.monitor = new RustAudioCapture(this.deviceId);
             } catch (e) {
-                console.error('[SystemAudioCapture] Failed to create native monitor:', e);
+                log.error('Failed to create native monitor:', e);
                 this.emit('error', e);
                 return;
             }
@@ -87,13 +88,13 @@ export class SystemAudioCapture extends EventEmitter {
             let warningShown = false;
             setTimeout(() => {
                 if (this.isRecording && !receivedData && !warningShown) {
-                    console.warn('[SystemAudioCapture] No audio detected yet. (Normal if no system audio is currently playing)');
+                    log.warn('No audio detected yet. (Normal if no system audio is currently playing)');
                     warningShown = true;
                     // Don't emit error - loopback will deliver data once audio plays
                 }
             }, 8000);
         } catch (error) {
-            console.error('[SystemAudioCapture] Failed to start:', error);
+            log.error('Failed to start:', error);
             this.emit('error', error);
         }
     }
@@ -104,11 +105,11 @@ export class SystemAudioCapture extends EventEmitter {
     public stop(): void {
         if (!this.isRecording) return;
 
-        console.log('[SystemAudioCapture] Stopping capture...');
+        log.info('Stopping capture...');
         try {
             this.monitor?.stop();
         } catch (e) {
-            console.error('[SystemAudioCapture] Error stopping:', e);
+            log.error('Error stopping:', e);
         }
 
         // Destroy monitor

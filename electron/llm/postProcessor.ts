@@ -26,6 +26,9 @@ const FILLER_PHRASES = [
  * Prefixes to strip from start of responses
  */
 const PREFIXES = [
+    "**Say this:**",
+    "**Answer:**",
+    "Say this:",
     "Refined (rephrase):",
     "Refined (shorten):",
     "Refined (expand):",
@@ -65,7 +68,7 @@ export function clampResponse(
         return "";
     }
 
-    let result = text.trim();
+    let result = text.replace(/\n?__SOURCES__:\s*\[[^\]]*\]\s*$/gi, "").trim();
 
     // Step 1: Strip markdown
     result = stripMarkdown(result);
@@ -323,14 +326,18 @@ export function validateResponse(
  * Strip common prefixes/labels
  */
 function stripPrefixes(text: string): string {
-    let result = text;
-    for (const prefix of PREFIXES) {
-        if (result.toLowerCase().startsWith(prefix.toLowerCase())) {
-            result = result.substring(prefix.length).trim();
+    let result = text.trim();
+    let previous = "";
+    while (previous !== result) {
+        previous = result;
+        for (const prefix of PREFIXES) {
+            if (result.toLowerCase().startsWith(prefix.toLowerCase())) {
+                result = result.substring(prefix.length).trim();
+            }
         }
+        // Handle "Refined (...):" regex pattern
+        result = result.replace(/^Refined \([^)]+\):\s*/i, "").trim();
     }
-    // Handle "Refined (...):" regex pattern
-    result = result.replace(/^Refined \([^)]+\):\s*/i, "");
 
     return result.trim();
 }
@@ -389,7 +396,7 @@ export function postProcessForInterview(
 ): string {
     if (!text || typeof text !== "string") return "";
 
-    let result = text.trim();
+    let result = text.replace(/\n?__SOURCES__:\s*\[[^\]]*\]\s*$/gi, "").trim();
 
     // Always strip prefixes and meta-commentary
     result = stripPrefixes(result);

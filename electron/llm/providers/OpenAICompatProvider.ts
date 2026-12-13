@@ -1,6 +1,13 @@
 import OpenAI from "openai";
+import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import fs from "fs";
 import { ILLMProvider, ChatPayload } from "./ILLMProvider";
+import { getErrorMessage } from "../../../shared/errorUtils";
+
+interface StreamDeltaWithReasoning {
+    content?: string | null;
+    reasoning_content?: string | null;
+}
 
 export class OpenAICompatProvider implements ILLMProvider {
     constructor(
@@ -30,7 +37,7 @@ export class OpenAICompatProvider implements ILLMProvider {
             ? `CONTEXT:\n${payload.context}\n\nUSER QUESTION:\n${payload.message}`
             : payload.message;
 
-        const messages: any[] = [];
+        const messages: ChatCompletionMessageParam[] = [];
         if (payload.systemPrompt) {
             messages.push({ role: "system", content: payload.systemPrompt });
         }
@@ -76,7 +83,7 @@ export class OpenAICompatProvider implements ILLMProvider {
     }
 
     private async * streamInternal(userMessage: string, systemPrompt?: string): AsyncGenerator<string, void, unknown> {
-        const messages: any[] = [];
+        const messages: ChatCompletionMessageParam[] = [];
         if (systemPrompt) {
             messages.push({ role: "system", content: systemPrompt });
         }
@@ -91,7 +98,7 @@ export class OpenAICompatProvider implements ILLMProvider {
         });
 
         for await (const chunk of stream) {
-            const delta = chunk.choices[0]?.delta as any;
+            const delta = chunk.choices[0]?.delta as StreamDeltaWithReasoning | undefined;
             const reasoning = delta?.reasoning_content;
             if (reasoning) {
                 yield `__THOUGHT__${reasoning}`;
@@ -107,7 +114,7 @@ export class OpenAICompatProvider implements ILLMProvider {
         const imageData = await fs.promises.readFile(imagePath);
         const base64Image = imageData.toString("base64");
 
-        const messages: any[] = [];
+        const messages: ChatCompletionMessageParam[] = [];
         if (systemPrompt) {
             messages.push({ role: "system", content: systemPrompt });
         }
@@ -128,7 +135,7 @@ export class OpenAICompatProvider implements ILLMProvider {
         });
 
         for await (const chunk of stream) {
-            const delta = chunk.choices[0]?.delta as any;
+            const delta = chunk.choices[0]?.delta as StreamDeltaWithReasoning | undefined;
             const reasoning = delta?.reasoning_content;
             if (reasoning) {
                 yield `__THOUGHT__${reasoning}`;
@@ -153,8 +160,8 @@ export class OpenAICompatProvider implements ILLMProvider {
                 stream: false,
             });
             return { success: !!response.choices[0]?.message?.content };
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     }
 
@@ -165,7 +172,7 @@ export class OpenAICompatProvider implements ILLMProvider {
     public static async resolveModel(
         apiKey: string,
         apiUrl: string,
-        filterFn: (models: any[]) => string | null
+        filterFn: (models: Array<{ id: string }>) => string | null
     ): Promise<string | null> {
         try {
             const controller = new AbortController();
@@ -180,7 +187,7 @@ export class OpenAICompatProvider implements ILLMProvider {
                 const models = data.data || [];
                 return filterFn(models);
             }
-        } catch (e) { /* Silent fallback */ }
+        } catch { /* Silent fallback */ }
         return null;
     }
 }

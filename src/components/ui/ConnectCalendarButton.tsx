@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowRight, Loader, Check } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('ConnectCalendarButton');
 
 interface ConnectCalendarButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
     variant?: 'default' | 'dark';
     onConnect?: () => void;
 }
 
-const ConnectCalendarButton: React.FC<ConnectCalendarButtonProps> = ({ className = '', variant = 'default', ...props }) => {
+const ConnectCalendarButton: React.FC<ConnectCalendarButtonProps> = ({ className = '', variant: _variant = 'default', ...props }) => {
     const [loading, setLoading] = useState(false);
     const [connected, setConnected] = useState(false);
 
@@ -38,7 +40,7 @@ const ConnectCalendarButton: React.FC<ConnectCalendarButtonProps> = ({ className
                 });
             }
         } catch (err) {
-            console.error(err);
+            log.error('Failed to connect calendar:', err);
         } finally {
             setLoading(false);
         }

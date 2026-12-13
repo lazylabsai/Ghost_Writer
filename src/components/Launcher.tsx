@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { ToggleLeft, ToggleRight, Search, Zap, Calendar, ArrowRight, ArrowLeft, MoreHorizontal, Globe, Clock, ChevronRight, Settings, RefreshCw, Eye, EyeOff, Ghost, Plus, Mail, Link as LinkIcon, ChevronDown, Trash2, Bell, Check, Download, Play, Minus, X, Users, User, LayoutGrid } from 'lucide-react';
-import { generateMeetingPDF } from '../utils/pdfGenerator';
+import { Zap, Calendar, ArrowRight, ArrowLeft, MoreHorizontal, Settings, RefreshCw, Eye, Ghost, Link as LinkIcon, Trash2, Download, Play, Minus, X, Users, User, LayoutGrid } from 'lucide-react';
 import icon from "./icon.ico";
-import mainui from "../UI_comp/mainui.png";
 
 import MeetingDetails from './MeetingDetails';
 import TopSearchPill from './TopSearchPill';
@@ -11,6 +9,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { analytics } from '../lib/analytics/analytics.service'; // Added analytics import
 import { APP_VERSION } from '../lib/appVersion';
 import { usePlatform } from '../hooks/usePlatform';
+import type { MeetingStartMetadata } from '../../shared/meetingTypes';
+import type { CalendarEventSummary } from '../../shared/ipcTypes';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('Launcher');
 
 interface Meeting {
     id: string;
@@ -40,7 +42,7 @@ interface Meeting {
 }
 
 interface LauncherProps {
-    onStartMeeting: () => void;
+    onStartMeeting: (metadata?: MeetingStartMetadata) => void;
     onOpenSettings: () => void;
     onRefresh: () => Promise<void>;
 }
@@ -75,10 +77,9 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
     const [isDetectable, setIsDetectable] = useState(false);
     const [isAirGap, setIsAirGap] = useState(false);
     const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
-    const [upcomingEvents, setUpcomingEvents] = useState<any[]>([]);
+    const [upcomingEvents] = useState<CalendarEventSummary[]>([]);
     const [isPrepared, setIsPrepared] = useState(false);
-    const [preparedEvent, setPreparedEvent] = useState<any>(null);
-    const [isCalendarConnected, setIsCalendarConnected] = useState(false);
+    const [preparedEvent, setPreparedEvent] = useState<CalendarEventSummary | null>(null);
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [showNotification, setShowNotification] = useState(false);
     const [notificationConfig, setNotificationConfig] = useState<{ title: string, sub: string }>({
@@ -93,15 +94,9 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
 
     const fetchMeetings = () => {
         if (window.electronAPI && window.electronAPI.getRecentMeetings) {
-            window.electronAPI.getRecentMeetings().then(setMeetings).catch(err => console.error("Failed to fetch meetings:", err));
+            window.electronAPI.getRecentMeetings().then(setMeetings).catch(err => log.error("Failed to fetch meetings:", err));
         }
     };
-
-    const fetchEvents = () => {
-        if (window.electronAPI && window.electronAPI.getUpcomingEvents) {
-            window.electronAPI.getUpcomingEvents().then(setUpcomingEvents).catch(err => console.error("Failed to fetch events:", err));
-        }
-    }
 
     const handleRefresh = async () => {
         setIsRefreshing(true);
@@ -117,7 +112,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                 setShowNotification(false);
             }, 3000);
         } catch (e) {
-            console.error("Refresh failed in handleRefresh:", e);
+            log.error("Refresh failed in handleRefresh:", e);
         } finally {
             // Ensure distinct feedback provided (min 500ms spin)
             setTimeout(() => setIsRefreshing(false), 500);
@@ -129,7 +124,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
         if (window.electronAPI && window.electronAPI.invoke) {
             window.electronAPI.invoke('seed-demo')
                 .then(() => fetchMeetings())
-                .catch(err => console.error("Failed to seed demo:", err));
+                .catch(err => log.error("Failed to seed demo:", err));
         } else {
             fetchMeetings();
         }
@@ -166,7 +161,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
 
         // Listen for background updates (e.g. after meeting processing finishes)
         const removeMeetingsListener = window.electronAPI.onMeetingsUpdated(() => {
-            console.log("Received meetings-updated event");
+            log.info("Received meetings-updated event");
             fetchMeetings();
         });
 
@@ -175,7 +170,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
 
         // Listen for screenshots
         const removeScreenshotListener = window.electronAPI.onScreenshotTaken((data) => {
-            console.log('[Launcher] Screenshot captured:', data.path);
+            log.info('Screenshot captured:', data.path);
             setNotificationConfig({
                 title: 'Image Attached',
                 sub: 'Ready for Global Intelligence'
@@ -199,28 +194,19 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
         return diff > -5 * 60000 && diff < 60 * 60000; // -5 min to +60 min
     });
 
-    const handlePrepare = (event: any) => {
+    const handlePrepare = (event: CalendarEventSummary) => {
         setPreparedEvent(event);
         setIsPrepared(true);
     };
 
-    const handleStartPreparedMeeting = async () => {
+    const handleStartPreparedMeeting = () => {
         if (!preparedEvent) return;
         analytics.trackCommandExecuted('start_prepared_meeting');
-        try {
-            const inputDeviceId = localStorage.getItem('preferredInputDeviceId');
-            const outputDeviceId = localStorage.getItem('preferredOutputDeviceId');
-
-            await window.electronAPI.invoke('start-meeting', {
-                title: preparedEvent.title,
-                calendarEventId: preparedEvent.id,
-                source: 'calendar',
-                audio: { inputDeviceId, outputDeviceId }
-            });
-            setIsPrepared(false);
-        } catch (e) {
-            console.error("Failed to start prepared meeting", e);
-        }
+        onStartMeeting({
+            title: preparedEvent.title,
+            calendarEventId: preparedEvent.id,
+            source: 'calendar',
+        });
     };
 
     if (!window.electronAPI) {
@@ -243,7 +229,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                 const ctx = JSON.parse(m.context_json);
                 isMeeting = !!ctx.isMeetingMode;
             }
-        } catch (e) {}
+        } catch {}
         return activeTab === 'meetings' ? isMeeting : !isMeeting;
     });
 
@@ -285,26 +271,26 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
 
     const handleOpenMeeting = async (meeting: Meeting) => {
         setForwardMeeting(null); // Clear forward history on new navigation
-        console.log("[Launcher] Opening meeting:", meeting.id);
+        log.info("Opening meeting:", meeting.id);
         analytics.trackCommandExecuted('open_meeting_details');
 
         // Fetch full meeting details including transcript and usage
         if (window.electronAPI && window.electronAPI.getMeetingDetails) {
             try {
-                console.log("[Launcher] Fetching full meeting details...");
+                log.info("Fetching full meeting details...");
                 const fullMeeting = await window.electronAPI.getMeetingDetails(meeting.id);
-                console.log("[Launcher] Got meeting details:", fullMeeting);
-                console.log("[Launcher] Transcript count:", fullMeeting?.transcript?.length);
-                console.log("[Launcher] Usage count:", fullMeeting?.usage?.length);
+                log.info("Got meeting details:", fullMeeting);
+                log.info("Transcript count:", fullMeeting?.transcript?.length);
+                log.info("Usage count:", fullMeeting?.usage?.length);
                 if (fullMeeting) {
                     setSelectedMeeting(fullMeeting);
                     return;
                 }
             } catch (err) {
-                console.error("[Launcher] Failed to fetch meeting details:", err);
+                log.error("Failed to fetch meeting details:", err);
             }
         } else {
-            console.warn("[Launcher] getMeetingDetails not available on electronAPI");
+            log.warn("getMeetingDetails not available on electronAPI");
         }
         // Fallback to list-view data if fetch fails
         setSelectedMeeting(meeting);
@@ -592,7 +578,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                                             Prepare
                                                         </button>
                                                         <button
-                                                            onClick={onStartMeeting}
+                                                            onClick={() => onStartMeeting()}
                                                             className="px-4 py-2 rounded-lg text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-bg-item-surface transition-all"
                                                         >
                                                             Start now
@@ -614,15 +600,15 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                         {/* Premium Tab Switcher */}
                                         <div className="relative flex items-center justify-center border-b border-white/5 pb-1">
                                             <div className="flex items-center gap-1">
-                                                {[
+                                                {([
                                                     { id: 'all', label: 'All Sessions', icon: LayoutGrid },
                                                     { id: 'meetings', label: 'Meetings', icon: Users },
                                                     { id: 'interviews', label: 'Interviews', icon: User }
-                                                ].map((tab) => (
+                                                ] as const).map((tab) => (
                                                     <button
                                                         key={tab.id}
                                                         onClick={() => {
-                                                            setActiveTab(tab.id as any);
+                                                            setActiveTab(tab.id);
                                                             analytics.trackCommandExecuted(`switch_tab_${tab.id}`);
                                                         }}
                                                         className={`
@@ -675,7 +661,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                                                  const ctx = JSON.parse(m.context_json);
                                                                  isMeeting = !!ctx.isMeetingMode;
                                                              }
-                                                         } catch (e) {}
+                                                         } catch {}
 
                                                          return (
                                                              <motion.div
@@ -755,20 +741,21 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onR
                                                                                      onClick={async () => {
                                                                                          setActiveMenuId(null);
                                                                                          analytics.trackPdfExported();
+                                                                                         const { generateMeetingPDF } = await import('../utils/pdfGenerator');
                                                                                          if (window.electronAPI && window.electronAPI.getMeetingDetails) {
                                                                                              try {
                                                                                                  const fullMeeting = await window.electronAPI.getMeetingDetails(m.id);
                                                                                                  if (fullMeeting) {
-                                                                                                     generateMeetingPDF(fullMeeting);
+                                                                                                     await generateMeetingPDF(fullMeeting);
                                                                                                  } else {
-                                                                                                     generateMeetingPDF(m);
+                                                                                                     await generateMeetingPDF(m);
                                                                                                  }
                                                                                              } catch (e) {
-                                                                                                 console.error("Failed to fetch details for PDF", e);
-                                                                                                 generateMeetingPDF(m);
+                                                                                                 log.error("Failed to fetch details for PDF", e);
+                                                                                                 await generateMeetingPDF(m);
                                                                                              }
                                                                                          } else {
-                                                                                             generateMeetingPDF(m);
+                                                                                             await generateMeetingPDF(m);
                                                                                          }
                                                                                      }}
                                                                                  >

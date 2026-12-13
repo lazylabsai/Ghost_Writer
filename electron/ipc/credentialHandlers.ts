@@ -4,6 +4,16 @@
 import { ipcMain, dialog } from "electron";
 import type { AppState } from "../main";
 import { getFullPrivacyStatus } from "../utils/fullPrivacyMode";
+import type { CustomProvider, CredentialsManager } from "../services/CredentialsManager";
+import type { LLMHelper } from "../LLMHelper";
+import type { PromptSettingsPatch } from "../../shared/ipcTypes";
+import { getErrorMessage } from "../../shared/errorUtils";
+import { logger } from '../utils/logger';
+const log = logger.createChild('credentialHandlers');
+
+function resolveLocalSttProviderForFullPrivacy(_previousSttProvider: string): "local-native" {
+  return "local-native";
+}
 
 let credentialHandlersInitialized = false;
 
@@ -16,13 +26,15 @@ let credentialHandlersInitialized = false;
 function makeApiKeySetter(
   appState: AppState,
   channel: string,
-  credSetter: (creds: any, key: string) => void,
-  llmSetter: (llm: any, key: string) => void
+  credSetter: (creds: CredentialsManager, key: string) => void,
+  llmSetter: (llm: LLMHelper, key: string) => void
 ) {
   ipcMain.handle(channel, async (_, apiKey: string) => {
     try {
-      const { CredentialsManager } = require('../services/CredentialsManager');
-      credSetter(CredentialsManager.getInstance(), apiKey);
+      const { CredentialsManager: CredentialsManagerClass } = require('../services/CredentialsManager') as {
+        CredentialsManager: { getInstance: () => CredentialsManager };
+      };
+      credSetter(CredentialsManagerClass.getInstance(), apiKey);
 
       const llmHelper = appState.processingHelper.getLLMHelper();
       llmSetter(llmHelper, apiKey);
@@ -32,9 +44,9 @@ function makeApiKeySetter(
       appState.getIntelligenceManager().initializeLLMs();
 
       return { success: true };
-    } catch (error: any) {
-      console.error(`Error saving API key [\${channel}]:`, error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error(`Error saving API key [\${channel}]:`, error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 }
@@ -61,7 +73,7 @@ function mapCurrentModelToSelectionId(appState: AppState): string | undefined {
   }
 
   if (provider === 'custom') {
-    const customProvider = creds.getCustomProviders().find((entry: any) => entry.name === model || entry.id === model);
+    const customProvider = creds.getCustomProviders().find((entry: CustomProvider) => entry.name === model || entry.id === model);
     return customProvider?.id;
   }
 
@@ -79,7 +91,7 @@ function mapCurrentModelToSelectionId(appState: AppState): string | undefined {
     case 'deepseek':
       return 'deepseek';
     case 'openrouter':
-      return 'openrouter';
+      return model;
     default:
       return undefined;
   }
@@ -116,7 +128,7 @@ export function registerCredentialHandlers(appState: AppState): void {
         model: llmHelper.getCurrentModel(),
         isOllama: llmHelper.isUsingOllama()
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw error;
     }
   });
@@ -125,26 +137,51 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
       return await llmHelper.getOllamaModels();
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw error;
+    }
+  });
+
+  ipcMain.handle("get-ollama-model-catalog", async () => {
+    try {
+      const llmHelper = appState.processingHelper.getLLMHelper();
+      return await llmHelper.getOllamaModelCatalog();
+    } catch (error: unknown) {
+      log.error("Error getting Ollama model catalog:", error);
+      return [];
+    }
+  });
+
+  ipcMain.handle("get-available-openrouter-models", async () => {
+    try {
+      const llmHelper = appState.processingHelper.getLLMHelper();
+      return await llmHelper.getOpenRouterModels();
+    } catch (error: unknown) {
+      log.error("Error getting OpenRouter models:", error);
+      return [];
     }
   });
 
   ipcMain.handle("switch-to-ollama", async (_, model?: string, url?: string) => {
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
+      const { CredentialsManager } = require('../services/CredentialsManager');
+      if (model && CredentialsManager.getInstance().getAirGapMode() && await llmHelper.isOllamaCloudModel(model)) {
+        return { success: false, error: "Full Privacy Mode blocks Ollama Cloud models. Choose a model marked Local or disable Full Privacy Mode." };
+      }
+
       await llmHelper.switchToOllama(model, url);
       appState.getIntelligenceManager().initializeLLMs();
+      appState.prewarmMeetingPipeline();
 
-      const { CredentialsManager } = require('../services/CredentialsManager');
       const resolvedModel = llmHelper.getCurrentModel();
       if (resolvedModel) {
         CredentialsManager.getInstance().setOllamaModel(resolvedModel);
       }
 
       return { success: true };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -153,8 +190,8 @@ export function registerCredentialHandlers(appState: AppState): void {
       const llmHelper = appState.processingHelper.getLLMHelper();
       const success = await llmHelper.forceRestartOllama();
       return { success };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -174,8 +211,8 @@ export function registerCredentialHandlers(appState: AppState): void {
       }
 
       return { success: true };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -212,20 +249,20 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       return CredentialsManager.getInstance().getCustomProviders();
-    } catch (error: any) {
-      console.error("Error getting custom providers:", error);
+    } catch (error: unknown) {
+      log.error("Error getting custom providers:", error);
       return [];
     }
   });
 
-  ipcMain.handle("save-custom-provider", async (_, provider: any) => {
+  ipcMain.handle("save-custom-provider", async (_, provider: CustomProvider) => {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().saveCustomProvider(provider);
       return { success: true };
-    } catch (error: any) {
-      console.error("Error saving custom provider:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error saving custom provider:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -234,9 +271,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().deleteCustomProvider(id);
       return { success: true };
-    } catch (error: any) {
-      console.error("Error deleting custom provider:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error deleting custom provider:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -247,7 +284,7 @@ export function registerCredentialHandlers(appState: AppState): void {
         return { success: false, error: "Full Privacy Mode is enabled. Disable it before switching to a custom provider." };
       }
 
-      const provider = CredentialsManager.getInstance().getCustomProviders().find((p: any) => p.id === providerId);
+      const provider = CredentialsManager.getInstance().getCustomProviders().find((p: CustomProvider) => p.id === providerId);
 
       if (!provider) {
         throw new Error("Provider not found");
@@ -259,9 +296,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       appState.getIntelligenceManager().initializeLLMs();
 
       return { success: true };
-    } catch (error: any) {
-      console.error("Error switching to custom provider:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error switching to custom provider:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -272,7 +309,8 @@ export function registerCredentialHandlers(appState: AppState): void {
   ipcMain.handle("get-stored-credentials", async () => {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
-      const creds = CredentialsManager.getInstance().getAllCredentials();
+      const manager = CredentialsManager.getInstance();
+      const creds = manager.getAllCredentials();
 
       return {
         hasGeminiKey: !!creds.geminiApiKey,
@@ -283,29 +321,29 @@ export function registerCredentialHandlers(appState: AppState): void {
         hasDeepseekKey: !!creds.deepseekApiKey,
         hasOpenrouterKey: !!creds.openrouterApiKey,
         googleServiceAccountPath: creds.googleServiceAccountPath || null,
-        sttProvider: creds.sttProvider || 'google',
-        groqSttModel: creds.groqSttModel || 'whisper-large-v3-turbo',
-        hasSttGroqKey: !!creds.groqSttApiKey,
-        hasSttOpenaiKey: !!creds.openAiSttApiKey,
-        hasDeepgramKey: !!creds.deepgramApiKey,
-        hasElevenLabsKey: !!creds.elevenLabsApiKey,
-        hasAzureKey: !!creds.azureApiKey,
-        azureRegion: creds.azureRegion || 'eastus',
-        hasIbmWatsonKey: !!creds.ibmWatsonApiKey,
-        ibmWatsonRegion: creds.ibmWatsonRegion || 'us-south',
+        sttProvider: manager.getSttProvider(),
+        groqSttModel: manager.getGroqSttModel(),
+        hasSttGroqKey: !!manager.getGroqSttApiKey(),
+        hasSttOpenaiKey: !!manager.getOpenAiSttApiKey(),
+        hasDeepgramKey: !!manager.getDeepgramApiKey(),
+        hasElevenLabsKey: !!manager.getElevenLabsApiKey(),
+        hasAzureKey: !!manager.getAzureApiKey(),
+        azureRegion: manager.getAzureRegion(),
+        hasIbmWatsonKey: !!manager.getIbmWatsonApiKey(),
+        ibmWatsonRegion: manager.getIbmWatsonRegion(),
         hasResume: !!creds.resumePath,
         hasJobDescription: !!creds.jobDescriptionText,
         airGapMode: !!creds.airGapMode,
         telemetryEnabled: creds.telemetryEnabled ?? false,
       };
-    } catch (error: any) {
-      return { 
-        hasGeminiKey: false, hasGroqKey: false, hasOpenaiKey: false, hasClaudeKey: false, 
+    } catch {
+      return {
+        hasGeminiKey: false, hasGroqKey: false, hasOpenaiKey: false, hasClaudeKey: false,
         hasNvidiaKey: false, hasDeepseekKey: false, hasOpenrouterKey: false,
-        googleServiceAccountPath: null, sttProvider: 'google', groqSttModel: 'whisper-large-v3-turbo', 
-        hasSttGroqKey: false, hasSttOpenaiKey: false, hasDeepgramKey: false, hasElevenLabsKey: false, 
-        hasAzureKey: false, azureRegion: 'eastus', hasIbmWatsonKey: false, ibmWatsonRegion: 'us-south', 
-        hasResume: false, hasJobDescription: false, airGapMode: false, telemetryEnabled: false 
+        googleServiceAccountPath: null, sttProvider: 'deepgram', groqSttModel: 'whisper-large-v3-turbo',
+        hasSttGroqKey: false, hasSttOpenaiKey: false, hasDeepgramKey: false, hasElevenLabsKey: false,
+        hasAzureKey: false, azureRegion: 'eastus', hasIbmWatsonKey: false, ibmWatsonRegion: 'us-south',
+        hasResume: false, hasJobDescription: false, airGapMode: false, telemetryEnabled: false
       };
     }
   });
@@ -329,8 +367,8 @@ export function registerCredentialHandlers(appState: AppState): void {
 
       im.setModel(model);
       return { success: true };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -339,27 +377,36 @@ export function registerCredentialHandlers(appState: AppState): void {
       const llmHelper = appState.processingHelper.getLLMHelper();
       const { CredentialsManager } = require('../services/CredentialsManager');
       const creds = CredentialsManager.getInstance();
-      const isLocalOllama = modelId.startsWith('ollama-');
+      const isOllama = modelId.startsWith('ollama-');
+      const ollamaModelName = isOllama ? modelId.replace('ollama-', '') : '';
+      const isOllamaCloud = isOllama && await llmHelper.isOllamaCloudModel(ollamaModelName);
+      const isLocalOllama = isOllama && !isOllamaCloud;
 
       if (creds.getAirGapMode() && !isLocalOllama) {
-        return { success: false, error: "Full Privacy Mode is enabled. Choose a local Ollama model or disable Full Privacy Mode first." };
+        return {
+          success: false,
+          error: isOllamaCloud
+            ? "Full Privacy Mode blocks Ollama Cloud models. Choose a model marked Local or disable Full Privacy Mode."
+            : "Full Privacy Mode is enabled. Choose a local Ollama model or disable Full Privacy Mode first."
+        };
       }
 
       // Persist model selection to disk
       creds.setModelPreference(modelId);
-      if (isLocalOllama) {
-        creds.setOllamaModel(modelId.replace('ollama-', ''));
+      if (isOllama) {
+        creds.setOllamaModel(ollamaModelName);
       }
 
       const customProviders = creds.getCustomProviders();
       llmHelper.setModel(modelId, customProviders);
       appState.getIntelligenceManager().initializeLLMs();
+      appState.prewarmMeetingPipeline();
       broadcastToWindows('model-selected', { modelId });
-      console.log(`[CredentialHandlers] Active model updated to: \${modelId}`);
+      log.info(`Active model updated to: \${modelId}`);
       return { success: true };
-    } catch (error: any) {
-      console.error("Error setting model:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error setting model:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -370,9 +417,10 @@ export function registerCredentialHandlers(appState: AppState): void {
         return await llmHelper.testSpecificConnection(provider, apiKey);
       }
       return await llmHelper.testConnection();
-    } catch (error: any) {
-      const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error.message || 'Connection failed';
-      console.error("LLM connection test failed:", msg);
+    } catch (error: unknown) {
+      const axiosResp = (error as { response?: { data?: { error?: { message?: string }; message?: string } } })?.response;
+      const msg = axiosResp?.data?.error?.message || axiosResp?.data?.message || getErrorMessage(error, 'Connection failed');
+      log.error("LLM connection test failed:", msg);
       return { success: false, error: msg };
     }
   });
@@ -380,7 +428,7 @@ export function registerCredentialHandlers(appState: AppState): void {
   // Service Account Selection
   ipcMain.handle("select-service-account", async () => {
     try {
-      const result: any = await dialog.showOpenDialog({
+      const result = await dialog.showOpenDialog({
         properties: ['openFile'],
         filters: [{ name: 'JSON', extensions: ['json'] }]
       });
@@ -397,9 +445,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       CredentialsManager.getInstance().setGoogleServiceAccountPath(filePath);
 
       return { success: true, path: filePath };
-    } catch (error: any) {
-      console.error("Error selecting service account:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error selecting service account:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -411,20 +459,20 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       return CredentialsManager.getInstance().getPromptSettings();
-    } catch (error: any) {
-      console.error("Error getting prompt settings:", error);
+    } catch (error: unknown) {
+      log.error("Error getting prompt settings:", error);
       return {};
     }
   });
 
-  ipcMain.handle("update-prompt-settings", async (_, mode: string, patch: any) => {
+  ipcMain.handle("update-prompt-settings", async (_, mode: string, patch: PromptSettingsPatch) => {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().updatePromptSetting(mode, patch);
       return { success: true };
-    } catch (error: any) {
-      console.error(`Error updating prompt settings for \${mode}:`, error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error(`Error updating prompt settings for \${mode}:`, error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -433,16 +481,16 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().updateGlobalInstructions(sessionMode, instructions);
       return { success: true };
-    } catch (error: any) {
-      console.error(`Error updating global instructions for \${sessionMode}:`, error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error(`Error updating global instructions for \${sessionMode}:`, error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
   ipcMain.handle("get-default-global-instructions", async () => {
     const { DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS, DEFAULT_GLOBAL_MEETING_INSTRUCTIONS } = require('../llm/promptRegistry');
-    return { 
-      globalInterviewInstructions: DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS, 
-      globalMeetingInstructions: DEFAULT_GLOBAL_MEETING_INSTRUCTIONS 
+    return {
+      globalInterviewInstructions: DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS,
+      globalMeetingInstructions: DEFAULT_GLOBAL_MEETING_INSTRUCTIONS
     };
   });
 
@@ -451,12 +499,12 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       const { DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS, DEFAULT_GLOBAL_MEETING_INSTRUCTIONS } = require('../llm/promptRegistry');
       const creds = CredentialsManager.getInstance().getAllCredentials();
-      return { 
-        globalInterviewInstructions: creds.globalInterviewInstructions ?? DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS, 
-        globalMeetingInstructions: creds.globalMeetingInstructions ?? DEFAULT_GLOBAL_MEETING_INSTRUCTIONS 
+      return {
+        globalInterviewInstructions: creds.globalInterviewInstructions ?? DEFAULT_GLOBAL_INTERVIEW_INSTRUCTIONS,
+        globalMeetingInstructions: creds.globalMeetingInstructions ?? DEFAULT_GLOBAL_MEETING_INSTRUCTIONS
       };
-    } catch (error: any) {
-      console.error("Error getting global instructions:", error);
+    } catch (error: unknown) {
+      log.error("Error getting global instructions:", error);
       return { globalInterviewInstructions: '', globalMeetingInstructions: '' };
     }
   });
@@ -465,8 +513,8 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { getDefaultPromptTemplates } = require('../llm/promptRegistry');
       return getDefaultPromptTemplates();
-    } catch (error: any) {
-      console.error("Error getting default prompt templates:", error);
+    } catch (error: unknown) {
+      log.error("Error getting default prompt templates:", error);
       return {};
     }
   });
@@ -479,8 +527,8 @@ export function registerCredentialHandlers(appState: AppState): void {
         interviewPrompt: cm.getPromptSettings().whatToAnswer.fullOverride || null,
         meetingPrompt: cm.getPromptSettings().answer.fullOverride || null
       };
-    } catch (error: any) {
-      console.error("Error getting custom prompts:", error);
+    } catch (error: unknown) {
+      log.error("Error getting custom prompts:", error);
       return { interviewPrompt: null, meetingPrompt: null };
     }
   });
@@ -495,9 +543,9 @@ export function registerCredentialHandlers(appState: AppState): void {
         cm.updatePromptSetting('answer', { fullOverride: prompt });
       }
       return { success: true };
-    } catch (error: any) {
-      console.error(`Error setting custom \${type} prompt:`, error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error(`Error setting custom \${type} prompt:`, error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -509,8 +557,8 @@ export function registerCredentialHandlers(appState: AppState): void {
         interviewPrompt: templates.whatToAnswer.prompt,
         meetingPrompt: templates.answer.prompt
       };
-    } catch (error: any) {
-      console.error("Error getting default prompts:", error);
+    } catch (error: unknown) {
+      log.error("Error getting default prompts:", error);
       return { interviewPrompt: "", meetingPrompt: "" };
     }
   });
@@ -524,8 +572,8 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       const enabled = CredentialsManager.getInstance().getTelemetryEnabled();
       return { enabled };
-    } catch (error: any) {
-      console.error("Error getting telemetry settings:", error);
+    } catch (error: unknown) {
+      log.error("Error getting telemetry settings:", error);
       return { enabled: false };
     }
   });
@@ -545,9 +593,9 @@ export function registerCredentialHandlers(appState: AppState): void {
 
       broadcastToWindows('telemetry-settings-changed', { enabled });
       return { success: true };
-    } catch (error: any) {
-      console.error("Error setting telemetry:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error setting telemetry:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -555,8 +603,8 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       return CredentialsManager.getInstance().getIsMeetingMode();
-    } catch (error: any) {
-      console.error("Error getting meeting mode:", error);
+    } catch (error: unknown) {
+      log.error("Error getting meeting mode:", error);
       return false;
     }
   });
@@ -566,9 +614,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       const { CredentialsManager } = require('../services/CredentialsManager');
       CredentialsManager.getInstance().setIsMeetingMode(isMeeting);
       return { success: true };
-    } catch (error: any) {
-      console.error("Error setting meeting mode:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error setting meeting mode:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -580,8 +628,8 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('../services/CredentialsManager');
       return CredentialsManager.getInstance().getAirGapMode();
-    } catch (error: any) {
-      console.error("Error getting air gap mode:", error);
+    } catch (error: unknown) {
+      log.error("Error getting air gap mode:", error);
       return false;
     }
   });
@@ -589,17 +637,21 @@ export function registerCredentialHandlers(appState: AppState): void {
   ipcMain.handle("get-full-privacy-status", async () => {
     try {
       return await getFullPrivacyStatus();
-    } catch (error: any) {
-      console.error("Error getting full privacy status:", error);
+    } catch (error: unknown) {
+      log.error("Error getting full privacy status:", error);
       return {
         enabled: false,
-        localWhisperReady: false,
-        localWhisperModelReady: false,
+        activeSttProvider: "local-native",
+        localNativeReady: false,
+        localNativeModelReady: false,
+        localSttReady: false,
+        localSttModelReady: false,
+        localSttDownloading: false,
         ollamaReachable: false,
         localTextModelReady: false,
         localVisionModelReady: false,
         activeOllamaModel: "",
-        errors: ["missing_whisper_runtime", "missing_whisper_model", "ollama_unreachable"]
+        errors: ["missing_local_stt_runtime", "missing_local_stt_model", "ollama_unreachable"]
       };
     }
   });
@@ -617,17 +669,23 @@ export function registerCredentialHandlers(appState: AppState): void {
 
       if (enabled) {
         const previousSttProvider = creds.getSttProvider();
-        if (previousSttProvider !== 'local-whisper') {
+        if (previousSttProvider !== 'local-native') {
           creds.setFullPrivacyPreviousSttProvider(previousSttProvider);
         }
 
         const previousModelId = mapCurrentModelToSelectionId(appState);
-        if (previousModelId && !previousModelId.startsWith('ollama-')) {
-          creds.setFullPrivacyPreviousModel(previousModelId);
+        if (previousModelId) {
+          const previousOllamaName = previousModelId.startsWith('ollama-')
+            ? previousModelId.replace('ollama-', '')
+            : '';
+          const previousWasCloud = !previousOllamaName || await llmHelper.isOllamaCloudModel(previousOllamaName);
+          if (previousWasCloud) {
+            creds.setFullPrivacyPreviousModel(previousModelId);
+          }
         }
 
         creds.setAirGapMode(true);
-        creds.setSttProvider('local-whisper');
+        creds.setSttProvider(resolveLocalSttProviderForFullPrivacy(previousSttProvider));
         llmHelper.setAirGapMode(true);
 
         const privacyStatus = await getFullPrivacyStatus();
@@ -664,9 +722,9 @@ export function registerCredentialHandlers(appState: AppState): void {
       await appState.reconfigureSttProvider();
 
       return { success: true, status: await getFullPrivacyStatus() };
-    } catch (error: any) {
-      console.error("Error setting air gap mode:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error setting air gap mode:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -674,20 +732,23 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require("../services/CredentialsManager");
       return CredentialsManager.getInstance().getRemoteDisplayPin();
-    } catch (error: any) {
-      console.error("Error getting remote display pin:", error);
+    } catch (error: unknown) {
+      log.error("Error getting remote display pin:", error);
       return "0000";
     }
   });
 
   ipcMain.handle("set-remote-display-pin", async (_, pin: string) => {
     try {
+      if (!/^\d{6}$/.test(pin)) {
+        return { success: false, error: 'Remote display PIN must be exactly 6 digits.' };
+      }
       const { CredentialsManager } = require("../services/CredentialsManager");
       CredentialsManager.getInstance().setRemoteDisplayPin(pin);
       return { success: true };
-    } catch (error: any) {
-      console.error("Error setting remote display pin:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error setting remote display pin:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -695,20 +756,43 @@ export function registerCredentialHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require("../services/CredentialsManager");
       return CredentialsManager.getInstance().getRemoteDisplayPort();
-    } catch (error: any) {
-      console.error("Error getting remote display port:", error);
+    } catch (error: unknown) {
+      log.error("Error getting remote display port:", error);
       return 4004;
     }
   });
 
   ipcMain.handle("set-remote-display-port", async (_, port: number) => {
     try {
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+        return { success: false, error: 'Remote display port must be between 1024 and 65535.' };
+      }
       const { CredentialsManager } = require("../services/CredentialsManager");
       CredentialsManager.getInstance().setRemoteDisplayPort(port);
       return { success: true };
-    } catch (error: any) {
-      console.error("Error setting remote display port:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error setting remote display port:", error);
+      return { success: false, error: getErrorMessage(error) };
+    }
+  });
+
+  ipcMain.handle("get-remote-display-enabled", async () => {
+    const { CredentialsManager } = require("../services/CredentialsManager");
+    return CredentialsManager.getInstance().getRemoteDisplayEnabled();
+  });
+
+  ipcMain.handle("set-remote-display-enabled", async (_, enabled: boolean) => {
+    try {
+      const { CredentialsManager } = require("../services/CredentialsManager");
+      CredentialsManager.getInstance().setRemoteDisplayEnabled(Boolean(enabled));
+      if (enabled) {
+        appState.remoteServer.start();
+      } else {
+        appState.remoteServer.stop();
+      }
+      return { success: true, enabled: Boolean(enabled) };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 

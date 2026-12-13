@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ghost Writer | Desktop Beta</title>
+    <title>Ghost Writer | Free Local-First Meeting &amp; Interview Copilot</title>
     <meta
         name="description"
-        content="Ghost Writer is a desktop beta for interview and meeting assistance on Windows x64 and macOS arm64."
+        content="Ghost Writer is a free, local-first Windows x64 desktop assistant for live meetings and interviews with one-click install and automatic updates."
     >
     <meta name="theme-color" content="#000000">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -19,14 +19,20 @@
     <div class="ambient-glow" style="bottom: -20%; left: 25%;"></div>
 
     <nav class="fixed w-full z-50 glass-nav transition-all duration-300 px-6 py-4">
-        <div class="max-w-6xl mx-auto flex justify-between items-center">
-            <a href="#" class="text-2xl font-bold tracking-tighter">Ghost Writer</a>
+        <div class="max-w-6xl mx-auto flex justify-between items-center gap-3">
+            <a href="#" class="text-xl sm:text-2xl font-bold tracking-tighter shrink-0">Ghost Writer</a>
             <div class="hidden md:flex gap-8 items-center text-sm font-medium text-gray-400">
                 <a href="#setup" class="hover:text-brand-white transition-colors">Setup</a>
                 <a href="#guide" class="hover:text-brand-white transition-colors">Guide</a>
                 <a href="#features" class="hover:text-brand-white transition-colors">Features</a>
                 <a href="#faq" class="hover:text-brand-white transition-colors">FAQ</a>
             </div>
+            <a
+                href="https://github.com/lazylabsai/Ghost_Writer/releases/latest/download/Ghost.Writer.Setup.exe"
+                class="md:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-white text-brand-black text-xs font-bold shrink-0"
+            >
+                Download .exe
+            </a>
         </div>
     </nav>
 
@@ -35,7 +41,7 @@
             <div class="max-w-4xl mx-auto text-center">
                 <div class="inline-flex items-center gap-2 mb-8 px-4 py-1.5 rounded-full border border-gray-800 bg-brand-darkGray/80 backdrop-blur-sm text-sm text-gray-300">
                     <span class="w-2 h-2 rounded-full bg-brand-blue animate-pulse-fast"></span>
-                    Public beta v1.0.0 — Now with Stealth Remote Sync
+                    Free &amp; local-first for Windows x64 &mdash; automatic updates
                 </div>
 
                 <h1 class="text-5xl md:text-7xl font-bold tracking-tight mb-8 leading-[1.1]">
@@ -44,15 +50,22 @@
                 </h1>
 
                 <p class="text-lg md:text-xl text-gray-400 mb-12 max-w-3xl mx-auto leading-relaxed font-light">
-                    Ghost Writer is a desktop beta for high-stakes interviews. Get character-by-character AI answers streamed directly to your phone while keeping your PC completely clean.
+                    Run offline speech-to-text and local Ollama AI on your PC, or bring your own cloud API keys. Audio and transcripts stay on your machine unless you choose a cloud provider.
                 </p>
 
-                <div class="flex flex-col sm:flex-row gap-4 justify-center mb-16">
+                <div class="flex flex-col sm:flex-row gap-4 justify-center mb-5">
                     <a
-                        href="#setup"
+                        href="https://github.com/lazylabsai/Ghost_Writer/releases/latest/download/Ghost.Writer.Setup.exe"
                         class="group relative px-8 py-4 bg-brand-white text-brand-black font-semibold rounded-xl overflow-hidden transition-all active:scale-95 flex items-center justify-center gap-3 hover:shadow-[0_0_30px_rgba(255,255,255,0.2)]"
                     >
-                        Get Started
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                        Download for Windows (.exe)
+                    </a>
+                    <a
+                        href="#setup"
+                        class="group relative px-8 py-4 glass-card text-brand-white font-semibold rounded-xl overflow-hidden transition-all active:scale-95 flex items-center justify-center gap-3 hover:bg-white/10"
+                    >
+                        PowerShell Install
                     </a>
                     <a
                         href="#demo"
@@ -61,6 +74,10 @@
                         Watch Demo
                     </a>
                 </div>
+                <p class="text-xs text-gray-500 mb-14">
+                    Windows 10/11 (x64) &middot; Auto-updates included &middot; Free account sign-in &middot;
+                    <a href="https://github.com/lazylabsai/Ghost_Writer/releases" target="_blank" rel="noopener noreferrer" class="text-brand-blue hover:underline">All Releases</a>
+                </p>
             </div>
         </section>
 
@@ -69,33 +86,31 @@
             <div class="max-w-6xl mx-auto">
                 <div class="text-center mb-16">
                     <h2 class="text-4xl font-bold mb-4">See it in action</h2>
-                    <p class="text-gray-400 text-lg">Experience the power of real-time stealth intelligence.</p>
+                    <p class="text-gray-400 text-lg">Real-time transcription with explicit privacy and accuracy limits.</p>
                 </div>
                 
                 <div class="glass-card max-w-5xl mx-auto border-2 border-white/5 overflow-hidden shadow-2xl">
                     <img src="images/mockup.png" alt="Ghost Writer Demo Mockup" class="w-full h-auto object-cover opacity-90 hover:opacity-100 transition-opacity duration-700">
                     <div class="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent p-12 flex flex-col justify-end">
-                        <h3 class="text-2xl font-bold text-white mb-2">The Stealth Advantage</h3>
+                        <h3 class="text-2xl font-bold text-white mb-2">Optional local remote display</h3>
                         <p class="text-gray-300 text-sm max-w-xl">
-                            Ghost Writer handles complex technical conversation analysis while streaming character-by-character intelligence directly to your mobile device. Zero footprint, total confidence.
+                            Stream live notes and drafted answers to a paired browser on your local network with an expiring 6-digit PIN, or keep everything right inside the desktop window.
                         </p>
                     </div>
                 </div>
             </div>
         </section>
 
-        <!-- NEW STEALTH MODE SECTION -->
-        <section id="stealth-mode" class="py-24 px-4 relative overflow-hidden">
+        <!-- PRIVACY SECTION -->
+        <section id="privacy-mode" class="py-24 px-4 relative overflow-hidden">
             <div class="max-w-5xl mx-auto">
                 <div class="grid md:grid-cols-2 gap-16 items-center">
                     <div>
                         <h2 class="text-4xl md:text-6xl font-bold mb-8 tracking-tighter">
-                            Designed for 
-                            <span class="text-brand-blue">Total Stealth.</span>
+                            <span class="text-brand-blue">Private by default.</span>
                         </h2>
                         <p class="text-gray-400 text-lg mb-8 leading-relaxed font-light">
-                            Traditional overlays can be detected. Ghost Writer bypasses this by streaming live intelligence to a 
-                            <span class="text-white font-medium">secure mobile viewer</span> on your side-device.
+                            Free account sign-in activates your workspace. Audio and transcripts stay on your PC unless you configure a cloud provider, and telemetry is OFF by default. Remote companion viewing stays disabled until you turn it on.
                         </p>
                         <ul class="space-y-4 text-sm text-gray-400">
                             <li class="flex items-center gap-3">
@@ -119,7 +134,7 @@
                                     <svg class="w-8 h-8 text-brand-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
                                 </div>
                                 <h4 class="text-white text-xl font-bold mb-2">Locked Session</h4>
-                                <p class="text-gray-500 text-xs">Enter 4-digit PIN to view answers</p>
+                                <p class="text-gray-500 text-xs">Enter 6-digit PIN to view answers</p>
                             </div>
                         </div>
                         <div class="absolute -top-10 -right-10 w-48 h-48 bg-brand-blue/20 blur-[80px] rounded-full"></div>
@@ -139,36 +154,60 @@
                 <div class="grid md:grid-cols-3 gap-8">
                     <div class="relative">
                         <div class="text-[80px] font-bold text-white/5 absolute -top-12 -left-4">01</div>
-                        <h3 class="text-xl font-bold mb-4 text-brand-blue">Install</h3>
-                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Run the one-command installer below to deploy Ghost Writer to your local user directory.</p>
+                        <h3 class="text-xl font-bold mb-4 text-brand-blue">Download &amp; Install</h3>
+                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Download <code class="text-gray-200">Ghost.Writer.Setup.exe</code> directly or run the PowerShell command below. No Node.js, Git, or build tools needed.</p>
                     </div>
                     <div class="relative">
                         <div class="text-[80px] font-bold text-white/5 absolute -top-12 -left-4">02</div>
-                        <h3 class="text-xl font-bold mb-4 text-brand-purple">Configure</h3>
-                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Launch the app, enter your API keys (Gemini, Claude, or local Ollama), and upload your context documents.</p>
+                        <h3 class="text-xl font-bold mb-4 text-brand-purple">Sign In &amp; Configure</h3>
+                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Sign in or create your free account, install offline Local Native STT (or add Gemini/Claude/Ollama keys), and optionally upload context documents.</p>
                     </div>
                     <div class="relative">
                         <div class="text-[80px] font-bold text-white/5 absolute -top-12 -left-4">03</div>
-                        <h3 class="text-xl font-bold mb-4 text-green-400">Sync</h3>
-                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Scan the QR code with your phone to open the Stealth Remote Display. You are now ready for your meeting.</p>
+                        <h3 class="text-xl font-bold mb-4 text-green-400">Launch &amp; Auto-Update</h3>
+                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Use <code class="text-gray-200">Ctrl+B</code> and <code class="text-gray-200">Ctrl+J</code> during calls or enable the optional 6-digit PIN browser viewer. New releases update automatically in-app.</p>
                     </div>
                 </div>
 
                 <div id="install" class="mt-20">
                     <div class="grid md:grid-cols-2 gap-6">
-                        <div class="glass-card p-6">
-                            <p class="text-[10px] text-brand-blue uppercase tracking-[0.3em] mb-3 font-black opacity-80">Windows x64</p>
-                            <div class="bg-black/40 p-3 rounded-lg flex items-center justify-between gap-4 border border-white/5">
-                                <code class="text-[11px] font-mono text-gray-300 overflow-hidden text-ellipsis whitespace-nowrap">powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1 | iex"</code>
-                                <button onclick="copyCmd('win')" id="copyBtnWin" class="shrink-0 bg-brand-blue/10 hover:bg-brand-blue/20 text-brand-blue px-3 py-1 rounded text-[10px] font-black uppercase tracking-widest transition-all">Copy</button>
+                        <div class="glass-card p-6 flex flex-col justify-between gap-4">
+                            <div>
+                                <p class="text-[10px] text-brand-blue uppercase tracking-[0.3em] mb-3 font-black opacity-80">Recommended &middot; Direct Download</p>
+                                <h4 class="text-lg font-semibold text-white mb-2">Windows x64 Installer (.exe)</h4>
+                                <p class="text-xs text-gray-400 leading-relaxed mb-4">
+                                    Always points to the newest GitHub Release with SHA-256 verification and automatic in-app updates. If Windows SmartScreen warns on early unsigned builds, choose <b>More info &rarr; Run anyway</b>.
+                                </p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-3">
+                                <a
+                                    href="https://github.com/lazylabsai/Ghost_Writer/releases/latest/download/Ghost.Writer.Setup.exe"
+                                    class="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-brand-white text-brand-black text-xs font-bold hover:opacity-90 transition-opacity"
+                                >
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                    Download Ghost.Writer.Setup.exe
+                                </a>
+                                <a
+                                    href="https://github.com/lazylabsai/Ghost_Writer/releases"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="text-xs text-gray-400 hover:text-white transition-colors"
+                                >
+                                    Checksums &amp; Release Notes &rarr;
+                                </a>
                             </div>
                         </div>
 
-                        <div class="glass-card p-6">
-                            <p class="text-[10px] text-brand-purple uppercase tracking-[0.3em] mb-3 font-black opacity-80">macOS arm64</p>
-                            <div class="bg-black/40 p-3 rounded-lg flex items-center justify-between gap-4 border border-white/5">
-                                <code class="text-[11px] font-mono text-gray-300 overflow-hidden text-ellipsis whitespace-nowrap">curl -fsSL https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.sh | bash</code>
-                                <button onclick="copyCmd('mac')" id="copyBtnMac" class="shrink-0 bg-brand-purple/10 hover:bg-brand-purple/20 text-brand-purple px-3 py-1 rounded text-[10px] font-black uppercase tracking-widest transition-all">Copy</button>
+                        <div class="glass-card p-6 flex flex-col justify-between gap-4">
+                            <div>
+                                <p class="text-[10px] text-brand-purple uppercase tracking-[0.3em] mb-3 font-black opacity-80">PowerShell One-Liner (Windows x64)</p>
+                                <p class="text-xs text-gray-400 leading-relaxed mb-4">
+                                    Automatically downloads the latest <code class="text-gray-200">Ghost.Writer.Setup.exe</code>, verifies its SHA-256 checksum, and launches setup. Local STT/diarization models remain optional downloads in Settings.
+                                </p>
+                            </div>
+                            <div class="bg-black/40 p-3 rounded-lg flex items-center justify-between gap-3 border border-white/5 min-w-0">
+                                <code class="text-[11px] font-mono text-gray-300 overflow-x-auto whitespace-nowrap min-w-0">powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1 | iex"</code>
+                                <button onclick="copyCmd('win')" id="copyBtnWin" class="shrink-0 bg-brand-blue/10 hover:bg-brand-blue/20 text-brand-blue px-3 py-1 rounded text-[10px] font-black uppercase tracking-widest transition-all">Copy</button>
                             </div>
                         </div>
                     </div>
@@ -188,7 +227,7 @@
                     <div class="glass-card p-6">
                         <h3 class="text-xl font-semibold mb-3">Voice Capture</h3>
                         <p class="text-sm text-gray-400 leading-relaxed">
-                            High-fidelity real-time transcription powered by Whisper. Capture every word without context loss, even in noisy environments.
+                            Real-time cloud or local transcription with visible health, delay, and speaker-confidence indicators. Noisy or overlapping speech can remain unknown.
                         </p>
                     </div>
                     <div class="glass-card p-6">
@@ -198,9 +237,9 @@
                         </p>
                     </div>
                     <div class="glass-card p-6">
-                        <h3 class="text-xl font-semibold mb-3">Stealth Sync</h3>
+                        <h3 class="text-xl font-semibold mb-3">Local Companion</h3>
                         <p class="text-sm text-gray-400 leading-relaxed">
-                            Bridge your intelligence directly to a mobile device with a zero-footprint local sync that keeps your PC screen completely clean.
+                            Optional local-network browser viewer with 6-digit PIN pairing and rate-limited sessions when you want a side-device display.
                         </p>
                     </div>
                 </div>
@@ -227,7 +266,7 @@
                             Live Coding <span class="text-gradient">Copilot.</span>
                         </h2>
                         <p class="text-gray-400 text-lg mb-8 leading-relaxed font-light">
-                            Ace technical interviews effortlessly. Capture any coding environment, and Ghost Writer seamlessly parses your active editor's boilerplate to perfectly match the required structure.
+                            Use an optional screenshot to ground a coding response in the visible editor. Generated code still requires review and testing.
                         </p>
                         <ul class="space-y-4 text-sm text-gray-300">
                             <li class="flex items-center gap-3">
@@ -252,8 +291,8 @@
             <div class="ambient-glow purple" style="top: 20%; right: -10%;"></div>
             <div class="max-w-6xl mx-auto">
                 <div class="text-center mb-16">
-                    <h2 class="text-4xl font-bold mb-4">Command Center & Guide</h2>
-                    <p class="text-gray-400 text-lg">Master the stealth actions that power Ghost Writer.</p>
+                    <h2 class="text-4xl font-bold mb-4">Command Center &amp; Guide</h2>
+                    <p class="text-gray-400 text-lg">Fast keyboard shortcuts built for live calls and coding rounds.</p>
                 </div>
 
                 <div class="grid lg:grid-cols-2 gap-12 items-start">
@@ -268,7 +307,7 @@
                         
                         <div class="space-y-4">
                             <div class="flex items-center justify-between p-4 glass-card bg-white/5 border-white/5">
-                                <span class="text-sm font-medium">Capture Stealth Screenshot</span>
+                                <span class="text-sm font-medium">Capture Screen Context</span>
                                 <div class="flex">
                                     <span class="kbd-key">Ctrl</span><span class="kbd-key">H</span>
                                 </div>
@@ -298,13 +337,13 @@
                                 </div>
                             </div>
                             <div class="flex items-center justify-between p-4 glass-card bg-white/5 border-white/5 border-t border-brand-purple/20">
-                                <span class="text-sm font-medium text-brand-purple">Morph to Disguise Mode (Terminal/Settings)</span>
+                                <span class="text-sm font-medium text-brand-purple">Toggle Window Disguise Mode</span>
                                 <div class="flex">
                                     <span class="kbd-key">Ctrl</span><span class="kbd-key">⇧</span><span class="kbd-key">H</span>
                                 </div>
                             </div>
                             <div class="flex items-center justify-between p-4 glass-card bg-white/5 border-white/5 border-t border-brand-purple/20">
-                                <span class="text-sm font-medium text-brand-purple">Toggle Click-Through Mode (Type behind overlay)</span>
+                                <span class="text-sm font-medium text-brand-purple">Toggle Click-Through Overlay</span>
                                 <div class="flex">
                                     <span class="kbd-key">Ctrl</span><span class="kbd-key">M</span>
                                 </div>
@@ -323,8 +362,8 @@
 
                         <div class="space-y-6">
                             <div class="glass-card p-6 border-white/5">
-                                <h4 class="font-bold text-white mb-2">1. Stealth Initialization</h4>
-                                <p class="text-sm text-gray-400">Launch Ghost Writer and immediately press <span class="text-brand-blue">Ctrl+B</span> to hide the overlay. Use the PWA Sync on your phone to keep your primary screen 100% clean during high-stakes calls.</p>
+                                <h4 class="font-bold text-white mb-2">1. Fast Workspace Control</h4>
+                                <p class="text-sm text-gray-400">Launch Ghost Writer and toggle the overlay anytime with <span class="text-brand-blue">Ctrl+B</span>, or open the optional PIN-paired local browser viewer on a companion device.</p>
                             </div>
                             <div class="glass-card p-6 border-white/5">
                                 <h4 class="font-bold text-white mb-2">2. Context Grounding</h4>
@@ -332,11 +371,11 @@
                             </div>
                             <div class="glass-card p-6 border-white/5">
                                 <h4 class="font-bold text-white mb-2">3. Real-Time Logic Injection</h4>
-                                <p class="text-sm text-gray-400">When a complex question arises, hit <span class="text-brand-blue">Ctrl+J</span>. This triggers our reasoning chain (Gemini 1.5 Flash/Pro) to analyze the latest screenshots and Whisper-transcribed audio simultaneously.</p>
+                                <p class="text-sm text-gray-400">When a clear interviewer question arises, hit <span class="text-brand-blue">Ctrl+J</span>. The configured answer model uses the latest confident question, transcript context, prior answer, grounding documents, and an optional screenshot.</p>
                             </div>
                             <div class="glass-card p-6 border-white/5 border-l-2 border-l-brand-purple">
                                 <h4 class="font-bold text-white mb-2">4. Live Coding Workflow</h4>
-                                <p class="text-sm text-gray-400">Encountering an algorithm test? Just ensure the editor boilerplate is visible on screen. When the AI answers, it will perfectly adopt the environment's required class and function signatures. Click the <span class="text-brand-purple font-semibold">Copy code</span> button inside the code block to safely copy preserving all indentation.</p>
+                                <p class="text-sm text-gray-400">For an algorithm task, keep the relevant signature and constraints visible. The answer model will use that evidence when possible; verify the generated code before relying on it.</p>
                             </div>
                         </div>
                     </div>
@@ -346,12 +385,12 @@
 
         <section id="platforms" class="py-20 px-4 border-t border-white/5">
             <div class="max-w-5xl mx-auto text-center">
-                 <h2 class="text-3xl font-bold mb-8">Available Everywhere.</h2>
-                 <p class="text-gray-400 mb-12 max-w-2xl mx-auto">Native desktop performance for Windows x64 and macOS silicon, with a browser-based remote viewer for any smartphone.</p>
+                 <h2 class="text-3xl font-bold mb-8">Built for Windows x64.</h2>
+                    <p class="text-gray-400 mb-12 max-w-2xl mx-auto">Free public release supporting speakers, headsets, Bluetooth/AirPods, offline local models, and optional cloud BYOK.</p>
                  <div class="flex justify-center gap-12 opacity-50 grayscale hover:grayscale-0 transition-all">
                     <div class="flex items-center gap-2 font-bold">Windows</div>
-                    <div class="flex items-center gap-2 font-bold">macOS</div>
-                    <div class="flex items-center gap-2 font-bold">iOS/Android</div>
+                    <div class="flex items-center gap-2 font-bold">Local diarization</div>
+                    <div class="flex items-center gap-2 font-bold">Browser viewer</div>
                  </div>
             </div>
         </section>
@@ -359,9 +398,9 @@
         <section id="faq" class="py-20 px-4 bg-gradient-to-b from-transparent to-brand-black/50">
             <div class="max-w-4xl mx-auto">
                 <div class="text-center mb-12">
-                    <h2 class="text-4xl font-bold mb-4">What to expect in beta</h2>
+                    <h2 class="text-4xl font-bold mb-4">Frequently Asked Questions</h2>
                     <p class="text-gray-400 text-lg font-light">
-                        v1.0.0 is a security-hardened desktop beta with a focus on stealth and undetected operations.
+                        Free, local-first assistance with transparent audio, privacy, and accuracy boundaries.
                     </p>
                 </div>
 
@@ -373,15 +412,15 @@
                         </p>
                     </div>
                     <div class="glass-card p-6">
-                        <h3 class="text-lg font-semibold mb-2">How does the one-command install work?</h3>
+                        <h3 class="text-lg font-semibold mb-2">How do installation and auto-updates work?</h3>
                         <p class="text-sm text-gray-400 leading-relaxed">
-                            It clones the open-source repository directly to your machine and compiles the native modules. This ensures maximum transparency and avoids Windows/macOS unsigned binary warnings.
+                        Click the Windows installer button (or run the PowerShell command, which downloads and verifies <code class="text-gray-200">Ghost.Writer.Setup.exe</code> via SHA-256). No Node.js, Git, or developer tools are needed, and new releases update automatically inside the app.
                         </p>
                     </div>
                     <div class="glass-card p-6">
                         <h3 class="text-lg font-semibold mb-2">Our Recommendations</h3>
                         <p class="text-sm text-gray-400 leading-relaxed">
-                            For the best stealth experience, we recommend using <b>Gemini 1.5 Flash</b> for lightning-fast character streaming and ensuring your session PIN is updated frequently.
+                        Cloud room mode uses <b>Deepgram diarization</b> by default. Remote display uses a generated six-digit PIN, rate-limited pairing, and expiring session tokens.
                         </p>
                     </div>
                     <div class="glass-card p-6">
@@ -406,10 +445,10 @@
                 <div class="space-y-6">
                     <div class="text-2xl font-bold tracking-tighter text-white">Ghost Writer</div>
                     <p class="text-sm text-gray-500 leading-relaxed max-w-[240px]">
-                        The ultimate stealth copilot for high-stakes interviews and meetings.
+                    Free, local-first Windows assistant for consented meetings and interviews.
                     </p>
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-white/5 bg-white/5 text-[10px] font-bold text-gray-400 uppercase tracking-widest">
-                        v1.0.0 Production Beta
+                        Windows x64 &middot; Auto-Updating
                     </div>
                 </div>
 
@@ -446,7 +485,7 @@
                 </p>
                 <div class="flex gap-6 text-[11px] font-medium text-gray-600">
                     <span class="cursor-pointer hover:text-white transition-colors">Windows x64 Build</span>
-                    <span class="cursor-pointer hover:text-white transition-colors">macOS Silicon Build</span>
+                                <span class="cursor-pointer hover:text-white transition-colors">Local-First &amp; Free</span>
                 </div>
             </div>
         </div>

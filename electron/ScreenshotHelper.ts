@@ -4,9 +4,10 @@ import path from "node:path"
 import fs from "node:fs"
 import { exec as execCb } from "node:child_process"
 import { promisify } from "node:util"
+import { randomUUID } from "node:crypto"
 import { app } from "electron"
-import { v4 as uuidv4 } from "uuid"
-import screenshot from "screenshot-desktop"
+import { logger } from './utils/logger';
+const log = logger.createChild('ScreenshotHelper');
 
 const isDev = process.env.NODE_ENV === "development" && !app.isPackaged;
 
@@ -97,9 +98,9 @@ export class ScreenshotHelper {
       let screenshotPath = ""
 
       if (this.view === "queue") {
-        screenshotPath = path.join(this.screenshotDir, `${uuidv4()}.png`)
+        screenshotPath = path.join(this.screenshotDir, `${randomUUID()}.png`)
       } else {
-        screenshotPath = path.join(this.extraScreenshotDir, `${uuidv4()}.png`)
+        screenshotPath = path.join(this.extraScreenshotDir, `${randomUUID()}.png`)
       }
 
       // Use native desktopCapturer for maximum speed and smoothness
@@ -115,7 +116,7 @@ export class ScreenshotHelper {
           try {
             await fs.promises.unlink(removedPath)
           } catch (error) {
-            if (isDev) console.error("Error removing old screenshot:", error)
+            if (isDev) log.error("Error removing old screenshot:", error)
           }
         }
       }
@@ -163,7 +164,7 @@ export class ScreenshotHelper {
       }
 
       let screenshotPath = ""
-      screenshotPath = path.join(this.screenshotDir, `selective-${uuidv4()}.png`)
+      screenshotPath = path.join(this.screenshotDir, `selective-${randomUUID()}.png`)
 
       try {
         if (process.platform === 'darwin') {
@@ -172,7 +173,7 @@ export class ScreenshotHelper {
           // On Windows/Linux fallback to our fast desktopCapturer full screen capture
           await this.captureViaDesktopCapturer(screenshotPath)
         }
-      } catch (e: any) {
+      } catch {
         throw new Error("Selection cancelled")
       }
 
@@ -200,8 +201,8 @@ export class ScreenshotHelper {
             return `data:image/png;base64,${data.toString("base64")}`
           }
         }
-      } catch (error) {
-        // console.log(`[ScreenshotHelper] Retry ${i + 1}/${maxRetries} failed:`, error)
+      } catch {
+        // Retry until screenshot file appears or timeout expires.
       }
       // Wait for file system
       await new Promise((resolve) => setTimeout(resolve, delay))

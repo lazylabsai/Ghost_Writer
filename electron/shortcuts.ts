@@ -1,10 +1,13 @@
 import { app, BrowserWindow, globalShortcut } from "electron";
 import { AppState } from "./main";
+import { logger } from './utils/logger';
+const log = logger.createChild('shortcuts');
 
 type ShortcutDefinition = {
   accelerator: string;
   label: string;
   handler: () => void | Promise<void>;
+  optional?: boolean;
 };
 
 export class ShortcutsHelper {
@@ -44,40 +47,54 @@ export class ShortcutsHelper {
     this.performRegistration(false);
   }
 
-  private performRegistration(logFailures: boolean): void {
-    globalShortcut.unregisterAll();
-    const failedLabels: string[] = [];
+  private performRegistration(logFailures: boolean, definitionsToRetry?: ShortcutDefinition[]): void {
+    const failedRequired: ShortcutDefinition[] = [];
 
-    const registerShortcut = ({
-      accelerator,
-      handler,
-      label,
-    }: ShortcutDefinition): boolean => {
+    const registerShortcut = (definition: ShortcutDefinition): boolean => {
+      const { accelerator, handler, label, optional } = definition;
+      if (globalShortcut.isRegistered(accelerator)) {
+        return true;
+      }
+
       try {
         globalShortcut.register(accelerator, handler);
       } catch (error) {
-        if (logFailures) {
-          console.warn(`[Shortcuts] Error registering ${label} (${accelerator})`, error);
+        if (logFailures && !optional) {
+          log.warn(`Error registering ${label} (${accelerator})`, error);
         }
       }
 
       const registered = globalShortcut.isRegistered(accelerator);
-      if (!registered && logFailures) {
-        console.warn(`[Shortcuts] Failed to register ${label} (${accelerator})`);
-      }
       if (!registered) {
-        failedLabels.push(label);
+        if (logFailures && !optional) {
+          log.warn(`Failed to register ${label} (${accelerator})`);
+        }
+        if (!optional) {
+          failedRequired.push(definition);
+        }
       }
 
       return registered;
     };
 
+    if (definitionsToRetry) {
+      for (const definition of definitionsToRetry) {
+        if (definition.label === "screenshot") {
+          this.registerScreenshotShortcuts(registerShortcut, logFailures);
+        } else {
+          registerShortcut(definition);
+        }
+      }
+      return;
+    }
+
+    globalShortcut.unregisterAll();
     this.registerPrimaryShortcuts(registerShortcut, logFailures);
 
-    if (failedLabels.length > 0 && !logFailures) {
+    if (failedRequired.length > 0 && !logFailures) {
       this.retryTimer = setTimeout(() => {
         this.retryTimer = null;
-        this.performRegistration(true);
+        this.performRegistration(true, failedRequired);
       }, 1500);
     }
   }
@@ -142,13 +159,14 @@ export class ShortcutsHelper {
       accelerator: "Alt+G",
       handler: () => this.handleToggleVisibility(),
       label: "toggle visibility alias",
+      optional: true,
     });
 
     registerShortcut({
       accelerator: "CommandOrControl+M",
       handler: () => {
         const isClickThrough = this.appState.getWindowHelper().toggleClickThrough();
-        console.log(`[Shortcuts] Click-through mode: ${isClickThrough ? 'Enabled' : 'Disabled'}`);
+        log.info(`Click-through mode: ${isClickThrough ? 'Enabled' : 'Disabled'}`);
       },
       label: "toggle click-through",
     });
@@ -185,6 +203,7 @@ export class ShortcutsHelper {
       accelerator: "Alt+C",
       handler: () => this.handleResetSession(),
       label: "reset session alias",
+      optional: true,
     });
   }
 
@@ -193,10 +212,10 @@ export class ShortcutsHelper {
     logFailures: boolean
   ): void {
     const screenshotHandler = async () => {
-      console.log("[Shortcuts] Screenshot shortcut pressed - taking screenshot...");
+      log.info("Screenshot shortcut pressed - taking screenshot...");
       try {
         const screenshotPath = await this.appState.takeScreenshot();
-        console.log("[Shortcuts] Screenshot saved:", screenshotPath);
+        log.info("Screenshot saved:", screenshotPath);
         const preview = await this.appState.getImagePreview(screenshotPath);
 
         await new Promise((resolve) => setTimeout(resolve, 150));
@@ -215,9 +234,9 @@ export class ShortcutsHelper {
           }
         }
 
-        console.log(`[Shortcuts] screenshot-taken event sent to ${sent} window(s)`);
+        log.info(`screenshot-taken event sent to ${sent} window(s)`);
       } catch (error) {
-        console.error("[Shortcuts] Error capturing screenshot:", error);
+        log.error("Error capturing screenshot:", error);
       }
     };
 
@@ -231,9 +250,9 @@ export class ShortcutsHelper {
       if (registerShortcut({ accelerator, handler: screenshotHandler, label: "screenshot" })) {
         this.activeScreenshotShortcut = accelerator;
         if (accelerator === "CommandOrControl+H") {
-          console.log("[Shortcuts] Ctrl+H registered as screenshot shortcut");
+          log.info("Ctrl+H registered as screenshot shortcut");
         } else if (logFailures) {
-          console.warn(`[Shortcuts] Ctrl+H unavailable - registered ${accelerator} instead`);
+          log.warn(`Ctrl+H unavailable - registered ${accelerator} instead`);
         }
         return;
       }
@@ -241,7 +260,7 @@ export class ShortcutsHelper {
 
     this.activeScreenshotShortcut = "Unbound";
     if (logFailures) {
-      console.error("[Shortcuts] Failed to register any screenshot shortcut (Ctrl+H family).");
+      log.error("Failed to register any screenshot shortcut (Ctrl+H family).");
     }
   }
 

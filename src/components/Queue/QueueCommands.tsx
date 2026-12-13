@@ -1,18 +1,13 @@
 import React, { useState, useEffect, useRef } from "react"
 import { IoLogOutOutline } from "react-icons/io5"
-import { Dialog, DialogContent, DialogClose } from "../ui/dialog"
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('QueueCommands');
 
 interface QueueCommandsProps {
   onTooltipVisibilityChange: (visible: boolean, height: number) => void
   screenshots: Array<{ path: string; preview: string }>
   onChatToggle: () => void
   onSettingsToggle: () => void
-}
-
-interface Transcript {
-  speaker: string
-  text: string
-  final: boolean
 }
 
 const QueueCommands: React.FC<QueueCommandsProps> = ({
@@ -23,16 +18,13 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
 }) => {
   const [isTooltipVisible, setIsTooltipVisible] = useState(false)
   const tooltipRef = useRef<HTMLDivElement>(null)
-  const [isRecording, setIsRecording] = useState(false)
-  const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null)
+  const isRecording = false
   const [audioResult, setAudioResult] = useState<string | null>(null)
-  const chunks = useRef<Blob[]>([])
 
   // Native audio service state
   const [isNativeAudioConnected, setIsNativeAudioConnected] = useState(false)
-  const [transcripts, setTranscripts] = useState<Transcript[]>([])
-  const [latestSuggestion, setLatestSuggestion] = useState<string | null>(null)
-  const [isSuggestionLoading, setIsSuggestionLoading] = useState(false)
+  const [, setLatestSuggestion] = useState<string | null>(null)
+  const [, setIsSuggestionLoading] = useState(false)
 
   // Subscribe to native audio events
   useEffect(() => {
@@ -40,47 +32,49 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
 
     // Check initial status
     window.electronAPI.getNativeAudioStatus().then((status) => {
-      console.log('[QueueCommands] Initial audio status:', status)
+      log.info('Initial audio status:', status)
       setIsNativeAudioConnected(status.connected)
       if (status.connected) {
         setAudioResult('🎤 Connected to native audio service')
       }
-    }).catch(err => console.error('Failed to get audio status:', err))
+    }).catch(err => log.error('Failed to get audio status:', err))
 
     // Connection status
     cleanupFns.push(window.electronAPI.onNativeAudioConnected(() => {
-      console.log('[QueueCommands] Native audio connected')
+      log.info('Native audio connected')
       setIsNativeAudioConnected(true)
       setAudioResult('🎤 Connected to native audio service')
     }))
 
     cleanupFns.push(window.electronAPI.onNativeAudioDisconnected(() => {
-      console.log('[QueueCommands] Native audio disconnected')
+      log.info('Native audio disconnected')
       setIsNativeAudioConnected(false)
       setAudioResult('⚠️ Disconnected from native audio service')
     }))
 
     // Transcript updates
     cleanupFns.push(window.electronAPI.onNativeAudioTranscript((transcript) => {
-      console.log('[QueueCommands] Transcript:', transcript)
-      setTranscripts(prev => [...prev.slice(-10), transcript]) // Keep last 10
+      if (transcript.retracted && transcript.segmentId) {
+        return
+      }
+      log.info('Transcript:', transcript)
       setAudioResult(`[${transcript.speaker}] ${transcript.text}`)
     }))
 
     // Suggestion events
     cleanupFns.push(window.electronAPI.onSuggestionProcessingStart(() => {
-      console.log('[QueueCommands] Generating suggestion...')
+      log.info('Generating suggestion...')
       setIsSuggestionLoading(true)
     }))
 
     cleanupFns.push(window.electronAPI.onSuggestionGenerated((data) => {
-      console.log('[QueueCommands] Suggestion received:', data)
+      log.info('Suggestion received:', data)
       setIsSuggestionLoading(false)
       setLatestSuggestion(data.suggestion)
     }))
 
     cleanupFns.push(window.electronAPI.onSuggestionError((error) => {
-      console.error('[QueueCommands] Suggestion error:', error)
+      log.error('Suggestion error:', error)
       setIsSuggestionLoading(false)
       setLatestSuggestion(`Error: ${error.error}`)
     }))

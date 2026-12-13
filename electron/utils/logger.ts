@@ -3,7 +3,6 @@
  * Production-grade logging with levels, timestamps, file rotation, and context.
  */
 
-import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
 
@@ -32,8 +31,42 @@ interface LogEntry {
   error?: { message: string; stack?: string };
 }
 
+interface ConsoleWithOriginals extends Console {
+  _originalLog?: typeof console.log;
+  _originalWarn?: typeof console.warn;
+  _originalError?: typeof console.error;
+}
+
 const MAX_LOG_SIZE = 10 * 1024 * 1024; // 10MB
 const MAX_LOG_FILES = 5;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Error);
+}
+
+function formatLogArg(arg: unknown): string {
+  if (typeof arg === 'string') return arg;
+  if (arg instanceof Error) return arg.stack || arg.message;
+  if (typeof arg === 'object' && arg !== null) {
+    try {
+      return JSON.stringify(arg);
+    } catch {
+      return String(arg);
+    }
+  }
+  return String(arg);
+}
+
+function resolveArgs(message: string, args: unknown[]): { message: string; data?: Record<string, unknown> } {
+  if (args.length === 0) {
+    return { message };
+  }
+  if (args.length === 1 && isPlainRecord(args[0])) {
+    return { message, data: args[0] };
+  }
+  const suffix = args.map(formatLogArg).join(' ');
+  return { message: message ? `${message} ${suffix}` : suffix };
+}
 
 export class Logger {
   private static instance: Logger;
@@ -52,6 +85,25 @@ export class Logger {
     return Logger.instance;
   }
 
+  private resolveDefaultLogDir(): string | null {
+    try {
+      const electronModule = require('electron') as
+        | { app?: { getPath?: (name: string) => string } }
+        | string
+        | undefined;
+      if (
+        typeof electronModule === 'object' &&
+        electronModule !== null &&
+        typeof electronModule.app?.getPath === 'function'
+      ) {
+        return path.join(electronModule.app.getPath('userData'), 'logs');
+      }
+    } catch {
+      // Running outside Electron (e.g. plain Node tests or Vitest)
+    }
+    return null;
+  }
+
   init(options?: { minLevel?: LogLevel; logDir?: string }): void {
     if (this.initialized) return;
 
@@ -59,7 +111,12 @@ export class Logger {
     this.minLevel = options?.minLevel ?? (isDev ? LogLevel.DEBUG : LogLevel.INFO);
 
     try {
-      this.logDir = options?.logDir ?? path.join(app.getPath('userData'), 'logs');
+      const resolvedDir = options?.logDir ?? this.resolveDefaultLogDir();
+      if (!resolvedDir) {
+        this.initialized = true;
+        return;
+      }
+      this.logDir = resolvedDir;
       if (!fs.existsSync(this.logDir)) {
         fs.mkdirSync(this.logDir, { recursive: true });
       }
@@ -105,7 +162,7 @@ export class Logger {
 
     const consoleMsg = `[${entry.timestamp}] [${entry.level}] [${entry.module}] ${entry.message}`;
     if (level >= LogLevel.ERROR) {
-      process.stderr.write(consoleMsg + (error ? `\n${error.stack}` : '') + '\n');
+      process.stderr.write(consoleMsg + (error ? `\n${error.stack || error.message}` : '') + '\n');
     } else {
       process.stdout.write(consoleMsg + '\n');
     }
@@ -134,22 +191,39 @@ export class Logger {
 export class ModuleLogger {
   constructor(private parent: Logger, private module: string) {}
 
-  debug(message: string, data?: Record<string, unknown>): void {
-    this.parent._write(LogLevel.DEBUG, this.module, message, data);
+  debug(message: string, ...args: unknown[]): void {
+    const resolved = resolveArgs(message, args);
+    this.parent._write(LogLevel.DEBUG, this.module, resolved.message, resolved.data);
   }
-  info(message: string, data?: Record<string, unknown>): void {
-    this.parent._write(LogLevel.INFO, this.module, message, data);
+
+  info(message: string, ...args: unknown[]): void {
+    const resolved = resolveArgs(message, args);
+    this.parent._write(LogLevel.INFO, this.module, resolved.message, resolved.data);
   }
-  warn(message: string, data?: Record<string, unknown>): void {
-    this.parent._write(LogLevel.WARN, this.module, message, data);
+
+  warn(message: string, ...args: unknown[]): void {
+    const resolved = resolveArgs(message, args);
+    this.parent._write(LogLevel.WARN, this.module, resolved.message, resolved.data);
   }
-  error(message: string, error?: Error | unknown, data?: Record<string, unknown>): void {
-    const err = error instanceof Error ? error : error ? new Error(String(error)) : undefined;
-    this.parent._write(LogLevel.ERROR, this.module, message, data, err);
+
+  error(message: string, error?: unknown, ...extra: unknown[]): void {
+    const err = error instanceof Error ? error : error !== undefined ? new Error(formatLogArg(error)) : undefined;
+    if (extra.length === 1 && isPlainRecord(extra[0])) {
+      this.parent._write(LogLevel.ERROR, this.module, message, extra[0], err);
+      return;
+    }
+    const finalMessage = extra.length > 0 ? `${message} ${extra.map(formatLogArg).join(' ')}` : message;
+    this.parent._write(LogLevel.ERROR, this.module, finalMessage, undefined, err);
   }
-  fatal(message: string, error?: Error | unknown, data?: Record<string, unknown>): void {
-    const err = error instanceof Error ? error : error ? new Error(String(error)) : undefined;
-    this.parent._write(LogLevel.FATAL, this.module, message, data, err);
+
+  fatal(message: string, error?: unknown, ...extra: unknown[]): void {
+    const err = error instanceof Error ? error : error !== undefined ? new Error(formatLogArg(error)) : undefined;
+    if (extra.length === 1 && isPlainRecord(extra[0])) {
+      this.parent._write(LogLevel.FATAL, this.module, message, extra[0], err);
+      return;
+    }
+    const finalMessage = extra.length > 0 ? `${message} ${extra.map(formatLogArg).join(' ')}` : message;
+    this.parent._write(LogLevel.FATAL, this.module, finalMessage, undefined, err);
   }
 }
 
@@ -182,8 +256,8 @@ export function installConsoleOverrides(): void {
   };
 
   // Preserve original console for direct output
-  (console as any)._originalLog = originalLog;
-  (console as any)._originalWarn = originalWarn;
-  (console as any)._originalError = originalError;
+  const consoleExt = console as ConsoleWithOriginals;
+  consoleExt._originalLog = originalLog;
+  consoleExt._originalWarn = originalWarn;
+  consoleExt._originalError = originalError;
 }
-

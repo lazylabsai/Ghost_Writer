@@ -63,7 +63,6 @@ const testQuestions = [
 
 console.log("\n=== TEST 1: Intent Classifier ===\n");
 let passed = 0;
-let failed = 0;
 
 for (const test of testQuestions) {
     const result = classifyIntent(test.q);
@@ -72,7 +71,6 @@ for (const test of testQuestions) {
         passed++;
         console.log(`  ✅ "${test.q.substring(0, 60)}..." → ${result}`);
     } else {
-        failed++;
         console.log(`  ❌ "${test.q.substring(0, 60)}..." → ${result} (expected: ${test.expected})`);
     }
 }

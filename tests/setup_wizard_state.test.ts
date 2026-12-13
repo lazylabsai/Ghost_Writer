@@ -2,9 +2,12 @@ const assert = require('node:assert/strict');
 
 const {
     canProceedFromDiagnosis,
-    getRecommendedWhisperModel,
+    getRecommendedLocalSttEngine,
+    hasLocalOllamaModel,
     hasCompletedDiagnosis,
-    isBlockedByFullPrivacy
+    isBlockedByFullPrivacy,
+    isCloudOllamaModelName,
+    isLocalSttOperational,
 } = require('../src/components/setupWizardState.ts');
 
 const baseSystemInfo = {
@@ -17,17 +20,26 @@ const baseSystemInfo = {
         running: false,
         models: []
     },
-    whisper: {
-        hasBinary: false,
-        hasModel: false,
-        hasOperationalServer: false,
+    localStt: {
+        selectedModelId: 'parakeet-tdt-0.6b-v3',
+        selectedModel: {
+            id: 'parakeet-tdt-0.6b-v3',
+            name: 'Parakeet V3',
+            isDownloaded: false,
+            isDownloading: false,
+        },
+        models: [],
         isDownloading: false,
-        selectedModel: 'small-tdrz'
+        downloadingModel: null,
     },
     fullPrivacy: {
         enabled: false,
-        localWhisperReady: false,
-        localWhisperModelReady: false,
+        activeSttProvider: 'local-native',
+        localNativeReady: false,
+        localNativeModelReady: false,
+        localSttReady: false,
+        localSttModelReady: false,
+        localSttDownloading: false,
         ollamaReachable: false,
         localTextModelReady: false,
         localVisionModelReady: false,
@@ -36,13 +48,23 @@ const baseSystemInfo = {
     }
 };
 
-assert.equal(getRecommendedWhisperModel(8, 'tiny'), 'medium');
-assert.equal(getRecommendedWhisperModel(4, 'tiny'), 'small');
-assert.equal(getRecommendedWhisperModel(2, 'tiny'), 'base');
-assert.equal(getRecommendedWhisperModel(undefined, 'tiny'), 'tiny');
+assert.equal(getRecommendedLocalSttEngine(0), 'local-native');
+assert.equal(getRecommendedLocalSttEngine(8), 'local-native');
+assert.equal(isLocalSttOperational('local-native', baseSystemInfo.localStt), false);
+assert.equal(
+    isLocalSttOperational('local-native', {
+        ...baseSystemInfo.localStt,
+        selectedModel: { ...baseSystemInfo.localStt.selectedModel, isDownloaded: true }
+    }),
+    true
+);
+assert.equal(isCloudOllamaModelName('minimax-m2:cloud'), true);
+assert.equal(isCloudOllamaModelName('llama3.2:latest'), false);
+assert.equal(hasLocalOllamaModel({ success: true, running: true, models: [{ name: 'qwen3.5:cloud' }] }), false);
+assert.equal(hasLocalOllamaModel({ success: true, running: true, models: [{ name: 'qwen3.5:9b' }] }), true);
 
 assert.equal(hasCompletedDiagnosis(baseSystemInfo), true);
-assert.equal(hasCompletedDiagnosis({ ...baseSystemInfo, whisper: null }), false);
+assert.equal(hasCompletedDiagnosis({ ...baseSystemInfo, localStt: null }), false);
 
 assert.equal(canProceedFromDiagnosis(baseSystemInfo), true);
 assert.equal(isBlockedByFullPrivacy(baseSystemInfo), false);
@@ -65,17 +87,18 @@ const readyFullPrivacy = {
         running: true,
         models: [{ name: 'llama3.2' }]
     },
-    whisper: {
-        hasBinary: true,
-        hasModel: true,
-        hasOperationalServer: true,
-        isDownloading: false,
-        selectedModel: 'small'
+    localStt: {
+        ...baseSystemInfo.localStt,
+        selectedModel: { ...baseSystemInfo.localStt.selectedModel, isDownloaded: true },
     },
     fullPrivacy: {
         enabled: true,
-        localWhisperReady: true,
-        localWhisperModelReady: true,
+        activeSttProvider: 'local-native',
+        localNativeReady: true,
+        localNativeModelReady: true,
+        localSttReady: true,
+        localSttModelReady: true,
+        localSttDownloading: false,
         ollamaReachable: true,
         localTextModelReady: true,
         localVisionModelReady: false,
@@ -89,8 +112,8 @@ assert.equal(canProceedFromDiagnosis(readyFullPrivacy), true);
 
 const downloadingFullPrivacy = {
     ...readyFullPrivacy,
-    whisper: {
-        ...readyFullPrivacy.whisper,
+    localStt: {
+        ...readyFullPrivacy.localStt,
         isDownloading: true
     }
 };

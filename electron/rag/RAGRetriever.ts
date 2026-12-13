@@ -1,6 +1,8 @@
 import { VectorStore, ScoredChunk } from './VectorStore';
 import { EmbeddingPipeline } from './EmbeddingPipeline';
 import { formatChunkForContext } from './SemanticChunker';
+import { logger } from '../utils/logger';
+const log = logger.createChild('RAGRetriever');
 
 /**
  * Query intent types for biasing retrieval strategy
@@ -72,7 +74,7 @@ export class RAGRetriever {
             // Using the local pipeline's getEmbedding which now points to LocalEmbeddingManager
             queryEmbedding = await this.embeddingPipeline.getEmbedding(query);
         } catch (error) {
-            console.error('[RAGRetriever] Failed to embed query:', error);
+            log.error('Failed to embed query:', error);
             // Return empty context on embedding failure
             return {
                 chunks: [],
@@ -91,7 +93,7 @@ export class RAGRetriever {
         });
 
         if (candidates.length === 0) {
-            console.log('[RAGRetriever] No similar chunks found');
+            log.info('No similar chunks found');
             return {
                 chunks: [],
                 formattedContext: '',
@@ -168,7 +170,7 @@ export class RAGRetriever {
             // Using the local pipeline's getEmbedding which now points to LocalEmbeddingManager
             queryEmbedding = await this.embeddingPipeline.getEmbedding(query);
         } catch (error) {
-            console.error('[RAGRetriever] Failed to embed query:', error);
+            log.error('Failed to embed query:', error);
             return {
                 chunks: [],
                 formattedContext: '',

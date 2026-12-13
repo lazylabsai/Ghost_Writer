@@ -8,8 +8,20 @@ const intelligenceManagerPath = path.join(
   "electron",
   "IntelligenceManager.ts"
 );
+const pdfGeneratorPath = path.join(
+  __dirname,
+  "..",
+  "src",
+  "utils",
+  "pdfGenerator.ts"
+);
+const appPath = path.join(__dirname, "..", "src", "App.tsx");
+const cssPath = path.join(__dirname, "..", "src", "index.css");
 
 const source = fs.readFileSync(intelligenceManagerPath, "utf8");
+const pdfSource = fs.readFileSync(pdfGeneratorPath, "utf8");
+const appSource = fs.readFileSync(appPath, "utf8");
+const cssSource = fs.readFileSync(cssPath, "utf8");
 
 assert(
   !source.includes("this.currentScreenshots.pop()"),
@@ -29,6 +41,18 @@ assert(
 assert(
   source.includes("screenshots: [...data.screenshots]"),
   "Final processed meetings should persist the snapshot screenshot set."
+);
+
+assert(
+  pdfSource.includes("meeting.screenshots") && pdfSource.includes("doc.addImage"),
+  "Meeting PDF exports should include persisted screenshots."
+);
+
+assert(
+  appSource.includes("ghost-overlay-window stable-cursor") &&
+    cssSource.includes(".ghost-overlay-window.stable-cursor *") &&
+    cssSource.includes("cursor: default !important"),
+  "Meeting overlay should force a stable cursor over all controls."
 );
 
 console.log("meeting screenshot persistence regression checks passed");

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Globe, RotateCcw, Sparkles } from 'lucide-react';
+import { clearOnboardingComplete } from '../../lib/onboardingSetup';
 
 interface GeneralSettingsProps {
     embedded?: boolean;
@@ -7,8 +8,12 @@ interface GeneralSettingsProps {
 }
 interface FullPrivacyStatus {
     enabled: boolean;
-    localWhisperReady: boolean;
-    localWhisperModelReady: boolean;
+    activeSttProvider?: string;
+    localNativeReady?: boolean;
+    localNativeModelReady?: boolean;
+    localSttReady?: boolean;
+    localSttModelReady?: boolean;
+    localSttDownloading?: boolean;
     ollamaReachable: boolean;
     localTextModelReady: boolean;
     localVisionModelReady: boolean;
@@ -16,16 +21,19 @@ interface FullPrivacyStatus {
     errors: string[];
 }
 
-interface WhisperStatusLike {
-    hasBinary?: boolean;
-    hasModel?: boolean;
-    hasOperationalServer?: boolean;
+interface NativeLocalSttStatusLike {
+    selectedModel?: { isDownloaded?: boolean };
+    isDownloading?: boolean;
 }
 
 const DEFAULT_FULL_PRIVACY_STATUS: FullPrivacyStatus = {
     enabled: false,
-    localWhisperReady: false,
-    localWhisperModelReady: false,
+    activeSttProvider: 'local-native',
+    localNativeReady: false,
+    localNativeModelReady: false,
+    localSttReady: false,
+    localSttModelReady: false,
+    localSttDownloading: false,
     ollamaReachable: false,
     localTextModelReady: false,
     localVisionModelReady: false,
@@ -54,11 +62,16 @@ const isLikelyVisionModelName = (modelName: string): boolean => {
     return OLLAMA_VISION_MODEL_HINTS.some((hint) => lower.includes(hint));
 };
 
-const buildFullPrivacyErrors = (status: Omit<FullPrivacyStatus, 'errors'>): string[] => {
+const buildFullPrivacyErrors = (
+    status: Omit<FullPrivacyStatus, 'errors'>,
+    _activeSttProvider: string
+): string[] => {
     const errors: string[] = [];
+    const localSttReady = status.localSttReady ?? Boolean(status.localNativeReady);
+    const localSttModelReady = status.localSttModelReady ?? Boolean(status.localNativeModelReady);
 
-    if (!status.localWhisperReady) errors.push('missing_whisper_runtime');
-    if (!status.localWhisperModelReady) errors.push('missing_whisper_model');
+    if (!localSttReady) errors.push('missing_local_stt_runtime');
+    if (!localSttModelReady) errors.push('missing_local_stt_model');
     if (!status.ollamaReachable) errors.push('ollama_unreachable');
     if (status.ollamaReachable && !status.localTextModelReady) errors.push('missing_local_text_model');
     if (status.ollamaReachable && !status.localVisionModelReady) errors.push('missing_local_vision_model');
@@ -66,14 +79,21 @@ const buildFullPrivacyErrors = (status: Omit<FullPrivacyStatus, 'errors'>): stri
     return errors;
 };
 
+import type { RecognitionLanguageOption } from '../../../shared/ipcTypes';
+import { createRendererLogger } from '../../lib/logger';
+const log = createRendererLogger('GeneralSettings');
+
+const getLocalSttLabel = (_activeSttProvider?: string): string =>
+    'Local Native STT';
+
 export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
     embedded = false,
     hideGoogleServiceAccount = false,
 }) => {
     // Recognition Language
     const [recognitionLanguage, setRecognitionLanguage] = useState('');
-    const [availableLanguages, setAvailableLanguages] = useState<Record<string, any>>({});
-    const [languageOptions, setLanguageOptions] = useState<any[]>([]);
+    const [availableLanguages, setAvailableLanguages] = useState<Record<string, RecognitionLanguageOption>>({});
+    const [languageOptions, setLanguageOptions] = useState<Array<{ value: string; label: string }>>([]);
 
     // Google Service Account
     const [serviceAccountPath, setServiceAccountPath] = useState('');
@@ -85,28 +105,29 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
     const [isApplyingFullPrivacy, setIsApplyingFullPrivacy] = useState(false);
 
     const deriveFullPrivacyStatusFromLiveApis = async (enabled: boolean): Promise<FullPrivacyStatus> => {
-        let whisperStatus: WhisperStatusLike | null = null;
+        let nativeStatus: NativeLocalSttStatusLike | null = null;
+        const activeSttProvider = 'local-native';
         let ollamaReachable = false;
         let availableOllamaModels: string[] = [];
         let activeOllamaModel = '';
 
         try {
-            whisperStatus = await window.electronAPI?.getWhisperStatus?.() as WhisperStatusLike | null;
+            nativeStatus = await window.electronAPI?.getLocalSttModelStatus?.() as NativeLocalSttStatusLike | null;
         } catch (error) {
-            console.error("Failed to load whisper status for Full Privacy Mode:", error);
+            log.error("Failed to load native local STT status for Full Privacy Mode:", error);
         }
 
         try {
             const ollamaStatus = await window.electronAPI?.checkOllamaStatus?.();
             ollamaReachable = !!ollamaStatus?.running;
         } catch (error) {
-            console.error("Failed to load Ollama service status for Full Privacy Mode:", error);
+            log.error("Failed to load Ollama service status for Full Privacy Mode:", error);
         }
 
         try {
             availableOllamaModels = await window.electronAPI?.getAvailableOllamaModels?.() || [];
         } catch (error) {
-            console.error("Failed to load Ollama model list for Full Privacy Mode:", error);
+            log.error("Failed to load Ollama model list for Full Privacy Mode:", error);
         }
 
         try {
@@ -115,11 +136,14 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                 activeOllamaModel = currentConfig.model;
             }
         } catch (error) {
-            console.error("Failed to load active Ollama model for Full Privacy Mode:", error);
+            log.error("Failed to load active Ollama model for Full Privacy Mode:", error);
         }
 
-        const whisperRuntimeReady = !!(whisperStatus?.hasOperationalServer ?? whisperStatus?.hasBinary);
-        const whisperModelReady = !!whisperStatus?.hasModel;
+        const nativeModelReady = !!nativeStatus?.selectedModel?.isDownloaded;
+        const nativeRuntimeReady = nativeModelReady;
+        const localSttReady = nativeRuntimeReady;
+        const localSttModelReady = nativeModelReady;
+        const localSttDownloading = !!nativeStatus?.isDownloading;
         const localTextModelReady = availableOllamaModels.some((model) => !isLikelyVisionModelName(model));
         const localVisionModelReady = availableOllamaModels.some((model) => isLikelyVisionModelName(model));
 
@@ -132,8 +156,12 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 
         const partialStatus = {
             enabled,
-            localWhisperReady: whisperRuntimeReady,
-            localWhisperModelReady: whisperModelReady,
+            activeSttProvider,
+            localNativeReady: nativeRuntimeReady,
+            localNativeModelReady: nativeModelReady,
+            localSttReady,
+            localSttModelReady,
+            localSttDownloading,
             ollamaReachable,
             localTextModelReady,
             localVisionModelReady,
@@ -142,7 +170,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 
         return {
             ...partialStatus,
-            errors: buildFullPrivacyErrors(partialStatus),
+            errors: buildFullPrivacyErrors(partialStatus, activeSttProvider),
         };
     };
 
@@ -156,8 +184,12 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
             if (backendStatus) {
                 const mergedBase = {
                     enabled: backendStatus.enabled,
-                    localWhisperReady: backendStatus.localWhisperReady || fallbackStatus.localWhisperReady,
-                    localWhisperModelReady: backendStatus.localWhisperModelReady || fallbackStatus.localWhisperModelReady,
+                    activeSttProvider: backendStatus.activeSttProvider || fallbackStatus.activeSttProvider,
+                    localNativeReady: backendStatus.localNativeReady || fallbackStatus.localNativeReady,
+                    localNativeModelReady: backendStatus.localNativeModelReady || fallbackStatus.localNativeModelReady,
+                    localSttReady: backendStatus.localSttReady || fallbackStatus.localSttReady,
+                    localSttModelReady: backendStatus.localSttModelReady || fallbackStatus.localSttModelReady,
+                    localSttDownloading: backendStatus.localSttDownloading || fallbackStatus.localSttDownloading,
                     ollamaReachable: backendStatus.ollamaReachable || fallbackStatus.ollamaReachable,
                     localTextModelReady: backendStatus.localTextModelReady || fallbackStatus.localTextModelReady,
                     localVisionModelReady: backendStatus.localVisionModelReady || fallbackStatus.localVisionModelReady,
@@ -166,14 +198,14 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 
                 setFullPrivacyStatus({
                     ...mergedBase,
-                    errors: buildFullPrivacyErrors(mergedBase),
+                    errors: buildFullPrivacyErrors(mergedBase, mergedBase.activeSttProvider || 'local-native'),
                 });
                 return;
             }
 
             setFullPrivacyStatus(fallbackStatus);
         } catch (error) {
-            console.error("Failed to load Full Privacy Mode status:", error);
+            log.error("Failed to load Full Privacy Mode status:", error);
             setFullPrivacyStatus(await deriveFullPrivacyStatusFromLiveApis(enabled));
         }
     };
@@ -182,7 +214,6 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         const loadInitialData = async () => {
             // Load Credentials
             try {
-                // @ts-ignore  
                 const creds = await window.electronAPI?.getStoredCredentials?.();
                 if (creds && creds.googleServiceAccountPath) {
                     setServiceAccountPath(creds.googleServiceAccountPath);
@@ -197,13 +228,16 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                     await loadFullPrivacyStatus(false);
                 }
             } catch (e) {
-                console.error("Failed to load stored credentials:", e);
+                log.error("Failed to load stored credentials:", e);
                 await loadFullPrivacyStatus(false);
             }
 
             // Load Languages
             if (window.electronAPI?.getRecognitionLanguages) {
-                const langs = await window.electronAPI.getRecognitionLanguages();
+                const [langs, settings] = await Promise.all([
+                    window.electronAPI.getRecognitionLanguages(),
+                    window.electronAPI.getAppSettings(),
+                ]);
                 setAvailableLanguages(langs);
 
                 const desiredOrder = [
@@ -226,7 +260,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 
                 setLanguageOptions(options);
 
-                const stored = localStorage.getItem('ghost_writer_recognition_language');
+                const stored = settings.recognitionLanguage;
                 if (!stored || stored === 'auto') {
                     setRecognitionLanguage('auto');
                     applyAutoLanguage(langs);
@@ -255,11 +289,11 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         };
     }, []);
 
-    const applyAutoLanguage = (langs: any) => {
+    const applyAutoLanguage = (langs: Record<string, RecognitionLanguageOption>) => {
         const systemLocale = navigator.language;
         let match = 'english-us';
         for (const [key, config] of Object.entries(langs)) {
-            if ((config as any).primary === systemLocale || (config as any).alternates.includes(systemLocale)) {
+            if (config.primary === systemLocale || config.alternates.includes(systemLocale)) {
                 match = key;
                 break;
             }
@@ -271,9 +305,9 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         }
     };
 
-    const handleLanguageChange = (key: string) => {
+    const handleLanguageChange = async (key: string) => {
         setRecognitionLanguage(key);
-        localStorage.setItem('ghost_writer_recognition_language', key);
+        await window.electronAPI.updateAppSettings({ recognitionLanguage: key });
 
         if (key === 'auto') {
             applyAutoLanguage(availableLanguages);
@@ -291,7 +325,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                 setServiceAccountPath(result.path);
             }
         } catch (error) {
-            console.error("Failed to select service account:", error);
+            log.error("Failed to select service account:", error);
         }
     };
 
@@ -308,7 +342,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                 await loadFullPrivacyStatus(newMode);
             }
         } catch (error) {
-            console.error("Failed to toggle Full Privacy Mode:", error);
+            log.error("Failed to toggle Full Privacy Mode:", error);
             setAirGapMode(!newMode);
         } finally {
             setIsApplyingFullPrivacy(false);
@@ -324,12 +358,12 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
             }
             setTelemetryEnabled(nextValue);
         } catch (error) {
-            console.error('Failed to update telemetry settings:', error);
+            log.error('Failed to update telemetry settings:', error);
         }
     };
 
     const handleReplayOnboarding = () => {
-        localStorage.removeItem('setupComplete');
+        clearOnboardingComplete();
         window.dispatchEvent(new CustomEvent('ghost-writer:restart-onboarding'));
     };
 
@@ -337,7 +371,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         try {
             await window.electronAPI?.invoke?.('seed-demo', { force: true });
         } catch (error) {
-            console.error('Failed to reseed demo meeting:', error);
+            log.error('Failed to reseed demo meeting:', error);
         }
     };
 
@@ -397,7 +431,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                             <div>
                                 <label className="block text-xs font-bold text-emerald-400 uppercase tracking-wide">Full Privacy Mode</label>
                                 <p className="mt-1 text-[11px] text-text-tertiary">
-                                    Forces Local Whisper and Ollama only. Cloud STT and cloud LLM providers are blocked until local dependencies are ready.
+                                    Forces Local Native STT plus Ollama. Cloud STT and cloud LLM providers remain blocked until the local dependencies are ready.
                                 </p>
                             </div>
                             <button
@@ -413,15 +447,15 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                         <div className="rounded-lg border border-border-subtle bg-bg-input/60 p-3">
                             <div className="grid gap-2 text-xs text-text-secondary">
                                 <div className="flex items-center justify-between">
-                                    <span>Local Whisper runtime</span>
-                                    <span className={fullPrivacyStatus.localWhisperReady ? 'text-emerald-400' : 'text-red-400'}>
-                                        {fullPrivacyStatus.localWhisperReady ? 'Ready' : 'Missing'}
+                                    <span>{getLocalSttLabel(fullPrivacyStatus.activeSttProvider)} runtime</span>
+                                    <span className={(fullPrivacyStatus.localSttReady ?? fullPrivacyStatus.localNativeReady) ? 'text-emerald-400' : 'text-red-400'}>
+                                        {(fullPrivacyStatus.localSttReady ?? fullPrivacyStatus.localNativeReady) ? 'Ready' : 'Missing'}
                                     </span>
                                 </div>
                                 <div className="flex items-center justify-between">
-                                    <span>Local Whisper model</span>
-                                    <span className={fullPrivacyStatus.localWhisperModelReady ? 'text-emerald-400' : 'text-red-400'}>
-                                        {fullPrivacyStatus.localWhisperModelReady ? 'Ready' : 'Missing'}
+                                    <span>{getLocalSttLabel(fullPrivacyStatus.activeSttProvider)} model</span>
+                                    <span className={(fullPrivacyStatus.localSttModelReady ?? fullPrivacyStatus.localNativeModelReady) ? 'text-emerald-400' : 'text-red-400'}>
+                                        {(fullPrivacyStatus.localSttModelReady ?? fullPrivacyStatus.localNativeModelReady) ? 'Ready' : 'Missing'}
                                     </span>
                                 </div>
                                 <div className="flex items-center justify-between">
@@ -450,8 +484,8 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                                 <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-[11px] text-emerald-200">
                                     <div className="font-semibold text-emerald-300">Full Privacy Mode is enabled but pending dependencies.</div>
                                     <ul className="mt-2 list-disc pl-4 space-y-1">
-                                        {fullPrivacyStatus.errors.includes('missing_whisper_runtime') && <li>Install or repair the Local Whisper runtime.</li>}
-                                        {fullPrivacyStatus.errors.includes('missing_whisper_model') && <li>Download or point Ghost Writer to a Local Whisper model.</li>}
+                                        {fullPrivacyStatus.errors.includes('missing_local_stt_runtime') && <li>Install or repair the Local Native STT runtime.</li>}
+                                        {fullPrivacyStatus.errors.includes('missing_local_stt_model') && <li>Download a Local Native STT model.</li>}
                                         {fullPrivacyStatus.errors.includes('ollama_unreachable') && <li>Start Ollama locally before asking Ghost Writer to answer.</li>}
                                         {fullPrivacyStatus.errors.includes('missing_local_text_model') && <li>Install a local text model such as `ollama pull llama3.2`.</li>}
                                         {fullPrivacyStatus.errors.includes('missing_local_vision_model') && <li>Install a local vision model such as `ollama pull llava:7b` or `ollama pull qwen2.5-vl:7b` for screenshot analysis.</li>}

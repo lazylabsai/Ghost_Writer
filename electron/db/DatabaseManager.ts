@@ -4,6 +4,10 @@ import path from 'path';
 import { app } from 'electron';
 import fs from 'fs';
 import { logger, ModuleLogger } from '../utils/logger';
+import { normalizeUserProfile } from '../utils/userIdentity';
+import type { AudioSource, SpeakerRole } from '../../shared/meetingTypes';
+import { migrateDatabase } from './migrations/DatabaseMigrator';
+const log = logger.createChild('DatabaseManager');
 
 // Interfaces for our data objects
 export interface Meeting {
@@ -18,9 +22,20 @@ export interface Meeting {
         keyPoints: string[];
     };
     transcript?: Array<{
-        speaker: string;
+        segmentId?: string;
+        speaker: SpeakerRole | string;
         text: string;
         timestamp: number;
+        startTimestamp?: number;
+        endTimestamp?: number;
+        source?: AudioSource;
+        sttProvider?: string;
+        diarizationProvider?: string | null;
+        speakerId?: string | null;
+        speakerConfidence?: number | null;
+        confidence?: number;
+        overlap?: boolean;
+        final?: boolean;
     }>;
     usage?: Array<{
         type: 'assist' | 'followup' | 'chat' | 'followup_questions';
@@ -51,11 +66,78 @@ export interface UserProfile {
     fullName: string;
     preferredName?: string;
     email?: string;
+    normalizedEmail?: string;
     currentRole?: string;
     company?: string;
     targetRole?: string;
     createdAt?: string;
     updatedAt?: string;
+}
+
+export interface UserProfileSaveResult {
+    success: boolean;
+    error?: string;
+    profile?: UserProfile;
+}
+
+interface UserProfileRow {
+    full_name: string;
+    preferred_name?: string | null;
+    email?: string | null;
+    email_normalized?: string | null;
+    current_role?: string | null;
+    company?: string | null;
+    target_role?: string | null;
+    created_at?: string;
+    updated_at?: string;
+}
+
+interface MeetingRow {
+    id: string;
+    title: string;
+    created_at: string;
+    duration_ms: number;
+    summary_json?: string | null;
+    calendar_event_id?: string | null;
+    source?: string | null;
+    screenshots_json?: string | null;
+    context_json?: string | null;
+}
+
+interface TranscriptRow {
+    segment_id?: string | null;
+    speaker: string;
+    content: string;
+    timestamp_ms: number;
+    start_timestamp_ms?: number | null;
+    end_timestamp_ms?: number | null;
+    source?: AudioSource | null;
+    stt_provider?: string | null;
+    diarization_provider?: string | null;
+    speaker_id?: string | null;
+    speaker_confidence?: number | null;
+    transcript_confidence?: number | null;
+    overlap?: number | null;
+    is_final?: number | null;
+}
+
+interface AiInteractionRow {
+    type: NonNullable<Meeting['usage']>[number]['type'];
+    timestamp: number;
+    user_query?: string | null;
+    ai_response?: string | null;
+    metadata_json?: string | null;
+}
+
+interface TokenUsageRow {
+    id: number;
+    provider: string;
+    model: string;
+    input_tokens: number;
+    output_tokens: number;
+    cost: number;
+    timestamp: string;
+    session_id?: string | null;
 }
 
 export class DatabaseManager {
@@ -88,163 +170,15 @@ export class DatabaseManager {
             }
 
             this.db = new Database(this.dbPath);
-            this.runMigrations();
+            this.db.pragma('foreign_keys = ON');
+            const migrationResult = migrateDatabase(this.db, this.dbPath, this.log);
+            if (migrationResult.applied.length > 0) {
+                this.log.info('Database migrations completed', { ...migrationResult });
+            }
         } catch (error) {
             this.log.error('Failed to initialize database', error);
             throw error;
         }
-    }
-
-    private runMigrations() {
-        if (!this.db) return;
-
-        const createMeetingsTable = `
-            CREATE TABLE IF NOT EXISTS meetings (
-                id TEXT PRIMARY KEY,
-                title TEXT,
-                start_time INTEGER,
-                duration_ms INTEGER,
-                summary_json TEXT, -- JSON containing actionItems, keyPoints, and legacy summary text if needed
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                calendar_event_id TEXT,
-                source TEXT,
-                screenshots_json TEXT
-            );
-        `;
-
-        const createTranscriptsTable = `
-            CREATE TABLE IF NOT EXISTS transcripts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT,
-                speaker TEXT,
-                content TEXT,
-                timestamp_ms INTEGER,
-                FOREIGN KEY(meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
-            );
-        `;
-
-        const createAiInteractionsTable = `
-            CREATE TABLE IF NOT EXISTS ai_interactions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT,
-                type TEXT,
-                timestamp INTEGER,
-                user_query TEXT,
-                ai_response TEXT,
-                metadata_json TEXT, -- JSON for lists or extra data
-                FOREIGN KEY(meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
-            );
-        `;
-
-        this.db.exec(createMeetingsTable);
-        this.db.exec(createTranscriptsTable);
-        this.db.exec(createAiInteractionsTable);
-
-        const createUserProfileTable = `
-            CREATE TABLE IF NOT EXISTS user_profile (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                full_name TEXT NOT NULL,
-                preferred_name TEXT,
-                email TEXT,
-                current_role TEXT,
-                company TEXT,
-                target_role TEXT,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-            );
-        `;
-        this.db.exec(createUserProfileTable);
-
-        // RAG: Semantic chunks with embeddings
-        const createChunksTable = `
-            CREATE TABLE IF NOT EXISTS chunks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT NOT NULL,
-                chunk_index INTEGER NOT NULL,
-                speaker TEXT,
-                start_timestamp_ms INTEGER,
-                end_timestamp_ms INTEGER,
-                cleaned_text TEXT NOT NULL,
-                token_count INTEGER NOT NULL,
-                embedding BLOB,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
-            );
-        `;
-        this.db.exec(createChunksTable);
-
-        // RAG: Meeting-level summaries for global search
-        const createChunkSummariesTable = `
-            CREATE TABLE IF NOT EXISTS chunk_summaries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT NOT NULL UNIQUE,
-                summary_text TEXT NOT NULL,
-                embedding BLOB,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
-            );
-        `;
-        this.db.exec(createChunkSummariesTable);
-
-        // RAG: Embedding queue for retry/failure handling
-        const createEmbeddingQueueTable = `
-            CREATE TABLE IF NOT EXISTS embedding_queue (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id TEXT NOT NULL,
-                chunk_id INTEGER,
-                status TEXT DEFAULT 'pending',
-                retry_count INTEGER DEFAULT 0,
-                error_message TEXT,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                processed_at TEXT
-            );
-        `;
-        this.db.exec(createEmbeddingQueueTable);
-
-        // Create index for chunks lookup
-        try {
-            this.db.exec("CREATE INDEX IF NOT EXISTS idx_chunks_meeting ON chunks(meeting_id)");
-        } catch (e) { /* Index may exist */ }
-
-        // Migration for existing tables
-        try {
-            this.db.exec("ALTER TABLE meetings ADD COLUMN calendar_event_id TEXT");
-        } catch (e) { /* Column likely exists */ }
-
-        try {
-            this.db.exec("ALTER TABLE meetings ADD COLUMN source TEXT");
-        } catch (e) { /* Column likely exists */ }
-
-        try {
-            this.db.exec("ALTER TABLE meetings ADD COLUMN context_json TEXT");
-        } catch (e) { /* Column likely exists */ }
-
-        try {
-            this.db.exec("ALTER TABLE meetings ADD COLUMN is_processed INTEGER DEFAULT 1"); // Default to 1 (true) for existing records
-        } catch (e) { /* Column likely exists */ }
-
-        // Token usage tracking table
-        const createTokenUsageTable = `
-            CREATE TABLE IF NOT EXISTS token_usage (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                provider TEXT NOT NULL,
-                model TEXT NOT NULL,
-                input_tokens INTEGER NOT NULL,
-                output_tokens INTEGER NOT NULL,
-                cost REAL NOT NULL,
-                timestamp TEXT NOT NULL,
-                session_id TEXT
-            );
-        `;
-        this.db.exec(createTokenUsageTable);
-
-        // Create index for token usage queries
-        try {
-            this.db.exec("CREATE INDEX IF NOT EXISTS idx_token_usage_timestamp ON token_usage(timestamp)");
-            this.db.exec("CREATE INDEX IF NOT EXISTS idx_token_usage_provider ON token_usage(provider)");
-        } catch (e) { /* Index may exist */ }
-
-        // Migrations completed
     }
 
     private deleteScreenshotFiles(paths: string[]): void {
@@ -255,7 +189,7 @@ export class DatabaseManager {
                     fs.unlinkSync(screenshotPath);
                 }
             } catch (error) {
-                console.warn(`[DatabaseManager] Failed to delete screenshot ${screenshotPath}:`, error);
+                log.warn(`Failed to delete screenshot ${screenshotPath}:`, error);
             }
         }
     }
@@ -268,10 +202,10 @@ export class DatabaseManager {
         if (!this.db) return null;
 
         const row = this.db.prepare(`
-            SELECT full_name, preferred_name, email, current_role, company, target_role, created_at, updated_at
+            SELECT full_name, preferred_name, email, email_normalized, current_role, company, target_role, created_at, updated_at
             FROM user_profile
             WHERE id = 1
-        `).get() as any;
+        `).get() as UserProfileRow | undefined;
 
         if (!row) return null;
 
@@ -279,6 +213,7 @@ export class DatabaseManager {
             fullName: row.full_name,
             preferredName: row.preferred_name || '',
             email: row.email || '',
+            normalizedEmail: row.email_normalized || row.email || '',
             currentRole: row.current_role || '',
             company: row.company || '',
             targetRole: row.target_role || '',
@@ -287,11 +222,13 @@ export class DatabaseManager {
         };
     }
 
-    public saveUserProfile(profile: UserProfile): boolean {
-        if (!this.db) return false;
+    public saveUserProfile(profile: UserProfile): UserProfileSaveResult {
+        if (!this.db) return { success: false, error: 'Local database is unavailable.' };
 
-        const fullName = profile.fullName?.trim();
-        if (!fullName) return false;
+        const normalized = normalizeUserProfile(profile);
+        if (!normalized.success) {
+            return { success: false, error: 'error' in normalized ? normalized.error : 'Invalid profile.' };
+        }
 
         const now = new Date().toISOString();
 
@@ -303,42 +240,46 @@ export class DatabaseManager {
                     full_name,
                     preferred_name,
                     email,
+                    email_normalized,
                     current_role,
                     company,
                     target_role,
                     created_at,
                     updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     full_name = excluded.full_name,
                     preferred_name = excluded.preferred_name,
                     email = excluded.email,
+                    email_normalized = excluded.email_normalized,
                     current_role = excluded.current_role,
                     company = excluded.company,
                     target_role = excluded.target_role,
                     updated_at = excluded.updated_at
             `).run(
                 1,
-                fullName,
-                profile.preferredName?.trim() || null,
-                profile.email?.trim() || null,
-                profile.currentRole?.trim() || null,
-                profile.company?.trim() || null,
-                profile.targetRole?.trim() || null,
+                normalized.profile.fullName,
+                normalized.profile.preferredName || null,
+                normalized.profile.email,
+                normalized.profile.normalizedEmail,
+                normalized.profile.currentRole || null,
+                normalized.profile.company || null,
+                normalized.profile.targetRole || null,
                 existing?.createdAt || now,
                 now
             );
 
-            return true;
+            const savedProfile = this.getUserProfile();
+            return { success: true, profile: savedProfile || undefined };
         } catch (error) {
-            console.error('[DatabaseManager] Failed to save user profile:', error);
-            return false;
+            log.error('Failed to save user profile:', error);
+            return { success: false, error: error instanceof Error ? error.message : 'Failed to save profile.' };
         }
     }
 
     public saveMeeting(meeting: Meeting, startTimeMs: number, durationMs: number) {
         if (!this.db) {
-            console.error('[DatabaseManager] DB not initialized');
+            log.error('DB not initialized');
             return;
         }
 
@@ -348,8 +289,24 @@ export class DatabaseManager {
         `);
 
         const insertTranscript = this.db.prepare(`
-            INSERT INTO transcripts (meeting_id, speaker, content, timestamp_ms)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO transcripts (
+                meeting_id,
+                speaker,
+                content,
+                timestamp_ms,
+                segment_id,
+                start_timestamp_ms,
+                end_timestamp_ms,
+                source,
+                stt_provider,
+                diarization_provider,
+                speaker_id,
+                speaker_confidence,
+                transcript_confidence,
+                overlap,
+                is_final
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         const insertInteraction = this.db.prepare(`
@@ -385,7 +342,18 @@ export class DatabaseManager {
                         meeting.id,
                         segment.speaker,
                         segment.text,
-                        segment.timestamp
+                        segment.timestamp,
+                        segment.segmentId || null,
+                        segment.startTimestamp ?? segment.timestamp,
+                        segment.endTimestamp ?? segment.timestamp,
+                        segment.source || null,
+                        segment.sttProvider || null,
+                        segment.diarizationProvider || null,
+                        segment.speakerId || null,
+                        segment.speakerConfidence ?? null,
+                        segment.confidence ?? null,
+                        segment.overlap ? 1 : 0,
+                        segment.final === false ? 0 : 1
                     );
                 }
             }
@@ -425,7 +393,7 @@ export class DatabaseManager {
             runTransaction();
             // Successfully saved meeting
         } catch (err) {
-            console.error(`[DatabaseManager] Failed to save meeting ${meeting.id}`, err);
+            log.error(`Failed to save meeting ${meeting.id}`, err);
             throw err;
         }
     }
@@ -437,7 +405,7 @@ export class DatabaseManager {
             const info = stmt.run(title, id);
             return info.changes > 0;
         } catch (error) {
-            console.error(`[DatabaseManager] Failed to update title for meeting ${id}:`, error);
+            log.error(`Failed to update title for meeting ${id}:`, error);
             return false;
         }
     }
@@ -447,7 +415,7 @@ export class DatabaseManager {
 
         try {
             // 1. Get current summary_json
-            const row = this.db.prepare('SELECT summary_json FROM meetings WHERE id = ?').get(id) as any;
+            const row = this.db.prepare('SELECT summary_json FROM meetings WHERE id = ?').get(id) as { summary_json?: string | null } | undefined;
             if (!row) return false;
 
             const existingData = JSON.parse(row.summary_json || '{}');
@@ -479,7 +447,7 @@ export class DatabaseManager {
             return info.changes > 0;
 
         } catch (error) {
-            console.error(`[DatabaseManager] Failed to update summary for meeting ${id}:`, error);
+            log.error(`Failed to update summary for meeting ${id}:`, error);
             return false;
         }
     }
@@ -493,7 +461,7 @@ export class DatabaseManager {
             LIMIT ?
         `);
 
-        const rows = stmt.all(limit) as any[];
+        const rows = stmt.all(limit) as MeetingRow[];
 
         return rows.map(row => {
             const summaryData = JSON.parse(row.summary_json || '{}');
@@ -511,13 +479,13 @@ export class DatabaseManager {
                 duration: durationStr,
                 summary: summaryData.legacySummary || '',
                 detailedSummary: summaryData.detailedSummary,
-                calendarEventId: row.calendar_event_id,
-                source: row.source as any,
+                calendarEventId: row.calendar_event_id ?? undefined,
+                source: row.source === 'calendar' ? 'calendar' : 'manual',
                 // We don't load full transcript/usage for list view to keep it light
-                transcript: [] as any[],
-                usage: [] as any[],
+                transcript: [] as NonNullable<Meeting['transcript']>,
+                usage: [] as NonNullable<Meeting['usage']>,
                 screenshots: [] as string[],
-                context_json: row.context_json
+                context_json: row.context_json ?? undefined
             };
         });
     }
@@ -526,17 +494,17 @@ export class DatabaseManager {
         if (!this.db) return null;
 
         const meetingStmt = this.db.prepare('SELECT * FROM meetings WHERE id = ?');
-        const meetingRow = meetingStmt.get(id) as any;
+        const meetingRow = meetingStmt.get(id) as MeetingRow | undefined;
 
         if (!meetingRow) return null;
 
         // Get Transcript
         const transcriptStmt = this.db.prepare('SELECT * FROM transcripts WHERE meeting_id = ? ORDER BY timestamp_ms ASC');
-        const transcriptRows = transcriptStmt.all(id) as any[];
+        const transcriptRows = transcriptStmt.all(id) as TranscriptRow[];
 
         // Get Usage
         const usageStmt = this.db.prepare('SELECT * FROM ai_interactions WHERE meeting_id = ? ORDER BY timestamp ASC');
-        const usageRows = usageStmt.all(id) as any[];
+        const usageRows = usageStmt.all(id) as AiInteractionRow[];
 
         // Reconstruct
         const summaryData = JSON.parse(meetingRow.summary_json || '{}');
@@ -546,9 +514,20 @@ export class DatabaseManager {
         const durationStr = `${minutes}:${seconds.toString().padStart(2, '0')}`;
 
         const transcript = transcriptRows.map(row => ({
+            segmentId: row.segment_id || undefined,
             speaker: row.speaker,
             text: row.content,
-            timestamp: row.timestamp_ms
+            timestamp: row.timestamp_ms,
+            startTimestamp: row.start_timestamp_ms ?? row.timestamp_ms,
+            endTimestamp: row.end_timestamp_ms ?? row.timestamp_ms,
+            source: row.source || undefined,
+            sttProvider: row.stt_provider || undefined,
+            diarizationProvider: row.diarization_provider || null,
+            speakerId: row.speaker_id || null,
+            speakerConfidence: row.speaker_confidence ?? null,
+            confidence: row.transcript_confidence ?? undefined,
+            overlap: Boolean(row.overlap),
+            final: row.is_final !== 0,
         }));
 
         const usage = usageRows.map(row => {
@@ -563,7 +542,7 @@ export class DatabaseManager {
                         // Special case: for 'followup_questions', earlier we treated 'answer' as the array in memory
                         // UI expects appropriate field. If type is 'followup_questions', usually answer is null and items has the questions.
                     }
-                } catch (e) { }
+                } catch { }
             }
 
             return {
@@ -582,12 +561,12 @@ export class DatabaseManager {
             duration: durationStr,
             summary: summaryData.legacySummary || '',
             detailedSummary: summaryData.detailedSummary,
-            calendarEventId: meetingRow.calendar_event_id,
-            source: meetingRow.source,
+            calendarEventId: meetingRow.calendar_event_id ?? undefined,
+            source: meetingRow.source === 'calendar' ? 'calendar' : 'manual',
             transcript: transcript,
             usage: usage,
             screenshots: screenshotsArray,
-            context_json: meetingRow.context_json
+            context_json: meetingRow.context_json ?? undefined
         };
     }
 
@@ -601,10 +580,10 @@ export class DatabaseManager {
         if (!this.db) return false;
 
         try {
-            const row = this.db.prepare('SELECT screenshots_json FROM meetings WHERE id = ?').get(id) as any;
+            const row = this.db.prepare('SELECT screenshots_json FROM meetings WHERE id = ?').get(id) as { screenshots_json?: string | null } | undefined;
             const stmt = this.db.prepare('DELETE FROM meetings WHERE id = ?');
             const info = stmt.run(id);
-            console.log(`[DatabaseManager] Deleted meeting ${id}. Changes: ${info.changes}`);
+            log.info(`Deleted meeting ${id}. Changes: ${info.changes}`);
             if (info.changes > 0 && row?.screenshots_json) {
                 try {
                     const screenshots = JSON.parse(row.screenshots_json || '[]');
@@ -617,7 +596,7 @@ export class DatabaseManager {
             }
             return info.changes > 0;
         } catch (error) {
-            console.error(`[DatabaseManager] Failed to delete meeting ${id}:`, error);
+            log.error(`Failed to delete meeting ${id}:`, error);
             return false;
         }
     }
@@ -632,7 +611,7 @@ export class DatabaseManager {
             ORDER BY created_at DESC
         `);
 
-        const rows = stmt.all() as any[];
+        const rows = stmt.all() as MeetingRow[];
 
         return rows.map(row => {
             // Reconstruct minimal meeting object for processing
@@ -649,11 +628,11 @@ export class DatabaseManager {
                 duration: durationStr,
                 summary: summaryData.legacySummary || '',
                 detailedSummary: summaryData.detailedSummary,
-                calendarEventId: row.calendar_event_id,
-                source: row.source,
+                calendarEventId: row.calendar_event_id ?? undefined,
+                source: row.source === 'calendar' ? 'calendar' : 'manual',
                 isProcessed: false,
-                transcript: [] as any[], // Fetched separately via getMeetingDetails or manually if needed
-                usage: [] as any[]
+                transcript: [] as NonNullable<Meeting['transcript']>, // Fetched separately via getMeetingDetails or manually if needed
+                usage: [] as NonNullable<Meeting['usage']>
             };
         });
     }
@@ -662,7 +641,7 @@ export class DatabaseManager {
         if (!this.db) return false;
 
         try {
-            const meetingRows = this.db.prepare('SELECT screenshots_json FROM meetings').all() as any[];
+            const meetingRows = this.db.prepare('SELECT screenshots_json FROM meetings').all() as Array<{ screenshots_json?: string | null }>;
             for (const row of meetingRows) {
                 try {
                     const screenshots = JSON.parse(row.screenshots_json || '[]');
@@ -691,7 +670,7 @@ export class DatabaseManager {
             // All data cleared
             return true;
         } catch (error) {
-            console.error('[DatabaseManager] Failed to clear all data:', error);
+            log.error('Failed to clear all data:', error);
             return false;
         }
     }
@@ -702,7 +681,7 @@ export class DatabaseManager {
         // Check if demo meeting already exists
         const existing = this.db.prepare('SELECT id FROM meetings WHERE id = ?').get('demo-meeting');
         if (existing) {
-            console.log('[DatabaseManager] Demo meeting already exists, overwriting with latest version.');
+            log.info('Demo meeting already exists, overwriting with latest version.');
             this.deleteMeeting('demo-meeting');
         }
 
@@ -757,86 +736,29 @@ Click **Live Insights** during a call to view:
 - Type your question and press **Enter** or click **Submit**
 - Enable **Smart Mode** for advanced reasoning and coding assistance
 
-## Screenshots
-- **Full Screen Screenshot**: Cmd + H
-- **Selective Screenshot**: Cmd + Shift + H
+# Key Shortcuts
+- **Draft Answer**: \`Ctrl + J\` (or **What to answer?**)
+- **Capture Screenshot**: \`Ctrl + H\`
+- **Toggle Overlay**: \`Ctrl + B\`
+- **Start / Stop Meeting**: \`F9\`
 
-# Making the Most of Ghost Writer
+# Privacy & Meeting Modes
+Ghost Writer is local-first and free to use with no account required. Audio, transcripts, and notes stay on your PC unless you choose a cloud AI or speech provider, and telemetry is OFF by default.
+- **This PC**: Captures system loopback audio and your microphone as separate channels with built-in echo suppression.
+- **Another device**: Captures your room microphone and uses speaker processing with your optional local voice profile.
+- **Window Privacy**: Overlay visibility controls can reduce capture in supported screen-sharing setups, though exact behavior depends on your meeting client. Use responsibly with appropriate consent.
 
-### Custom Context
-Upload resumes, project briefs, sales scripts, or other documents to tailor responses to your workflow. (coming soon).
-
-### Language Preferences
-Go to **Settings → Language Preferences** to:
-- Change input and output language
-- Enable real-time translation during calls
-
-### Undetectability
-Unlock the **Undetectability** add-on to keep Ghost Writer invisible during screen sharing.
-
-# Interface Basics
-
-- **Dashboard**: Start meetings and view recent activity
-- **Start Session**: Begin a new meeting instantly
-- **Settings**: Configure API keys, language, and visibility
-- **History**: Review past meetings, notes, and transcripts
-
-# API Setup
+# Quick Setup
 
 1. Open **Settings**
-2. Scroll to **Credentials**
-3. Add your API keys:
-   - **Gemini**
-   - **Groq**
-4. To enable real-time transcription, select the location of your **Google Cloud service account JSON file**.
-
-If you don’t already have one, follow the steps below to create it.
-
-# Creating a Google Speech-to-Text Service Account
-
-## 1. Create or Select a Project
-- Open **Google Cloud Console**
-- Create a new project or select an existing one
-- Ensure billing is enabled
-
-## 2. Enable Speech-to-Text API
-- Go to **APIs & Services → Library**
-- Enable **Speech-to-Text API**
-
-## 3. Create a Service Account
-- Navigate to **IAM & Admin → Service Accounts**
-- Click **Create Service Account**
-- **Name**: ghost-writer-stt
-- **Description**: optional
-
-## 4. Assign Permissions
-- Grant the following role: **Speech-to-Text User** (\`roles/speech.client\`)
-
-## 5. Create a JSON Key
-- Open the service account
-- Go to **Keys → Add Key → Create new key**
-- Select **JSON**
-- Download the file
-
-**Once downloaded, return to Settings → Credentials in Ghost Writer and select this file to complete setup.**
-
-# Free Google Cloud Credit (New Users)
-
-New Google Cloud accounts receive **$300 in free credits**, valid for 90 days.
-
-To activate:
-1. Visit [cloud.google.com](https://cloud.google.com)
-2. Click **Get started for free**
-3. Sign in with a Google account
-4. Add billing details (card required)
-5. Activate the free trial
-
-The credit can be used for Speech-to-Text and is sufficient for extended testing and regular usage.
+2. **AI Models / Credentials**: Connect local **Ollama** for 100% offline inference, or add your own API key (Gemini, Groq, OpenAI, Claude, OpenRouter, NVIDIA, DeepSeek).
+3. **Audio & Speech**: Choose offline **Local Native STT** (1-click Parakeet / Moonshine / Whisper download) or enter a **Deepgram** API key.
+4. **Context Grounding**: Add your Resume, Job Description, Project Knowledge, or Session Agenda to ground every answer in your real background.
 
 # Support
 
-If you need help with setup or usage, contact us anytime at:
-ghostwriter.contact@gmail.com`;
+Report bugs or request features at:
+https://github.com/lazylabsai/Ghost_Writer/issues`;
 
         const demoMeeting: Meeting = {
             id: demoId,
@@ -869,7 +791,7 @@ ghostwriter.contact@gmail.com`;
                 { speaker: 'user', text: "Can I take screenshots during calls?", timestamp: 45000 },
                 { speaker: 'interviewer', text: "Yes! Press Cmd+H for full screen or Cmd+Shift+H to select an area. The AI will analyze it and help you.", timestamp: 50000 },
                 { speaker: 'user', text: "How do I hide Ghost Writer during screen share?", timestamp: 60000 },
-                { speaker: 'interviewer', text: "Press Cmd+B to toggle visibility anytime. You can also enable undetectable mode in settings.", timestamp: 65000 },
+                { speaker: 'interviewer', text: "Press Ctrl+B on Windows to toggle visibility. Ghost Mode may reduce capture in supported tools, but it is not guaranteed; test your exact screen-sharing setup first.", timestamp: 65000 },
                 { speaker: 'user', text: "This is amazing. What happens after the call?", timestamp: 75000 },
                 { speaker: 'interviewer', text: "You get detailed meeting notes with action items, key points, full transcript, and a log of all AI interactions.", timestamp: 80000 }
             ],
@@ -916,7 +838,7 @@ ghostwriter.contact@gmail.com`;
             ORDER BY timestamp DESC
         `);
 
-        const rows = stmt.all(cutoffDate.toISOString()) as any[];
+        const rows = stmt.all(cutoffDate.toISOString()) as TokenUsageRow[];
         return rows.map(row => ({
             id: row.id,
             provider: row.provider,
@@ -925,7 +847,7 @@ ghostwriter.contact@gmail.com`;
             outputTokens: row.output_tokens,
             cost: row.cost,
             timestamp: new Date(row.timestamp),
-            sessionId: row.session_id
+            sessionId: row.session_id ?? undefined
         }));
     }
 
@@ -938,7 +860,7 @@ ghostwriter.contact@gmail.com`;
             ORDER BY timestamp DESC
         `);
 
-        const rows = stmt.all(sessionId) as any[];
+        const rows = stmt.all(sessionId) as TokenUsageRow[];
         return rows.map(row => ({
             id: row.id,
             provider: row.provider,
@@ -947,7 +869,7 @@ ghostwriter.contact@gmail.com`;
             outputTokens: row.output_tokens,
             cost: row.cost,
             timestamp: new Date(row.timestamp),
-            sessionId: row.session_id
+            sessionId: row.session_id ?? undefined
         }));
     }
 }

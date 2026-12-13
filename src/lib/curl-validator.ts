@@ -3,7 +3,7 @@ import curl2Json from "@bany/curl-to-json";
 export interface CurlValidationResult {
     isValid: boolean;
     message?: string;
-    json?: any;
+    json?: ReturnType<typeof curl2Json>;
 }
 
 export const validateCurl = (curl: string): CurlValidationResult => {
@@ -31,7 +31,7 @@ export const validateCurl = (curl: string): CurlValidationResult => {
         }
 
         return { isValid: true, json };
-    } catch (error) {
+    } catch {
         return {
             isValid: false,
             message:

@@ -14,18 +14,34 @@ export interface SetupWizardOllamaStatus {
     error?: string;
 }
 
-export interface SetupWizardWhisperStatus {
-    hasBinary: boolean;
-    hasModel: boolean;
-    hasOperationalServer?: boolean;
+export interface SetupWizardLocalSttStatus {
+    selectedModelId: string;
+    selectedModel?: {
+        id: string;
+        name: string;
+        isDownloaded: boolean;
+        isDownloading: boolean;
+        progress?: number;
+    };
+    models?: Array<{
+        id: string;
+        name: string;
+        isDownloaded: boolean;
+        isDownloading: boolean;
+        isRecommended?: boolean;
+    }>;
     isDownloading: boolean;
-    selectedModel: string;
+    downloadingModel: string | null;
 }
 
 export interface SetupWizardFullPrivacyStatus {
     enabled: boolean;
-    localWhisperReady: boolean;
-    localWhisperModelReady: boolean;
+    activeSttProvider: string;
+    localNativeReady: boolean;
+    localNativeModelReady: boolean;
+    localSttReady: boolean;
+    localSttModelReady: boolean;
+    localSttDownloading: boolean;
     ollamaReachable: boolean;
     localTextModelReady: boolean;
     localVisionModelReady: boolean;
@@ -36,29 +52,60 @@ export interface SetupWizardFullPrivacyStatus {
 export interface SetupWizardSystemInfo {
     gpu: SetupWizardGpuStatus | null;
     ollama: SetupWizardOllamaStatus | null;
-    whisper: SetupWizardWhisperStatus | null;
+    localStt: SetupWizardLocalSttStatus | null;
     fullPrivacy: SetupWizardFullPrivacyStatus | null;
 }
 
-export function getRecommendedWhisperModel(vramGB: number | undefined, currentModel: string): string {
-    if (typeof vramGB !== 'number' || Number.isNaN(vramGB)) {
-        return currentModel;
-    }
+export type RecommendedLocalSttEngine = 'local-native';
 
-    if (vramGB >= 8) return 'medium';
-    if (vramGB >= 4) return 'small';
-    if (vramGB > 0) return 'base';
+export function getRecommendedLocalSttEngine(_vramGB?: number): RecommendedLocalSttEngine {
+    return 'local-native';
+}
 
-    return currentModel;
+export function getLocalSttEngineLabel(_engine: RecommendedLocalSttEngine): string {
+    return 'Local Native STT';
+}
+
+export function isLocalSttOperational(
+    engine: RecommendedLocalSttEngine,
+    localStt: SetupWizardLocalSttStatus | null
+): boolean {
+    return engine === 'local-native' && Boolean(localStt?.selectedModel?.isDownloaded);
+}
+
+export function isCloudOllamaModelName(modelName?: string): boolean {
+    const normalized = (modelName || '').trim().toLowerCase();
+    return normalized.includes(':cloud') || /-cloud(?::[^:]*)?$/.test(normalized);
+}
+
+export function hasLocalOllamaModel(status: SetupWizardOllamaStatus | null): boolean {
+    return Boolean(status?.models?.some(model => model.name && !isCloudOllamaModelName(model.name)));
 }
 
 export function hasCompletedDiagnosis(systemInfo: SetupWizardSystemInfo): boolean {
     return Boolean(
         systemInfo.gpu &&
         systemInfo.ollama &&
-        systemInfo.whisper &&
+        systemInfo.localStt &&
         systemInfo.fullPrivacy
     );
+}
+
+function getEffectiveLocalSttReadiness(status: SetupWizardFullPrivacyStatus): {
+    localSttReady: boolean;
+    localSttModelReady: boolean;
+} {
+    if (typeof status.localSttReady === 'boolean' && typeof status.localSttModelReady === 'boolean') {
+        return {
+            localSttReady: status.localSttReady,
+            localSttModelReady: status.localSttModelReady,
+        };
+    }
+
+    return {
+        localSttReady: Boolean(status.localNativeReady),
+        localSttModelReady: Boolean(status.localNativeModelReady),
+    };
 }
 
 export function isBlockedByFullPrivacy(systemInfo: SetupWizardSystemInfo): boolean {
@@ -67,11 +114,20 @@ export function isBlockedByFullPrivacy(systemInfo: SetupWizardSystemInfo): boole
         return false;
     }
 
+    const { localSttReady, localSttModelReady } = getEffectiveLocalSttReadiness(status);
+
     return (
-        !status.localWhisperReady ||
-        !status.localWhisperModelReady ||
+        !localSttReady ||
+        !localSttModelReady ||
         !status.ollamaReachable ||
         !status.localTextModelReady
+    );
+}
+
+export function isLocalSttDownloading(systemInfo: SetupWizardSystemInfo): boolean {
+    return Boolean(
+        systemInfo.fullPrivacy?.localSttDownloading ||
+        systemInfo.localStt?.isDownloading
     );
 }
 
@@ -84,7 +140,7 @@ export function canProceedFromDiagnosis(systemInfo: SetupWizardSystemInfo): bool
         return true;
     }
 
-    if (systemInfo.whisper?.isDownloading) {
+    if (isLocalSttDownloading(systemInfo)) {
         return false;
     }
 

@@ -1,20 +1,21 @@
 import { EventEmitter } from 'events';
-import { app } from 'electron';
-import path from 'path';
+import type { NativeAudioModuleBindings, NativeAudioMonitor } from './nativeAudioTypes';
+import { logger } from '../utils/logger';
+const log = logger.createChild('MicrophoneCapture');
 
 // Load the native module
-let NativeModule: any = null;
+let NativeModule: NativeAudioModuleBindings | null = null;
 
 try {
-    NativeModule = require('ghost-writer-audio');
+    NativeModule = require('ghost-writer-audio') as NativeAudioModuleBindings;
 } catch (e) {
-    console.error('[MicrophoneCapture] Failed to load native module:', e);
+    log.error('Failed to load native module:', e);
 }
 
 const { MicrophoneCapture: RustMicCapture } = NativeModule || {};
 
 export class MicrophoneCapture extends EventEmitter {
-    private monitor: any = null;
+    private monitor: NativeAudioMonitor | null = null;
     private isRecording: boolean = false;
     private deviceId: string | null = null;
     private static isNativeAvailable: boolean = !!RustMicCapture;
@@ -23,15 +24,15 @@ export class MicrophoneCapture extends EventEmitter {
         super();
         this.deviceId = deviceId || null;
         if (!RustMicCapture) {
-            console.error('[MicrophoneCapture] Rust class implementation not found.');
+            log.error('Rust class implementation not found.');
             MicrophoneCapture.isNativeAvailable = false;
         } else {
-            console.log(`[MicrophoneCapture] Initialized wrapper. Device ID: ${this.deviceId || 'default'}`);
+            log.info(`Initialized wrapper. Device ID: ${this.deviceId || 'default'}`);
             try {
-                console.log('[MicrophoneCapture] Creating native monitor (Eager Init)...');
+                log.info('Creating native monitor (Eager Init)...');
                 this.monitor = new RustMicCapture(this.deviceId);
             } catch (e) {
-                console.error('[MicrophoneCapture] Failed to create native monitor:', e);
+                log.error('Failed to create native monitor:', e);
                 // RE-THROW so callers can catch and fall back to default device
                 throw e;
             }
@@ -54,14 +55,14 @@ export class MicrophoneCapture extends EventEmitter {
         if (this.isRecording) return;
 
         if (!RustMicCapture) {
-            console.error('[MicrophoneCapture] Cannot start: Rust module missing');
+            log.error('Cannot start: Rust module missing');
             return;
         }
 
         // Monitor should be ready from constructor
         // Monitor should be ready from constructor
         if (!this.monitor) {
-            console.log('[MicrophoneCapture] Monitor not initialized. Re-initializing...');
+            log.info('Monitor not initialized. Re-initializing...');
             try {
                 this.monitor = new RustMicCapture(this.deviceId);
             } catch (e) {
@@ -71,7 +72,7 @@ export class MicrophoneCapture extends EventEmitter {
         }
 
         try {
-            console.log('[MicrophoneCapture] Starting native capture...');
+            log.info('Starting native capture...');
 
             this.monitor.start((chunk: Uint8Array) => {
                 if (chunk && chunk.length > 0) {
@@ -82,7 +83,7 @@ export class MicrophoneCapture extends EventEmitter {
             this.isRecording = true;
             this.emit('start');
         } catch (error) {
-            console.error('[MicrophoneCapture] Failed to start:', error);
+            log.error('Failed to start:', error);
             this.emit('error', error);
         }
     }
@@ -93,11 +94,11 @@ export class MicrophoneCapture extends EventEmitter {
     public stop(): void {
         if (!this.isRecording) return;
 
-        console.log('[MicrophoneCapture] Stopping capture...');
+        log.info('Stopping capture...');
         try {
             this.monitor?.stop();
         } catch (e) {
-            console.error('[MicrophoneCapture] Error stopping:', e);
+            log.error('Error stopping:', e);
         }
 
         // DO NOT destroy monitor here. Keep it alive for seamless restart.

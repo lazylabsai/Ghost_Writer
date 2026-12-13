@@ -81,13 +81,13 @@ Before making changes, familiarize yourself with the [Architecture](ARCHITECTURE
 
 | Directory | What goes here |
 |-----------|---------------|
-| `electron/audio/` | Audio capture and whisper transcription |
+| `electron/audio/` | Audio capture, Local Native STT, and diarization |
 | `electron/llm/` | LLM processing pipeline (prompts, intent classification) |
 | `electron/rag/` | RAG pipeline (embeddings, vector store) |
 | `electron/services/` | Credential management, install tracking |
 | `electron/ipc/` | IPC handler modules |
 | `src/components/` | React UI components |
-| `native-module/src/` | Rust native audio capture |
+| `electron/native/src/` | Rust native audio capture |
 
 ---
 
@@ -120,7 +120,7 @@ When reporting bugs, please include:
 
 We welcome feature ideas! When proposing features:
 
-1. Check existing [issues](https://github.com/Sasidhar-7302/Ghost_Writer/issues) to avoid duplicates
+1. Check existing [issues](https://github.com/lazylabsai/Ghost_Writer/issues) to avoid duplicates
 2. Describe the **use case**, not just the solution
 3. Consider backward compatibility
 4. Note any performance implications
@@ -129,4 +129,4 @@ We welcome feature ideas! When proposing features:
 
 ## ⚖️ License
 
-By contributing, you agree that your contributions will be licensed under the [AGPL-3.0 License](LICENSE).
+By contributing, you agree that your contributions will be licensed under the [Ghost Writer Proprietary License](LICENSE).

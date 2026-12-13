@@ -1,10 +1,12 @@
-import { app, safeStorage, shell, net } from 'electron';
+import { app, safeStorage, shell } from 'electron';
 import axios from 'axios';
 import http from 'http';
 import url from 'url';
 import fs from 'fs';
 import path from 'path';
 import { EventEmitter } from 'events';
+import { logger } from '../utils/logger';
+const log = logger.createChild('CalendarManager');
 
 // Configuration
 // In a real app, these should be in environment variables or build configs
@@ -23,6 +25,22 @@ export function isGoogleCalendarConfigured(): boolean {
     return GOOGLE_CLIENT_ID !== DEFAULT_GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET !== DEFAULT_GOOGLE_CLIENT_SECRET;
 }
 
+interface GoogleTokenResponse {
+    access_token: string;
+    refresh_token?: string;
+    expires_in: number;
+}
+
+interface GoogleCalendarApiItem {
+    id: string;
+    summary?: string;
+    description?: string;
+    hangoutLink?: string;
+    start: { dateTime?: string; date?: string };
+    end: { dateTime?: string; date?: string };
+    attendees?: Array<{ email?: string; displayName?: string }>;
+}
+
 export interface CalendarEvent {
     id: string;
     title: string;
@@ -30,6 +48,7 @@ export interface CalendarEvent {
     endTime: string; // ISO
     link?: string;
     source: 'google';
+    attendees?: Array<{ email?: string; displayName?: string }>;
 }
 
 export class CalendarManager extends EventEmitter {
@@ -156,7 +175,7 @@ export class CalendarManager extends EventEmitter {
 
             this.handleTokenResponse(response.data);
         } catch (error) {
-            console.error('[CalendarManager] Token exchange failed:', error);
+            log.error('Token exchange failed:', error);
             throw error;
         }
     }
@@ -170,7 +189,7 @@ export class CalendarManager extends EventEmitter {
             return;
         }
 
-        console.log('[CalendarManager] Refreshing state (Reality Reconciliation)...');
+        log.info('Refreshing state (Reality Reconciliation)...');
 
         // 1. Reset Soft Heuristics
         // Clear existing reminder timeouts to prevent double scheduling or stale alerts
@@ -182,7 +201,7 @@ export class CalendarManager extends EventEmitter {
             // Force fetch will also re-schedule reminders based on NEW time
             await this.getUpcomingEvents(true);
         } else {
-            console.log('[CalendarManager] Calendar not connected, skipping fetch.');
+            log.info('Calendar not connected, skipping fetch.');
         }
 
         // 3. Emit update to UI
@@ -191,7 +210,7 @@ export class CalendarManager extends EventEmitter {
         this.emit('events-updated');
     }
 
-    private handleTokenResponse(data: any) {
+    private handleTokenResponse(data: GoogleTokenResponse) {
         this.accessToken = data.access_token;
         if (data.refresh_token) {
             this.refreshToken = data.refresh_token; // Only returned on first consent
@@ -220,7 +239,7 @@ export class CalendarManager extends EventEmitter {
 
             this.handleTokenResponse(response.data);
         } catch (error) {
-            console.error('[CalendarManager] Token refresh failed:', error);
+            log.error('Token refresh failed:', error);
             // If refresh fails (e.g. revoked), disconnect
             this.disconnect();
         }
@@ -232,7 +251,7 @@ export class CalendarManager extends EventEmitter {
 
     private saveTokens() {
         if (!safeStorage.isEncryptionAvailable()) {
-            console.warn('[CalendarManager] Encryption not available, skipping token save');
+            log.warn('Encryption not available, skipping token save');
             return;
         }
 
@@ -269,7 +288,7 @@ export class CalendarManager extends EventEmitter {
                 }
             }
         } catch (error) {
-            console.error('[CalendarManager] Failed to load tokens:', error);
+            log.error('Failed to load tokens:', error);
         }
     }
 
@@ -319,7 +338,7 @@ export class CalendarManager extends EventEmitter {
             sound: true
         });
 
-        notif.on('action', (event_unused: any, index: number) => {
+        notif.on('action', (_event: unknown, index: number) => {
             if (index === 0) {
                 // Start Meeting
                 // We need to tell the main process to open window and start meeting
@@ -340,7 +359,7 @@ export class CalendarManager extends EventEmitter {
     // Fetch Logic
     // =========================================================================
 
-    public async getUpcomingEvents(force: boolean = false): Promise<CalendarEvent[]> {
+    public async getUpcomingEvents(_force: boolean = false): Promise<CalendarEvent[]> {
         if (!isGoogleCalendarConfigured()) return [];
         if (!this.isConnected || !this.accessToken) return [];
 
@@ -373,10 +392,10 @@ export class CalendarManager extends EventEmitter {
                 }
             });
 
-            const items = response.data.items || [];
+            const items = (response.data.items || []) as GoogleCalendarApiItem[];
 
             return items
-                .filter((item: any) => {
+                .filter((item) => {
                     // Filter: >= 5 mins, no all-day
                     if (!item.start.dateTime || !item.end.dateTime) return false; // All-day events have .date instead of .dateTime
 
@@ -386,23 +405,24 @@ export class CalendarManager extends EventEmitter {
 
                     return durationMins >= 5;
                 })
-                .map((item: any) => ({
+                .map((item) => ({
                     id: item.id,
                     title: item.summary || '(No Title)',
-                    startTime: item.start.dateTime,
-                    endTime: item.end.dateTime,
+                    startTime: item.start.dateTime!,
+                    endTime: item.end.dateTime!,
                     link: this.resolveMeetingLink(item),
-                    source: 'google'
+                    source: 'google' as const,
+                    attendees: Array.isArray(item.attendees) ? item.attendees : undefined,
                 }));
 
         } catch (error) {
-            console.error('[CalendarManager] Failed to fetch events:', error);
+            log.error('Failed to fetch events:', error);
             return [];
         }
     }
 
     // Intelligent Link Extraction
-    private resolveMeetingLink(item: any): string | undefined {
+    private resolveMeetingLink(item: GoogleCalendarApiItem): string | undefined {
         // 1. Prefer explicit Hangout link (Google Meet) if valid
         if (item.hangoutLink) return item.hangoutLink;
 

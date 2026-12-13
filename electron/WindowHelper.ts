@@ -2,6 +2,8 @@
 import { BrowserWindow, screen, app } from "electron"
 import { AppState } from "./main"
 import path from "node:path"
+import { logger } from './utils/logger';
+const log = logger.createChild('WindowHelper');
 
 const isDev = process.env.NODE_ENV === "development" && !app.isPackaged;
 
@@ -172,7 +174,7 @@ export class WindowHelper {
       this.launcherWindow = new BrowserWindow(launcherSettings)
       // Quick answer
     } catch (err) {
-      console.error('[WindowHelper] Failed to create BrowserWindow:', err);
+      log.error('Failed to create BrowserWindow:', err);
       return;
     }
 
@@ -180,10 +182,10 @@ export class WindowHelper {
     // Can be enabled via stealth mode toggle: this.setContentProtection(true)
 
     this.launcherWindow.loadURL(`${startUrl}?window=launcher`)
-      .catch((e) => { console.error("[WindowHelper] Failed to load URL:", e) })
+      .catch((e) => { log.error("Failed to load URL:", e) })
 
     this.launcherWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription) => {
-      console.error(`[WindowHelper] did-fail-load: ${errorCode} ${errorDescription}`);
+      log.error(`did-fail-load: ${errorCode} ${errorDescription}`);
     });
 
     // DevTools handling removed for production

@@ -1,15 +1,15 @@
 // ProcessingHelper.ts
 
 import { AppState } from "./main"
+import { getErrorMessage } from "../shared/errorUtils"
+import type { ProblemParameter, ProblemTestCase } from "../shared/ipcTypes"
 import { LLMHelper } from "./LLMHelper"
 import { CredentialsManager } from "./services/CredentialsManager"
 import dotenv from "dotenv"
+import { logger } from './utils/logger';
+const log = logger.createChild('ProcessingHelper');
 
 dotenv.config({ quiet: true })
-
-const isDev = process.env.NODE_ENV === "development"
-const isDevTest = process.env.IS_DEV_TEST === "true"
-const MOCK_API_WAIT_TIME = Number(process.env.MOCK_API_WAIT_TIME) || 500
 
 export class ProcessingHelper {
   private appState: AppState
@@ -38,7 +38,7 @@ export class ProcessingHelper {
 
       // Allow initializing without key (will be loaded in loadStoredCredentials or via Settings)
       if (!apiKey) {
-        console.warn("[ProcessingHelper] GEMINI_API_KEY not found in env. Will try CredentialsManager after ready.")
+        log.warn("GEMINI_API_KEY not found in env. Will try CredentialsManager after ready.")
       }
 
       this.llmHelper = new LLMHelper(apiKey)
@@ -95,16 +95,16 @@ export class ProcessingHelper {
 
     this.llmHelper.setAirGapMode(airGapMode);
 
-    console.log(`[ProcessingHelper] Checking stored preference: ${modelPreference || 'MISSING'}`);
+    log.info(`Checking stored preference: ${modelPreference || 'MISSING'}`);
     if (savedOllamaModel) {
-      console.log(`[ProcessingHelper] Found saved Ollama model: ${savedOllamaModel}`);
+      log.info(`Found saved Ollama model: ${savedOllamaModel}`);
     }
 
     const hasCloudKey = !!(geminiKey || groqKey || openaiKey || claudeKey || nvidiaKey || deepseekKey);
     const shouldPreferOllama = airGapMode || process.env.USE_OLLAMA === "true" || !hasCloudKey;
 
     if (modelPreference) {
-      console.log(`[ProcessingHelper] Applying saved model preference: ${modelPreference}`);
+      log.info(`Applying saved model preference: ${modelPreference}`);
       if (modelPreference.startsWith('ollama-')) {
         const ollamaModelName = modelPreference.replace('ollama-', '');
         await this.llmHelper.switchToOllama(ollamaModelName, this.defaultOllamaUrl);
@@ -114,10 +114,10 @@ export class ProcessingHelper {
       }
     } else if (savedOllamaModel) {
       // Support for older settings where only ollamaModel was set
-      console.log(`[ProcessingHelper] Falling back to saved Ollama model: ${savedOllamaModel}`);
+      log.info(`Falling back to saved Ollama model: ${savedOllamaModel}`);
       await this.llmHelper.switchToOllama(savedOllamaModel, this.defaultOllamaUrl);
     } else if (shouldPreferOllama) {
-      console.log('[ProcessingHelper] No saved model preference found. Resolving best available Ollama model...');
+      log.info('No saved model preference found. Resolving best available Ollama model...');
       await this.llmHelper.switchToOllama(undefined, this.defaultOllamaUrl);
     } else {
       // Default fallback if no preference saved
@@ -135,10 +135,10 @@ export class ProcessingHelper {
 
       // CRITICAL: Retry pending embeddings now that we have a key
       // This ensures any meetings that failed or were queued during startup get processed
-      ragManager.retryPendingEmbeddings().catch(console.error);
+      ragManager.retryPendingEmbeddings().catch((err: unknown) => log.error('Failed to retry pending embeddings:', err));
 
       // CRITICAL: Ensure demo meeting has chunks
-      ragManager.ensureDemoMeetingProcessed().catch(console.error);
+      ragManager.ensureDemoMeetingProcessed().catch((err: unknown) => log.error('Failed to process demo meeting:', err));
 
       // CRITICAL: Cleanup stale queue items to prevent "Chunk not found" errors
       ragManager.cleanupStaleQueueItems();
@@ -171,18 +171,18 @@ export class ProcessingHelper {
         const imageResult = await this.llmHelper.analyzeImageFile(lastPath);
         const problemInfo = {
           problem_statement: imageResult.text,
-          input_format: { description: "Generated from screenshot", parameters: [] as any[] },
+          input_format: { description: "Generated from screenshot", parameters: [] as ProblemParameter[] },
           output_format: { description: "Generated from screenshot", type: "string", subtype: "text" },
           complexity: { time: "N/A", space: "N/A" },
-          test_cases: [] as any[],
+          test_cases: [] as ProblemTestCase[],
           validation_type: "manual",
           difficulty: "custom"
         };
         mainWindow.webContents.send(this.appState.PROCESSING_EVENTS.PROBLEM_EXTRACTED, problemInfo);
         this.appState.setProblemInfo(problemInfo);
-      } catch (error: any) {
+      } catch (error: unknown) {
         // console.error("Image processing error:", error)
-        mainWindow.webContents.send(this.appState.PROCESSING_EVENTS.INITIAL_SOLUTION_ERROR, error.message)
+        mainWindow.webContents.send(this.appState.PROCESSING_EVENTS.INITIAL_SOLUTION_ERROR, getErrorMessage(error))
       } finally {
         this.currentProcessingAbortController = null
       }
@@ -223,11 +223,11 @@ export class ProcessingHelper {
           debugResult
         )
 
-      } catch (error: any) {
+      } catch (error: unknown) {
         // console.error("Debug processing error:", error)
         mainWindow.webContents.send(
           this.appState.PROCESSING_EVENTS.DEBUG_ERROR,
-          error.message
+          getErrorMessage(error)
         )
       } finally {
         this.currentExtraProcessingAbortController = null

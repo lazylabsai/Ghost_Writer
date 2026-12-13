@@ -1,23 +1,35 @@
-import { SupabaseClient, createClient } from '@supabase/supabase-js';
+import { SupabaseClient } from '@supabase/supabase-js';
 import { launchConfig } from '../config/launchConfig';
 import { CredentialsManager } from './CredentialsManager';
 import { LicenseManager } from './LicenseManager';
+import { createSupabaseClientForDesktop } from './SupabaseClientFactory';
+import { logger } from '../utils/logger';
+const log = logger.createChild('AnalyticsManager');
 
 const HEARTBEAT_INTERVAL_MS = 1000 * 60 * 5; // 5 minutes
 
 export class AnalyticsManager {
     private static instance: AnalyticsManager;
-    private supabase: SupabaseClient;
+    private supabase: SupabaseClient | null = null;
+    private supabaseInitialized: boolean = false;
     private heartbeatInterval: NodeJS.Timeout | null = null;
     private isMeetingInProgress: boolean = false;
     private meetingStartTime: number | null = null;
     private currentMode: 'meeting' | 'interview' = 'meeting';
 
     private constructor() {
-        this.supabase = createClient(
-            launchConfig.remoteServices.supabaseUrl,
-            launchConfig.remoteServices.supabaseAnonKey
-        );
+        // Initialize Supabase lazily only when telemetry is enabled.
+    }
+
+    private getSupabaseClient(): SupabaseClient | null {
+        if (!this.isTelemetryEnabled()) {
+            return null;
+        }
+        if (!this.supabaseInitialized) {
+            this.supabase = createSupabaseClientForDesktop('AnalyticsManager');
+            this.supabaseInitialized = true;
+        }
+        return this.supabase;
     }
 
     public static getInstance(): AnalyticsManager {
@@ -38,7 +50,7 @@ export class AnalyticsManager {
 
         if (this.heartbeatInterval) return;
 
-        console.log('[AnalyticsManager] Starting usage tracking heartbeat...');
+        log.info('Starting usage tracking heartbeat...');
 
         // Initial heartbeat (doesn't add time, just updates last_seen)
         this.sendHeartbeat(0);
@@ -68,7 +80,7 @@ export class AnalyticsManager {
         this.isMeetingInProgress = true;
         this.currentMode = mode;
         this.meetingStartTime = Date.now();
-        console.log(`[AnalyticsManager] ${mode} started tracking...`);
+        log.info(`${mode} started tracking...`);
     }
 
     /**
@@ -81,7 +93,7 @@ export class AnalyticsManager {
         const durationSeconds = (Date.now() - this.meetingStartTime) / 1000;
         const durationMinutes = Math.round(durationSeconds / 60);
 
-        console.log(`[AnalyticsManager] ${this.currentMode} ended. Duration: ${durationMinutes} minutes.`);
+        log.info(`${this.currentMode} ended. Duration: ${durationMinutes} minutes.`);
 
         // Report to Enterprise Analytics (metadata only)
         this.reportMeetingSession({
@@ -105,15 +117,16 @@ export class AnalyticsManager {
         outputTokens: number;
         cost: number;
         durationMs: number;
-        metadata?: any;
+        metadata?: unknown;
     }): Promise<void> {
-        if (!this.isTelemetryEnabled()) return;
+        const supabase = this.getSupabaseClient();
+        if (!supabase) return;
         try {
             const license = LicenseManager.getInstance();
             const state = license.getState();
             if (!state || !state.machineId) return;
 
-            const { error } = await this.supabase.rpc('log_enterprise_interaction', {
+            const { error } = await supabase.rpc('log_enterprise_interaction', {
                 p_machine_id: state.machineId,
                 p_event_type: params.eventType || 'ai_interaction',
                 p_provider: params.provider,
@@ -126,15 +139,15 @@ export class AnalyticsManager {
             });
 
             if (error) {
-                // If RPC doesn't exist yet, we fail silently to not disrupt the app
                 if (error.code === 'P0001' || error.message.includes('function does not exist')) {
-                    console.warn('[AnalyticsManager] log_enterprise_interaction RPC not found. Skipping.');
+                    log.warn('log_enterprise_interaction RPC not found. Skipping.');
                 } else {
-                    console.error('[AnalyticsManager] Interaction logging failed:', error.message);
+                    log.error('Interaction logging failed:', error.message);
                 }
             }
-        } catch (err: any) {
-            console.error('[AnalyticsManager] Interaction logging error:', err?.message);
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            log.error('Interaction logging error:', message);
         }
     }
 
@@ -144,15 +157,16 @@ export class AnalyticsManager {
     public async reportMeetingSession(params: {
         duration_ms: number;
         summary_status: string;
-        metadata?: any;
+        metadata?: Record<string, unknown>;
     }): Promise<void> {
-        if (!this.isTelemetryEnabled()) return;
+        const supabase = this.getSupabaseClient();
+        if (!supabase) return;
         try {
             const license = LicenseManager.getInstance();
             const state = license.getState();
             if (!state || !state.machineId) return;
 
-            await this.supabase.rpc('log_enterprise_interaction', {
+            await supabase.rpc('log_enterprise_interaction', {
                 p_machine_id: state.machineId,
                 p_event_type: 'meeting_summary',
                 p_provider: 'none',
@@ -166,22 +180,23 @@ export class AnalyticsManager {
                     status: params.summary_status
                 }
             });
-        } catch (err) {
+        } catch {
             // Silently fail if DB not prepared
         }
     }
 
     /**
-     * Report a business event (e.g., checkout_started, checkout_completed)
+     * Report a business event
      */
-    public async reportBusinessEvent(eventType: string, metadata?: any): Promise<void> {
-        if (!this.isTelemetryEnabled()) return;
+    public async reportBusinessEvent(eventType: string, metadata?: unknown): Promise<void> {
+        const supabase = this.getSupabaseClient();
+        if (!supabase) return;
         try {
             const license = LicenseManager.getInstance();
             const state = license.getState();
             if (!state || !state.machineId) return;
 
-            await this.supabase.rpc('log_enterprise_interaction', {
+            await supabase.rpc('log_enterprise_interaction', {
                 p_machine_id: state.machineId,
                 p_event_type: eventType,
                 p_provider: 'none',
@@ -192,8 +207,8 @@ export class AnalyticsManager {
                 p_duration_ms: 0,
                 p_metadata: metadata || {}
             });
-            console.log(`[AnalyticsManager] Business event reported: ${eventType}`);
-        } catch (err) {
+            log.info(`Business event reported: ${eventType}`);
+        } catch {
             // Silently fail to protect user experience
         }
     }
@@ -202,29 +217,30 @@ export class AnalyticsManager {
      * Send heartbeat to Supabase RPC
      */
     private async sendHeartbeat(minutes: number, mode?: string): Promise<void> {
-        if (!this.isTelemetryEnabled()) return;
+        const supabase = this.getSupabaseClient();
+        if (!supabase) return;
         try {
             const license = LicenseManager.getInstance();
             const state = license.getState();
 
             if (!state || !state.machineId) {
-                // If license manager hasn't initialized yet, try to wait or skip
                 return;
             }
 
-            const { error } = await this.supabase.rpc('update_analytics_heartbeat', {
+            const { error } = await supabase.rpc('update_analytics_heartbeat', {
                 p_machine_id: state.machineId,
                 p_minutes_to_add: minutes,
                 p_mode: mode || null
             });
 
             if (error) {
-                console.error('[AnalyticsManager] Heartbeat failed:', error.message);
+                log.error('Heartbeat failed:', error.message);
             } else {
-                console.log(`[AnalyticsManager] Heartbeat sent (+${minutes}m${mode ? `, mode: ${mode}` : ''})`);
+                log.info(`Heartbeat sent (+${minutes}m${mode ? `, mode: ${mode}` : ''})`);
             }
-        } catch (err: any) {
-            console.error('[AnalyticsManager] Heartbeat error:', err?.message);
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            log.error('Heartbeat error:', message);
         }
     }
 

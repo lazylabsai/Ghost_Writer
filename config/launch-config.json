@@ -15,30 +15,24 @@
     "checksumsFileName": "checksums.txt",
     "notesFileName": "release-notes.md",
     "windowsInstallerName": "Ghost.Writer.Setup.exe",
-    "macZipName": "Ghost.Writer.arm64.zip",
-    "macDmgName": "Ghost.Writer.arm64.dmg",
     "installScriptWindows": "install.ps1",
-    "installScriptMac": "install.sh",
     "supportedPlatforms": [
       {
         "id": "windows-x64",
         "platform": "windows",
         "arch": "x64",
         "label": "Windows x64"
-      },
-      {
-        "id": "macos-arm64",
-        "platform": "macos",
-        "arch": "arm64",
-        "label": "macOS arm64"
       }
     ]
   },
   "remoteServices": {
     "supabaseUrl": "https://vgsrnsrgfkdssngtpkfg.supabase.co",
+    "supabasePublishableKey": "sb_publishable_sEvtqVDSYQ3c02G6IU7w7Q_OiJYGwCc",
     "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZnc3Juc3JnZmtkc3NuZ3Rwa2ZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIzMTMwNzEsImV4cCI6MjA4Nzg4OTA3MX0.IhJV5T2xOYJBET0bV4fAAYMPBGL7l4RSxNjjpqPaj48",
-    "gumroadProductPermalink": "uwqkn",
-    "gumroadVerifyUrl": "https://api.gumroad.com/v2/licenses/verify"
+    "auth": {
+      "requireAuth": true,
+      "emailVerificationEnabled": true
+    }
   },
   "support": {
     "issuesUrl": "https://github.com/lazylabsai/Ghost_Writer/issues",
@@ -46,5 +40,8 @@
     "rawContentBaseUrl": "https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main",
     "privacyDocPath": "docs/PRIVACY.md",
     "troubleshootingDocPath": "docs/TROUBLESHOOTING.md"
+  },
+  "localStt": {
+    "defaultChunkIntervalMs": 1500
   }
 }

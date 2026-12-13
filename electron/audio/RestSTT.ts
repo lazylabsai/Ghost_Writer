@@ -14,8 +14,20 @@
 import { EventEmitter } from 'events';
 import axios from 'axios';
 import FormData from 'form-data';
+import { logger } from '../utils/logger';
+const log = logger.createChild('RestSTT');
 
 export type RestSttProvider = 'groq' | 'openai' | 'elevenlabs' | 'azure' | 'ibmwatson';
+
+interface RestTranscriptResponse {
+    text?: unknown;
+    DisplayText?: unknown;
+    results?: Array<{
+        alternatives?: Array<{
+            transcript?: unknown;
+        }>;
+    }>;
+}
 
 interface RestSttProviderConfig {
     endpoint: string;
@@ -24,10 +36,16 @@ interface RestSttProviderConfig {
     uploadType: 'multipart' | 'binary';
     extraFormFields?: Record<string, string>;
     /** Extract transcript text from the API response */
-    extractTranscript: (data: any) => string;
+    extractTranscript: (data: unknown) => string;
 }
 
 type ProviderConfigFactory = (apiKey: string, region?: string) => RestSttProviderConfig;
+
+const extractTextField = (data: unknown): string => {
+    if (typeof data === 'string') return data;
+    const text = (data as RestTranscriptResponse | null | undefined)?.text;
+    return typeof text === 'string' ? text : '';
+};
 
 const PROVIDER_CONFIGS: Record<RestSttProvider, ProviderConfigFactory> = {
     groq: (apiKey) => ({
@@ -40,38 +58,30 @@ const PROVIDER_CONFIGS: Record<RestSttProvider, ProviderConfigFactory> = {
             response_format: 'json',
             language: 'en',
         },
-        extractTranscript: (data: any) => {
-            if (typeof data === 'string') return data;
-            return data?.text ?? '';
-        },
+        extractTranscript: extractTextField,
     }),
     openai: (apiKey) => ({
         endpoint: 'https://api.openai.com/v1/audio/transcriptions',
         model: 'whisper-1',
         authHeader: { Authorization: `Bearer ${apiKey}` },
         uploadType: 'multipart',
-        extractTranscript: (data: any) => {
-            if (typeof data === 'string') return data;
-            return data?.text ?? '';
-        },
+        extractTranscript: extractTextField,
     }),
     elevenlabs: (apiKey) => ({
         endpoint: 'https://api.elevenlabs.io/v1/speech-to-text',
         model: 'scribe_v1',
         authHeader: { 'xi-api-key': apiKey },
         uploadType: 'multipart',
-        extractTranscript: (data: any) => {
-            if (typeof data === 'string') return data;
-            return data?.text ?? '';
-        },
+        extractTranscript: extractTextField,
     }),
     azure: (apiKey, region = 'eastus') => ({
         endpoint: `https://${region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US`,
         model: '',
         authHeader: { 'Ocp-Apim-Subscription-Key': apiKey },
         uploadType: 'binary',
-        extractTranscript: (data: any) => {
-            return data?.DisplayText ?? '';
+        extractTranscript: (data: unknown) => {
+            const displayText = (data as RestTranscriptResponse | null | undefined)?.DisplayText;
+            return typeof displayText === 'string' ? displayText : '';
         },
     }),
     ibmwatson: (apiKey, region = 'us-south') => ({
@@ -79,9 +89,10 @@ const PROVIDER_CONFIGS: Record<RestSttProvider, ProviderConfigFactory> = {
         model: '',
         authHeader: { Authorization: `Basic ${Buffer.from(`apikey:${apiKey}`).toString('base64')}` },
         uploadType: 'binary',
-        extractTranscript: (data: any) => {
+        extractTranscript: (data: unknown) => {
             try {
-                return data?.results?.[0]?.alternatives?.[0]?.transcript ?? '';
+                const transcript = (data as RestTranscriptResponse | null | undefined)?.results?.[0]?.alternatives?.[0]?.transcript;
+                return typeof transcript === 'string' ? transcript : '';
             } catch {
                 return '';
             }
@@ -125,7 +136,7 @@ export class RestSTT extends EventEmitter {
         if (modelOverride) {
             this.config.model = modelOverride;
         }
-        console.log(`[RestSTT] Initialized for provider: ${provider}, model: ${this.config.model || '(default)'}`);
+        log.info(`Initialized for provider: ${provider}, model: ${this.config.model || '(default)'}`);
     }
 
     /**
@@ -134,7 +145,7 @@ export class RestSTT extends EventEmitter {
     public setApiKey(apiKey: string): void {
         this.apiKey = apiKey;
         this.config = PROVIDER_CONFIGS[this.provider](apiKey, this.region);
-        console.log(`[RestSTT] API key updated for ${this.provider}`);
+        log.info(`API key updated for ${this.provider}`);
     }
 
     /**
@@ -142,7 +153,7 @@ export class RestSTT extends EventEmitter {
      */
     public setSampleRate(rate: number): void {
         if (this.sampleRate === rate) return;
-        console.log(`[RestSTT] Updating sample rate to ${rate}Hz`);
+        log.info(`Updating sample rate to ${rate}Hz`);
         this.sampleRate = rate;
     }
 
@@ -151,7 +162,7 @@ export class RestSTT extends EventEmitter {
      */
     public setAudioChannelCount(count: number): void {
         if (this.numChannels === count) return;
-        console.log(`[RestSTT] Updating channel count to ${count}`);
+        log.info(`Updating channel count to ${count}`);
         this.numChannels = count;
     }
 
@@ -160,14 +171,14 @@ export class RestSTT extends EventEmitter {
      */
     public setRecognitionLanguage(_key: string): void {
         // REST providers handle language automatically or via config
-        console.log(`[RestSTT] setRecognitionLanguage called (no-op for REST)`);
+        log.info(`setRecognitionLanguage called (no-op for REST)`);
     }
 
     /**
      * No-op for RestSTT (no Google credentials needed)
      */
     public setCredentials(_keyFilePath: string): void {
-        console.log(`[RestSTT] setCredentials called (no-op for REST provider)`);
+        log.info(`setCredentials called (no-op for REST provider)`);
     }
 
     /**
@@ -176,7 +187,7 @@ export class RestSTT extends EventEmitter {
     public start(): void {
         if (this.isActive) return;
 
-        console.log(`[RestSTT] Starting (${this.provider})...`);
+        log.info(`Starting (${this.provider})...`);
         this.isActive = true;
         this.chunks = [];
         this.totalBufferedBytes = 0;
@@ -184,6 +195,7 @@ export class RestSTT extends EventEmitter {
         this.uploadTimer = setInterval(() => {
             this.flushAndUpload();
         }, UPLOAD_INTERVAL_MS);
+        queueMicrotask(() => this.emit('ready'));
     }
 
     /**
@@ -192,7 +204,7 @@ export class RestSTT extends EventEmitter {
     public async stop(): Promise<void> {
         if (!this.isActive) return;
 
-        console.log(`[RestSTT] Stopping (${this.provider})...`);
+        log.info(`Stopping (${this.provider})...`);
         this.isActive = false;
 
         if (this.uploadTimer) {
@@ -224,7 +236,6 @@ export class RestSTT extends EventEmitter {
         // Grab current buffer and reset
         const currentChunks = this.chunks;
         this.chunks = [];
-        const currentBytes = this.totalBufferedBytes;
         this.totalBufferedBytes = 0;
 
         // Concatenate all chunks
@@ -233,7 +244,7 @@ export class RestSTT extends EventEmitter {
         // Check for silence (skip upload if audio is too quiet)
         if (this.isSilent(rawPcm)) {
             if (Math.random() < 0.1) {
-                console.log(`[RestSTT] Skipping silent buffer (${rawPcm.length} bytes)`);
+                log.info(`Skipping silent buffer (${rawPcm.length} bytes)`);
             }
             return;
         }
@@ -247,7 +258,7 @@ export class RestSTT extends EventEmitter {
             const transcript = await this.uploadAudio(wavBuffer);
 
             if (transcript && transcript.trim().length > 0) {
-                console.log(`[RestSTT] Transcript: "${transcript.substring(0, 60)}..."`);
+                log.info(`Transcript: "${transcript.substring(0, 60)}..."`);
                 this.emit('transcript', {
                     text: transcript.trim(),
                     isFinal: true,
@@ -255,7 +266,7 @@ export class RestSTT extends EventEmitter {
                 });
             }
         } catch (err) {
-            console.error(`[RestSTT] Upload error:`, err);
+            log.error(`Upload error:`, err);
             this.emit('error', err instanceof Error ? err : new Error(String(err)));
         } finally {
             this.isUploading = false;

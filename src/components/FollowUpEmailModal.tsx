@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { X, Mail, RotateCcw, ExternalLink, Loader2, Paperclip } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, RotateCcw } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('FollowUpEmailModal');
 
 interface Meeting {
     id: string;
@@ -37,7 +39,6 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
 
     // State
     const [isGenerating, setIsGenerating] = useState(false);
-    const [hasGeneratedOnce, setHasGeneratedOnce] = useState(false);
 
     // Mount effect - Initialize and Generate
     useEffect(() => {
@@ -62,8 +63,7 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
         try {
             // Try Calendar
             if (meeting.calendarEventId) {
-                // @ts-ignore
-                const attendees = await window.electronAPI?.invoke('get-calendar-attendees', meeting.calendarEventId);
+                const attendees = await window.electronAPI?.invoke<Array<{ email: string; name: string }>>('get-calendar-attendees', meeting.calendarEventId);
                 if (attendees && attendees.length > 0) {
                     loadedRecipientEmail = attendees[0].email;
                     if (attendees[0].name) loadedRecipientName = attendees[0].name.split(' ')[0];
@@ -72,14 +72,13 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
 
             // Fallback: Transcript
             if (!loadedRecipientEmail && meeting.transcript) {
-                // @ts-ignore
-                const extracted = await window.electronAPI?.invoke('extract-emails-from-transcript', meeting.transcript);
+                const extracted = await window.electronAPI?.invoke<string[]>('extract-emails-from-transcript', meeting.transcript);
                 if (extracted && extracted.length > 0) {
                     loadedRecipientEmail = extracted[0];
                 }
             }
         } catch (e) {
-            console.error(e);
+            log.error('Failed to load recipient context:', e);
         }
 
         if (loadedRecipientEmail) setRecipientEmail(loadedRecipientEmail);
@@ -105,13 +104,12 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
                 tone: 'neutral' as const // Default to neutral for auto-gen
             };
 
-            // @ts-ignore
-            const generatedBody = await window.electronAPI?.invoke('generate-followup-email', input);
+            const generatedBody = await window.electronAPI?.invoke<string>('generate-followup-email', input);
             if (generatedBody) {
                 setEmailBody(generatedBody);
             }
         } catch (error) {
-            console.error('Failed to generate email:', error);
+            log.error('Failed to generate email:', error);
             setEmailBody('Hi there,\n\nI enjoyed our conversation. Let me know if you have any questions.\n\nBest,');
         } finally {
             setIsGenerating(false);
@@ -124,18 +122,7 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
 
     const handleSendGmail = async () => {
         const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(recipientEmail)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(emailBody)}`;
-        // @ts-ignore
         await window.electronAPI?.invoke('open-external', gmailUrl);
-        onClose();
-    };
-
-    const handleSendDefault = async () => {
-        // @ts-ignore
-        await window.electronAPI?.invoke('open-mailto', {
-            to: recipientEmail,
-            subject: subject,
-            body: emailBody
-        });
         onClose();
     };
 
@@ -231,7 +218,7 @@ const FollowUpEmailModal: React.FC<FollowUpEmailModalProps> = ({ isOpen, onClose
                                                     <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
                                                 </div>
                                             </div>
-                                            <span className="text-xs font-medium text-[#71717A] animate-pulse">Drafting perfect follow-up...</span>
+                                            <span className="text-xs font-medium text-[#71717A] animate-pulse">Drafting follow-up...</span>
                                         </div>
                                     </div>
                                 ) : (

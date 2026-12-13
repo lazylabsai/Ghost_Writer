@@ -1,16 +1,19 @@
 import { ipcMain } from 'electron';
 import { CostTracker } from '../utils/costTracker';
 import { AppState } from '../main';
+import { getErrorMessage } from '../../shared/errorUtils';
+import { logger } from '../utils/logger';
+const log = logger.createChild('costHandlers');
 
-export function registerCostHandlers(appState: AppState): void {
+export function registerCostHandlers(_appState: AppState): void {
     ipcMain.handle('get-usage-stats', async (_, days?: number) => {
         try {
             const costTracker = CostTracker.getInstance();
             const stats = await costTracker.getUsageStats(days || 30);
             return { success: true, stats };
-        } catch (error: any) {
-            console.error('Error getting usage stats:', error);
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            log.error('Error getting usage stats:', error);
+            return { success: false, error: getErrorMessage(error) };
         }
     });
 
@@ -19,9 +22,9 @@ export function registerCostHandlers(appState: AppState): void {
             const costTracker = CostTracker.getInstance();
             const cost = await costTracker.getSessionCost(sessionId);
             return { success: true, cost };
-        } catch (error: any) {
-            console.error('Error getting session cost:', error);
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            log.error('Error getting session cost:', error);
+            return { success: false, error: getErrorMessage(error) };
         }
     });
 
@@ -30,9 +33,9 @@ export function registerCostHandlers(appState: AppState): void {
             const costTracker = CostTracker.getInstance();
             const formatted = costTracker.formatCost(cost, currency);
             return { success: true, formatted };
-        } catch (error: any) {
-            console.error('Error formatting cost:', error);
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            log.error('Error formatting cost:', error);
+            return { success: false, error: getErrorMessage(error) };
         }
     });
 }

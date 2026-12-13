@@ -3,10 +3,15 @@
 
 import { ipcMain, shell } from "electron";
 import type { AppState } from "../main";
+import type { CalendarManager as CalendarManagerType } from "../services/CalendarManager";
+import type { FollowUpEmailInput } from "../utils/emailUtils";
+import { getErrorMessage } from "../../shared/errorUtils";
+import { logger } from '../utils/logger';
+const log = logger.createChild('calendarEmailHandlers');
 
 function getCalendarModule() {
   return require('../services/CalendarManager') as {
-    CalendarManager: { getInstance: () => any };
+    CalendarManager: { getInstance: () => CalendarManagerType };
     isGoogleCalendarConfigured: () => boolean;
   };
 }
@@ -28,9 +33,9 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
       const { CalendarManager } = getCalendarModule();
       await CalendarManager.getInstance().startAuthFlow();
       return { success: true };
-    } catch (error: any) {
-      console.error("Calendar auth error:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Calendar auth error:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 
@@ -72,7 +77,7 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
   // Follow-up Email Generation
   // ==========================================
 
-  ipcMain.handle("generate-followup-email", async (_, input: any) => {
+  ipcMain.handle("generate-followup-email", async (_, input: FollowUpEmailInput) => {
     try {
       const { FOLLOWUP_EMAIL_PROMPT, GROQ_FOLLOWUP_EMAIL_PROMPT } = require('../llm/prompts');
       const { buildFollowUpEmailPromptInput } = require('../utils/emailUtils');
@@ -90,8 +95,8 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
       });
 
       return emailBody;
-    } catch (error: any) {
-      console.error("Error generating follow-up email:", error);
+    } catch (error: unknown) {
+      log.error("Error generating follow-up email:", error);
       throw error;
     }
   });
@@ -100,8 +105,8 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
     try {
       const { extractEmailsFromTranscript } = require('../utils/emailUtils');
       return extractEmailsFromTranscript(transcript);
-    } catch (error: any) {
-      console.error("Error extracting emails:", error);
+    } catch (error: unknown) {
+      log.error("Error extracting emails:", error);
       return [];
     }
   });
@@ -115,18 +120,20 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
       const cm = CalendarManager.getInstance();
 
       const events = await cm.getUpcomingEvents();
-      const event = events?.find((e: any) => e.id === eventId);
+      const event = events?.find((e) => e.id === eventId);
 
       if (event && event.attendees) {
-        return event.attendees.map((a: any) => ({
-          email: a.email,
-          name: a.displayName || a.email?.split('@')[0] || ''
-        })).filter((a: any) => a.email);
+        return event.attendees
+          .map((a) => ({
+            email: a.email || '',
+            name: a.displayName || a.email?.split('@')[0] || ''
+          }))
+          .filter((a) => Boolean(a.email));
       }
 
       return [];
-    } catch (error: any) {
-      console.error("Error getting calendar attendees:", error);
+    } catch (error: unknown) {
+      log.error("Error getting calendar attendees:", error);
       return [];
     }
   });
@@ -137,9 +144,9 @@ export function registerCalendarEmailHandlers(appState: AppState): void {
       const mailtoUrl = buildMailtoLink(to, subject, body);
       await shell.openExternal(mailtoUrl);
       return { success: true };
-    } catch (error: any) {
-      console.error("Error opening mailto:", error);
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      log.error("Error opening mailto:", error);
+      return { success: false, error: getErrorMessage(error) };
     }
   });
 }

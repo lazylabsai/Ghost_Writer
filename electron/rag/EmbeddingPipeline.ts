@@ -3,8 +3,18 @@
 // Uses Local Transformers.js (384 dimensions)
 
 import Database from 'better-sqlite3';
-import { VectorStore, StoredChunk } from './VectorStore';
+import { VectorStore } from './VectorStore';
 import { LocalEmbeddingManager } from './LocalEmbeddingManager';
+import { getErrorMessage } from '../../shared/errorUtils';
+import { logger } from '../utils/logger';
+const log = logger.createChild('EmbeddingPipeline');
+
+interface EmbeddingQueueRow {
+    id: number;
+    meeting_id: string;
+    chunk_id: number | null;
+    retry_count: number;
+}
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_BASE_MS = 2000;
@@ -42,13 +52,13 @@ export class EmbeddingPipeline {
             return this.initializePromise;
         }
 
-        console.log('[EmbeddingPipeline] Initializing local embedding manager...');
+        log.info('Initializing local embedding manager...');
         this.initializePromise = (async () => {
             try {
                 await this.embeddingManager.initialize();
-                console.log('[EmbeddingPipeline] Local embedding manager ready');
+                log.info('Local embedding manager ready');
             } catch (error) {
-                console.error('[EmbeddingPipeline] Failed to initialize local embedding manager:', error);
+                log.error('Failed to initialize local embedding manager:', error);
             } finally {
                 this.initializePromise = null;
             }
@@ -73,7 +83,7 @@ export class EmbeddingPipeline {
         const chunks = this.vectorStore.getChunksWithoutEmbeddings(meetingId);
 
         if (chunks.length === 0) {
-            console.log(`[EmbeddingPipeline] No chunks to embed for meeting ${meetingId}`);
+            log.info(`No chunks to embed for meeting ${meetingId}`);
             return;
         }
 
@@ -95,7 +105,7 @@ export class EmbeddingPipeline {
 
         // Start processing in background
         this.processQueue().catch(err => {
-            console.error('[EmbeddingPipeline] Queue processing error:', err);
+            log.error('Queue processing error:', err);
         });
     }
 
@@ -117,7 +127,7 @@ export class EmbeddingPipeline {
                     WHERE status = 'pending' AND retry_count < ?
                     ORDER BY created_at ASC
                     LIMIT 1
-                `).get(MAX_RETRIES) as any;
+                `).get(MAX_RETRIES) as EmbeddingQueueRow | undefined;
 
                 if (!pending) {
                     break;
@@ -142,15 +152,16 @@ export class EmbeddingPipeline {
                         WHERE id = ?
                     `).run(new Date().toISOString(), pending.id);
 
-                } catch (error: any) {
-                    console.error(`[EmbeddingPipeline] Error processing queue item ${pending.id}:`, error.message);
+                } catch (error: unknown) {
+                    const errMsg = getErrorMessage(error);
+                    log.error(`Error processing queue item ${pending.id}:`, errMsg);
 
                     // Update retry count and status
                     this.db.prepare(`
                         UPDATE embedding_queue 
                         SET status = 'pending', retry_count = retry_count + 1, error_message = ?
                         WHERE id = ?
-                    `).run(error.message, pending.id);
+                    `).run(errMsg, pending.id);
 
                     // Exponential backoff
                     const delay = RETRY_DELAY_BASE_MS * Math.pow(2, pending.retry_count);
@@ -174,9 +185,9 @@ export class EmbeddingPipeline {
      */
     private async embedChunk(chunkId: number): Promise<void> {
         // Get chunk text
-        const row = this.db.prepare('SELECT cleaned_text FROM chunks WHERE id = ?').get(chunkId) as any;
+        const row = this.db.prepare('SELECT cleaned_text FROM chunks WHERE id = ?').get(chunkId) as { cleaned_text: string } | undefined;
         if (!row) {
-            console.log(`[EmbeddingPipeline] Chunk ${chunkId} not found, skipping`);
+            log.info(`Chunk ${chunkId} not found, skipping`);
             return;
         }
 
@@ -191,7 +202,7 @@ export class EmbeddingPipeline {
         // Get summary text
         const row = this.db.prepare(
             'SELECT summary_text FROM chunk_summaries WHERE meeting_id = ?'
-        ).get(meetingId) as any;
+        ).get(meetingId) as { summary_text: string } | undefined;
 
         if (!row) {
             return;
@@ -207,7 +218,7 @@ export class EmbeddingPipeline {
     getQueueStatus(): { pending: number; processing: number; completed: number; failed: number } {
         const counts = this.db.prepare(`
             SELECT status, COUNT(*) as count FROM embedding_queue GROUP BY status
-        `).all() as any[];
+        `).all() as Array<{ status: string; count: number }>;
 
         const result = { pending: 0, processing: 0, completed: 0, failed: 0 };
 
@@ -222,9 +233,9 @@ export class EmbeddingPipeline {
         const failed = this.db.prepare(`
             SELECT COUNT(*) as count FROM embedding_queue 
             WHERE retry_count >= ? AND status = 'pending'
-        `).get(MAX_RETRIES) as any;
+        `).get(MAX_RETRIES) as { count: number } | undefined;
 
-        result.failed = failed.count;
+        result.failed = failed?.count ?? 0;
 
         return result;
     }

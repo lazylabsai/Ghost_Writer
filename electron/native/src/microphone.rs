@@ -150,11 +150,12 @@ fn build_input_stream(
                         return;
                     }
                     // REAL-TIME SAFE: Only lock-free push
-                    // Convert stereo to mono if needed, then push
+                    // Average all channels to mono so stereo/dual-mic arrays never drop speech
                     if channels > 1 {
-                        // Take first channel only (interleaved)
-                        for chunk in data.chunks(channels) {
-                            let _ = producer.try_push(chunk[0]);
+                        let inv_channels = 1.0 / channels as f32;
+                        for chunk in data.chunks_exact(channels) {
+                            let sum: f32 = chunk.iter().copied().sum();
+                            let _ = producer.try_push(sum * inv_channels);
                         }
                     } else {
                         let _ = producer.push_slice(data);
@@ -171,11 +172,12 @@ fn build_input_stream(
                     if !is_running.load(Ordering::Relaxed) {
                         return;
                     }
-                    // REAL-TIME SAFE: Convert and push
+                    // REAL-TIME SAFE: Average channels, normalize, and push
                     if channels > 1 {
-                        for chunk in data.chunks(channels) {
-                            let sample = chunk[0] as f32 / 32768.0;
-                            let _ = producer.try_push(sample);
+                        let scale = 1.0 / (32768.0 * channels as f32);
+                        for chunk in data.chunks_exact(channels) {
+                            let sum: f32 = chunk.iter().map(|&s| s as f32).sum();
+                            let _ = producer.try_push(sum * scale);
                         }
                     } else {
                         for &sample in data {
@@ -194,11 +196,12 @@ fn build_input_stream(
                     if !is_running.load(Ordering::Relaxed) {
                         return;
                     }
-                    // REAL-TIME SAFE: Convert and push
+                    // REAL-TIME SAFE: Average channels, normalize, and push
                     if channels > 1 {
-                        for chunk in data.chunks(channels) {
-                            let sample = chunk[0] as f32 / 2147483648.0;
-                            let _ = producer.try_push(sample);
+                        let scale = 1.0 / (2147483648.0 * channels as f32);
+                        for chunk in data.chunks_exact(channels) {
+                            let sum: f32 = chunk.iter().map(|&s| s as f32).sum();
+                            let _ = producer.try_push(sum * scale);
                         }
                     } else {
                         for &sample in data {

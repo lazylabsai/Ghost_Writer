@@ -308,9 +308,10 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { SystemAudioCapture, MicrophoneCapture, getInputDevices, getOutputDevices } = nativeBinding
+const { SystemAudioCapture, MicrophoneCapture, LocalTranscriptionEngine, getInputDevices, getOutputDevices } = nativeBinding
 
 module.exports.SystemAudioCapture = SystemAudioCapture
 module.exports.MicrophoneCapture = MicrophoneCapture
+module.exports.LocalTranscriptionEngine = LocalTranscriptionEngine
 module.exports.getInputDevices = getInputDevices
 module.exports.getOutputDevices = getOutputDevices

@@ -122,28 +122,26 @@ const EditableTextBlock: React.FC<EditableTextBlockProps> = ({
         }
     }, [isEditing]);
 
-    const Tag = tagName as any;
-
-    return (
-        <Tag
-            ref={contentRef}
-            contentEditable={isEditing}
-            suppressContentEditableWarning={true}
-            onClick={handleClick}
-            onBlur={handleBlur}
-            onInput={handleChange}
-            onKeyDown={handleKeyDown}
-            className={`
+    return React.createElement(
+        tagName,
+        {
+            ref: contentRef as React.RefObject<never>,
+            contentEditable: isEditing,
+            suppressContentEditableWarning: true,
+            onClick: handleClick,
+            onBlur: handleBlur,
+            onInput: handleChange,
+            onKeyDown: handleKeyDown,
+            className: `
                 outline-none min-w-[10px] cursor-text transition-colors duration-200
                 bg-transparent
                 ${!localValue && placeholder ? 'empty:before:content-[attr(data-placeholder)] empty:before:text-white/20' : ''}
                 ${className}
-            `}
-            data-placeholder={placeholder}
-            spellCheck={false} // Clean look
-        >
-            {initialValue}
-        </Tag>
+            `,
+            'data-placeholder': placeholder,
+            spellCheck: false,
+        },
+        initialValue,
     );
 };
 

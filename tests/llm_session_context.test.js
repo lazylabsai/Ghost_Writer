@@ -31,7 +31,7 @@ assert(
 );
 
 assert(
-  screenshotContextSource.includes("validate\\s+(the\\s+)?(previous|last|above|prior)\\s+(code|solution|answer)") &&
+  screenshotContextSource.includes("isPreviousWorkRequest") &&
     screenshotContextSource.includes("[SESSION MEMORY]") &&
     screenshotContextSource.includes("[LATEST GENERATED CODE]"),
   "Previous-code validation requests should receive cached OCR and generated code."

@@ -14,6 +14,7 @@ export interface ChatPayload {
         maxTokens?: number;
         skipSystemPrompt?: boolean;
         alternateGroqMessage?: string;
+        strictSelectedProvider?: boolean;
     };
     signal?: AbortSignal;
 }

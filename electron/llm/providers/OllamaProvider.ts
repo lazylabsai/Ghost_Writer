@@ -4,12 +4,55 @@
  */
 
 import { nativeImage } from "electron";
-import fs from "fs";
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { GPUHelper, GPUInfo } from '../../utils/GPUHelper';
+import {
+    buildOllamaModelCatalog,
+    isOllamaCloudModel,
+    type OllamaModelCatalogEntry
+} from '../ollamaModelCatalog';
 import { UNIVERSAL_SYSTEM_PROMPT } from "../prompts";
-import { DEFAULT_MAX_OUTPUT_TOKENS, ILLMProvider, ChatPayload, estimateTokens } from "./ILLMProvider";
+import { ILLMProvider, ChatPayload, estimateTokens } from "./ILLMProvider";
+import { getErrorMessage } from "../../../shared/errorUtils";
+import { logger } from '../../utils/logger';
+const log = logger.createChild('OllamaProvider');
+
+interface OllamaTagInfo {
+    name?: string;
+    model?: string;
+    size?: number;
+    remote_host?: string;
+    details?: {
+        family?: string;
+        parameter_size?: string;
+        quantization_level?: string;
+    };
+}
+
+interface OllamaRunningInfo extends OllamaTagInfo {
+    size_vram?: number;
+    context_length?: number;
+}
+
+interface OllamaChatMessagePayload {
+    role: 'system' | 'user' | 'assistant';
+    content: string;
+    images?: string[];
+}
+
+interface OllamaRequestPayload {
+    model: string;
+    stream: boolean;
+    prompt?: string;
+    messages?: OllamaChatMessagePayload[];
+    think?: boolean;
+    options?: {
+        temperature: number;
+        num_ctx: number;
+        num_thread?: number;
+    };
+}
 
 const execAsync = promisify(exec);
 const OLLAMA_CAPABILITY_TIMEOUT_MS = 3000;
@@ -111,7 +154,7 @@ export class OllamaProvider implements ILLMProvider {
 
     public async initializeGPUAndOllama(): Promise<void> {
         this.gpuInfo = await GPUHelper.detectGPU();
-        console.log(`[OllamaProvider] Hardware Detected: ${this.gpuInfo.name} (${this.gpuInfo.vramGB}GB VRAM) - Tier: ${this.gpuInfo.tier}`);
+        log.info(`Hardware Detected: ${this.gpuInfo.name} (${this.gpuInfo.vramGB}GB VRAM) - Tier: ${this.gpuInfo.tier}`);
         await this.initializeModel();
     }
 
@@ -123,13 +166,13 @@ export class OllamaProvider implements ILLMProvider {
             try {
                 if (!this.gpuInfo) {
                     this.gpuInfo = await GPUHelper.detectGPU();
-                    console.log(`[OllamaProvider] Hardware Detected: ${this.gpuInfo.name} (${this.gpuInfo.vramGB}GB VRAM) - Tier: ${this.gpuInfo.tier}`);
+                    log.info(`Hardware Detected: ${this.gpuInfo.name} (${this.gpuInfo.vramGB}GB VRAM) - Tier: ${this.gpuInfo.tier}`);
                 }
 
                 // Fetch detailed model info from Ollama
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 5000);
-                let detailedModels: any[] = [];
+                let detailedModels: OllamaTagInfo[] = [];
                 try {
                     const response = await fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal });
                     clearTimeout(timeoutId);
@@ -137,7 +180,7 @@ export class OllamaProvider implements ILLMProvider {
                         const data = await response.json();
                         detailedModels = data.models || [];
                     }
-                } catch (e) {
+                } catch {
                     clearTimeout(timeoutId);
                 }
 
@@ -149,10 +192,10 @@ export class OllamaProvider implements ILLMProvider {
                 if (this.ollamaModel && this.ollamaModel !== "") {
                     const isSelectedModelInstalled = detailedModels.some(m => m.name === this.ollamaModel);
                     if (isSelectedModelInstalled) {
-                        console.log(`[OllamaProvider] Using user-selected Ollama model: ${this.ollamaModel}`);
+                        log.info(`Using user-selected Ollama model: ${this.ollamaModel}`);
                         return;
                     } else {
-                        console.warn(`[OllamaProvider] User-selected model ${this.ollamaModel} is not installed. Falling back to dynamic allocation.`);
+                        log.warn(`User-selected model ${this.ollamaModel} is not installed. Falling back to dynamic allocation.`);
                         this.ollamaModel = "";
                     }
                 }
@@ -160,32 +203,34 @@ export class OllamaProvider implements ILLMProvider {
                 // Filter out pure embedding/vision models for the main chat responder role
                 let chatModels = detailedModels.filter(m => {
                     const lower = m.name.toLowerCase();
-                    return !lower.includes('embed') && !lower.includes('nomic');
+                    return !lower.includes('embed') && !lower.includes('nomic') && !isOllamaCloudModel(m);
                 });
 
                 if (chatModels.length === 0) {
-                    if (detailedModels.length > 0) this.ollamaModel = detailedModels[0].name;
+                    log.warn('No local chat model is installed. Cloud models require explicit selection.');
                     return;
                 } else {
                     // Dynamic Hardware-Aware Selection
                     const vramBytes = (this.gpuInfo?.vramGB || 4) * 1024 * 1024 * 1024;
                     const maxModelSizeBytes = Math.max(1 * 1024 * 1024 * 1024, vramBytes - (2.5 * 1024 * 1024 * 1024));
 
-                    chatModels.sort((a, b) => b.size - a.size);
+                    chatModels.sort((a, b) => (b.size ?? 0) - (a.size ?? 0));
 
-                    let selectedModel = chatModels.find(m => m.size <= maxModelSizeBytes);
+                    let selectedModel = chatModels.find(m => (m.size ?? 0) <= maxModelSizeBytes);
                     if (!selectedModel) {
                         selectedModel = chatModels[chatModels.length - 1];
                     }
 
-                    this.ollamaModel = selectedModel.name;
-                    const sizeGB = (selectedModel.size / 1024 / 1024 / 1024).toFixed(1);
-                    console.log(`[OllamaProvider] Smart selection: Auto-assigned ${this.ollamaModel} (${sizeGB} GB) safely inside ${this.gpuInfo?.vramGB}GB VRAM threshold.`);
+                    this.ollamaModel = selectedModel.name || '';
+                    const sizeGB = ((selectedModel.size ?? 0) / 1024 / 1024 / 1024).toFixed(1);
+                    log.info(`Smart selection: Auto-assigned ${this.ollamaModel} (${sizeGB} GB) safely inside ${this.gpuInfo?.vramGB}GB VRAM threshold.`);
                 }
 
                 // Final fallback
                 if (!this.ollamaModel) {
-                    const backups = await this.getModels();
+                    const backups = (await this.getModelCatalog())
+                        .filter(model => model.runtime === "local")
+                        .map(model => model.name);
                     if (backups.length > 0) {
                         this.ollamaModel = backups[0];
                     } else {
@@ -196,16 +241,16 @@ export class OllamaProvider implements ILLMProvider {
                 // Test the selected model works
                 try {
                     await this.call("Hello");
-                } catch (e) {
-                    console.warn(`[OllamaProvider] Initial ping to ${this.ollamaModel} failed.`);
+                } catch {
+                    log.warn(`Initial ping to ${this.ollamaModel} failed.`);
                 }
-            } catch (error: any) {
+            } catch {
                 try {
-                    const models = await this.getModels();
+                    const models = (await this.getModelCatalog()).filter(model => model.runtime === "local");
                     if (models.length > 0) {
-                        this.ollamaModel = models[0];
+                        this.ollamaModel = models[0].name;
                     }
-                } catch (fallbackError: any) { }
+                } catch { }
             } finally {
                 this.isInitializing = false;
             }
@@ -223,16 +268,6 @@ export class OllamaProvider implements ILLMProvider {
         return true;
     }
 
-    private isCloudModel(model: any): boolean {
-        const name = typeof model === "string"
-            ? model.toLowerCase()
-            : String(model?.name || model?.model || "").toLowerCase();
-        if (typeof model === "string") {
-            return name.includes(":cloud") || name.includes("-cloud");
-        }
-        return name.includes(":cloud") || name.includes("-cloud") || !!model?.remote_host || model?.size === 0;
-    }
-
     private normalizeCapabilities(value: unknown): string[] {
         if (!Array.isArray(value)) {
             return [];
@@ -242,7 +277,7 @@ export class OllamaProvider implements ILLMProvider {
             .map(item => item.toLowerCase());
     }
 
-    private async getModelMetadata(modelName: string, tagInfo?: any): Promise<OllamaVisionModel | null> {
+    private async getModelMetadata(modelName: string, tagInfo?: OllamaTagInfo): Promise<OllamaVisionModel | null> {
         const normalizedName = modelName.trim();
         if (!normalizedName) {
             return null;
@@ -268,7 +303,7 @@ export class OllamaProvider implements ILLMProvider {
                     const capabilities = this.normalizeCapabilities(data.capabilities);
                     return {
                         name: normalizedName,
-                        isCloud: this.isCloudModel(tagInfo ?? normalizedName),
+                        isCloud: isOllamaCloudModel(tagInfo ?? normalizedName),
                         capabilities,
                         size: typeof tagInfo?.size === "number" ? tagInfo.size : undefined
                     };
@@ -323,7 +358,7 @@ export class OllamaProvider implements ILLMProvider {
         return sorted[0] ?? null;
     }
 
-    private applyFastResponseDefaults(body: any, modelId: string): void {
+    private applyFastResponseDefaults(body: OllamaRequestPayload, modelId: string): void {
         if (shouldDisableThinkingForFastResponse(modelId)) {
             body.think = false;
         }
@@ -342,9 +377,9 @@ export class OllamaProvider implements ILLMProvider {
             if (!response.ok) return [];
 
             const data = await response.json();
-            const rawModels = data.models || [];
+            const rawModels = (data.models || []) as OllamaTagInfo[];
 
-            const modelMetadata = await Promise.all(rawModels.map(async (m: any) => {
+            const modelMetadata = await Promise.all(rawModels.map(async (m) => {
                 const modelName = m.name || m.model;
                 if (!modelName) {
                     return null;
@@ -361,7 +396,7 @@ export class OllamaProvider implements ILLMProvider {
 
                 return {
                     name: modelName,
-                    isCloud: this.isCloudModel(m),
+                    isCloud: isOllamaCloudModel(m),
                     capabilities: [] as string[],
                     size: typeof m.size === "number" ? m.size : undefined
                 };
@@ -369,7 +404,7 @@ export class OllamaProvider implements ILLMProvider {
 
             return modelMetadata.filter((m): m is OllamaVisionModel => !!m);
         } catch (error) {
-            console.warn("[OllamaProvider] Error detecting vision models:", error);
+            log.warn("Error detecting vision models:", error);
             return [];
         }
     }
@@ -410,7 +445,7 @@ export class OllamaProvider implements ILLMProvider {
         const promptTokens = estimateTokens(prompt);
         const contextWindow = Math.max(4096, Math.min(8192, promptTokens + (allPaths.size > 0 ? 2048 : 1024)));
 
-        const body: any = {
+        const body: OllamaRequestPayload = {
             model: modelId,
             stream: false,
             options: {
@@ -426,12 +461,12 @@ export class OllamaProvider implements ILLMProvider {
             if (!isVision) {
                 const visionModel = await this.findBestVisionModel(modelId.toLowerCase().includes('cloud'));
                 if (visionModel) {
-                    console.log(`[OllamaProvider] Auto-switching to vision model: ${visionModel.name}`);
+                    log.info(`Auto-switching to vision model: ${visionModel.name}`);
                     modelId = visionModel.name;
                     isVision = true;
                 } else {
                     const error = "Screenshot analysis requires a vision-capable local Ollama model. Install one with `ollama pull llava:7b` or `ollama pull qwen2.5-vl:7b`.";
-                    console.warn(`[OllamaProvider] ${error}`);
+                    log.warn(`${error}`);
                     throw new Error(error);
                 }
             }
@@ -462,17 +497,17 @@ export class OllamaProvider implements ILLMProvider {
                         const data = await resp.json();
                         return data.message?.content || data.response || "";
                     } else {
-                        console.warn(`[OllamaProvider] /api/chat vision call returned status ${resp.status}. Trying fallback...`);
+                        log.warn(`/api/chat vision call returned status ${resp.status}. Trying fallback...`);
                     }
                 } catch (e) {
-                    console.error("[OllamaProvider] Vision call failed:", e);
+                    log.error("Vision call failed:", e);
                 }
             }
         }
 
         // Standardize plain text/fallback calls to attempt /api/chat first for maximum compatibility
         try {
-            const chatBody: any = {
+            const chatBody: OllamaRequestPayload = {
                 model: modelId,
                 stream: false,
                 messages: [
@@ -492,10 +527,10 @@ export class OllamaProvider implements ILLMProvider {
                 const data = await resp.json();
                 return data.message?.content || data.response || "";
             } else {
-                console.warn(`[OllamaProvider] /api/chat returned status ${resp.status}. Trying legacy /api/generate fallback...`);
+                log.warn(`/api/chat returned status ${resp.status}. Trying legacy /api/generate fallback...`);
             }
         } catch (e) {
-            console.warn("[OllamaProvider] /api/chat call failed, trying /api/generate fallback:", e);
+            log.warn("/api/chat call failed, trying /api/generate fallback:", e);
         }
 
         // Legacy /api/generate fallback
@@ -570,10 +605,10 @@ export class OllamaProvider implements ILLMProvider {
                     const visionModel = await this.findBestVisionModel(this.ollamaModel.toLowerCase().includes('cloud'));
 
                     if (visionModel) {
-                        console.log(`[OllamaProvider] Switching to vision model for streaming: ${visionModel.name}`);
+                        log.info(`Switching to vision model for streaming: ${visionModel.name}`);
                         modelToUse = visionModel.name;
                     } else {
-                        console.warn(`[OllamaProvider] No vision model found in Ollama.`);
+                        log.warn(`No vision model found in Ollama.`);
                         yield "Full Privacy Mode requires a vision-capable local Ollama model for screenshot analysis. Run `ollama pull llava:7b` or `ollama pull qwen2.5-vl:7b`.";
                         return;
                     }
@@ -587,7 +622,7 @@ export class OllamaProvider implements ILLMProvider {
                         const resized = img.resize({ width: Math.min(1024, width) });
                         images.push(resized.toJPEG(75).toString('base64'));
                     } catch (err) {
-                        console.error(`[OllamaProvider] Failed to process image ${p}:`, err);
+                        log.error(`Failed to process image ${p}:`, err);
                     }
                 }
             }
@@ -595,12 +630,12 @@ export class OllamaProvider implements ILLMProvider {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => {
                 controller.abort();
-                console.warn(`[OllamaProvider] Ollama stream timed out after 180s`);
+                log.warn(`Ollama stream timed out after 180s`);
             }, 180000);
 
             let lineBuffer = "";
             try {
-                const body: any = {
+                const body: OllamaRequestPayload = {
                     model: modelToUse,
                     stream: true,
                     options: {
@@ -611,12 +646,12 @@ export class OllamaProvider implements ILLMProvider {
                 };
                 this.applyFastResponseDefaults(body, modelToUse);
 
-                const messages = [
+                const messages: OllamaChatMessagePayload[] = [
                     { role: 'system', content: systemPrompt },
                     { role: 'user', content: context ? `CONTEXT: ${context}\n\nQUESTION: ${message}` : message }
                 ];
                 if (images.length > 0) {
-                    (messages[1] as any).images = images;
+                    messages[1].images = images;
                 }
                 body.messages = messages;
 
@@ -630,9 +665,9 @@ export class OllamaProvider implements ILLMProvider {
                 let isChatResponse = true;
 
                 if (!response.ok) {
-                    console.warn(`[OllamaProvider] Streaming /api/chat failed with status ${response.status}. Trying legacy /api/generate fallback...`);
+                    log.warn(`Streaming /api/chat failed with status ${response.status}. Trying legacy /api/generate fallback...`);
                     // Fallback to /api/generate
-                    const fallbackBody: any = {
+                    const fallbackBody: OllamaRequestPayload = {
                         model: modelToUse,
                         stream: true,
                         prompt: fullPrompt,
@@ -662,7 +697,6 @@ export class OllamaProvider implements ILLMProvider {
 
                 if (!response.body) throw new Error("No response body from Ollama");
 
-                // @ts-ignore
                 for await (const chunk of response.body) {
                     lineBuffer += new TextDecoder().decode(chunk);
 
@@ -686,12 +720,12 @@ export class OllamaProvider implements ILLMProvider {
             } finally {
                 clearTimeout(timeoutId);
             }
-        } catch (error: any) {
-            if (error.name === 'AbortError') {
+        } catch (error: unknown) {
+            if (error instanceof Error && error.name === 'AbortError') {
                 yield "\n\nResponse timed out. Try a shorter question or a smaller model.";
             } else {
-                console.error("[OllamaProvider] Stream error:", error);
-                yield `\n\nError: ${error.message}`;
+                log.error("Stream error:", error);
+                yield `\n\nError: ${getErrorMessage(error)}`;
             }
         }
     }
@@ -712,22 +746,33 @@ export class OllamaProvider implements ILLMProvider {
         }
     }
 
-    public async getModels(): Promise<string[]> {
+    public async getModelCatalog(): Promise<OllamaModelCatalogEntry[]> {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 5000);
 
         try {
-            const response = await fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal });
+            const [tagsResponse, psResponse] = await Promise.all([
+                fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal }),
+                fetch(`${this.ollamaUrl}/api/ps`, { signal: controller.signal }).catch((): null => null)
+            ]);
             clearTimeout(timeoutId);
-            if (!response.ok) throw new Error('Failed to fetch models');
+            if (!tagsResponse.ok) throw new Error('Failed to fetch models');
 
-            const data = await response.json();
-            return data.models?.map((model: any) => model.name) || [];
+            const tagsData = await tagsResponse.json();
+            const psData = psResponse?.ok
+                ? await (psResponse.json() as Promise<{ models?: OllamaRunningInfo[] }>).catch((): { models: OllamaRunningInfo[] } => ({ models: [] }))
+                : { models: [] as OllamaRunningInfo[] };
+            return buildOllamaModelCatalog(tagsData.models || [], psData.models || []);
         } catch (error) {
             clearTimeout(timeoutId);
-            console.warn("[OllamaProvider] Error fetching Ollama models:", error);
+            log.warn("Error fetching Ollama model catalog:", error);
             return [];
         }
+    }
+
+    public async getModels(): Promise<string[]> {
+        const catalog = await this.getModelCatalog();
+        return catalog.map(model => model.name);
     }
 
     public async forceRestart(): Promise<boolean> {
@@ -751,13 +796,13 @@ export class OllamaProvider implements ILLMProvider {
             for (let i = 0; i < 10; i++) {
                 await new Promise(r => setTimeout(r, 500));
                 if (await this.checkAvailable()) {
-                    console.log(`[OllamaProvider] Ollama restarted successfully after ${(i + 1) * 500}ms`);
+                    log.info(`Ollama restarted successfully after ${(i + 1) * 500}ms`);
                     return true;
                 }
             }
             return false;
         } catch (error) {
-            console.error("[OllamaProvider] Failed to restart Ollama:", error);
+            log.error("Failed to restart Ollama:", error);
             return false;
         }
     }
@@ -765,9 +810,36 @@ export class OllamaProvider implements ILLMProvider {
     /**
      * Background pre-load for Ollama models to warm up VRAM
      */
+    /**
+     * Warm up an Ollama model in VRAM without generating tokens.
+     */
+    public async warmUpModel(modelId?: string, keepAlive = '10m'): Promise<void> {
+        const targetModel = modelId || this.ollamaModel;
+        if (!targetModel) return;
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        try {
+            await fetch(`${this.ollamaUrl}/api/chat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: targetModel,
+                    messages: [],
+                    keep_alive: keepAlive,
+                }),
+                signal: controller.signal,
+            });
+        } catch {
+            // Best-effort warmup only; ignore if Ollama is offline or busy.
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    }
+
     public async preloadModel(modelId: string): Promise<void> {
         if (!modelId) return;
-        console.log(`[OllamaProvider] Pre-loading model: ${modelId}`);
+        log.info(`Pre-loading model: ${modelId}`);
 
         try {
             await fetch(`${this.ollamaUrl}/api/generate`, {
@@ -779,9 +851,9 @@ export class OllamaProvider implements ILLMProvider {
                     stream: false
                 })
             });
-            console.log(`[OllamaProvider] Model pre-loaded successfully: ${modelId}`);
+            log.info(`Model pre-loaded successfully: ${modelId}`);
         } catch (error) {
-            console.warn(`[OllamaProvider] Pre-load failed for ${modelId}:`, error);
+            log.warn(`Pre-load failed for ${modelId}:`, error);
         }
     }
 
@@ -799,7 +871,7 @@ export class OllamaProvider implements ILLMProvider {
             const isVisionModel = isLikelyDedicatedVisionModelName(this.ollamaModel);
 
             if (isVisionModel) {
-                console.log(`[OllamaProvider] Selected model ${this.ollamaModel} is Vision-heavy. Searching for faster text-only summary model...`);
+                log.info(`Selected model ${this.ollamaModel} is Vision-heavy. Searching for faster text-only summary model...`);
                 const available = await this.getModels();
                 const fastModel = available.find(m => {
                     const low = m.toLowerCase();
@@ -807,7 +879,7 @@ export class OllamaProvider implements ILLMProvider {
                 });
 
                 if (fastModel) {
-                    console.log(`[OllamaProvider] Switching to ${fastModel} for faster local summarization.`);
+                    log.info(`Switching to ${fastModel} for faster local summarization.`);
                     modelToUse = fastModel;
                 }
             }
@@ -819,11 +891,11 @@ export class OllamaProvider implements ILLMProvider {
             )) as string;
 
             if (response && response.trim().length > 0) {
-                console.log(`[OllamaProvider] ✅ Ollama summary generated successfully.`);
+                log.info(`✅ Ollama summary generated successfully.`);
                 return processResponse(response);
             }
-        } catch (e: any) {
-            console.warn(`[OllamaProvider] ⚠️ Ollama summary failed: ${e.message}`);
+        } catch (e: unknown) {
+            log.warn(`⚠️ Ollama summary failed: ${getErrorMessage(e)}`);
         }
 
         throw new Error("Failed to generate summary after all fallback attempts.");

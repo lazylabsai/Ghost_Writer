@@ -1,21 +1,17 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Search, Mail, Link, ChevronDown, Play, ArrowUp, Copy, Check, MoreHorizontal, Settings, ArrowRight, RefreshCw } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { Search, ArrowUp, Copy, Check, RefreshCw } from 'lucide-react';
+import { motion } from 'framer-motion';
 import MeetingChatOverlay from './MeetingChatOverlay';
 import EditableTextBlock from './EditableTextBlock';
 import GhostWriterLogo from './icon.ico';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('MeetingDetails');
 
 const formatTime = (ms: number) => {
     const date = new Date(ms);
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase();
-};
-
-const formatDuration = (ms: number) => {
-    const minutes = Math.floor(ms / 60000);
-    const seconds = ((ms % 60000) / 1000).toFixed(0);
-    return `${minutes}:${Number(seconds) < 10 ? '0' : ''}${seconds}`;
 };
 
 interface Meeting {
@@ -52,7 +48,7 @@ const ScreenshotPreview = ({ path }: { path: string }) => {
 
     React.useEffect(() => {
         if (window.electronAPI?.getImagePreview) {
-            window.electronAPI.getImagePreview(path).then(setPreview).catch(console.error);
+            window.electronAPI.getImagePreview(path).then(setPreview).catch((err: unknown) => log.error('Failed to load screenshot preview:', err));
         }
     }, [path]);
 
@@ -97,7 +93,7 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
                 }
             }
         } catch (err) {
-            console.error('Failed to regenerate summary:', err);
+            log.error('Failed to regenerate summary:', err);
         } finally {
             setIsRegenerating(false);
         }
@@ -153,7 +149,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
             setIsCopied(true);
             setTimeout(() => setIsCopied(false), 2000);
         } catch (err) {
-            console.error('Failed to copy content:', err);
+            log.error('Failed to copy content:', err);
         }
     };
 
@@ -162,19 +158,6 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
         setMeeting(prev => ({ ...prev, title: newTitle }));
         if (window.electronAPI?.updateMeetingTitle) {
             await window.electronAPI.updateMeetingTitle(meeting.id, newTitle);
-        }
-    };
-
-    const handleOverviewSave = async (newOverview: string) => {
-        setMeeting(prev => ({
-            ...prev,
-            detailedSummary: {
-                ...prev.detailedSummary!,
-                overview: newOverview
-            }
-        }));
-        if (window.electronAPI?.updateMeetingSummary) {
-            await window.electronAPI.updateMeetingSummary(meeting.id, { overview: newOverview });
         }
     };
 
@@ -250,10 +233,10 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                         <div className="flex flex-wrap items-center justify-between gap-y-4 mb-4">
                             {/* Segmented Control Tabs */}
                             <div className="bg-white/[0.03] p-1 rounded-full inline-flex items-center gap-1 border border-white/5 backdrop-blur-3xl shadow-2xl">
-                                {['summary', 'transcript', 'usage', 'screenshots', 'context'].map((tab) => (
+                                {(['summary', 'transcript', 'usage', 'screenshots', 'context'] as const).map((tab) => (
                                     <button
                                         key={tab}
-                                        onClick={() => setActiveTab(tab as any)}
+                                        onClick={() => setActiveTab(tab)}
                                         className={`
                                             relative px-6 py-2.5 text-[10px] font-mono font-bold uppercase tracking-[0.2em] rounded-full transition-all duration-300 z-10
                                             ${activeTab === tab ? 'text-[#08080c]' : 'text-text-tertiary hover:text-white hover:bg-white/5'}
@@ -325,15 +308,15 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                     <ReactMarkdown
                                         remarkPlugins={[remarkGfm]}
                                         components={{
-                                            h1: ({ node, ...props }) => <h1 className="text-xl font-bold text-text-primary mt-4 mb-2" {...props} />,
-                                            h2: ({ node, ...props }) => <h2 className="text-lg font-semibold text-text-primary mt-4 mb-2" {...props} />,
-                                            h3: ({ node, ...props }) => <h3 className="text-base font-semibold text-text-primary mt-3 mb-1" {...props} />,
-                                            p: ({ node, ...props }) => <p className="text-sm text-text-secondary leading-relaxed mb-2" {...props} />,
-                                            ul: ({ node, ...props }) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                                            ol: ({ node, ...props }) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                                            li: ({ node, ...props }) => <li className="text-sm text-text-secondary" {...props} />,
-                                            strong: ({ node, ...props }) => <strong className="font-semibold text-text-primary" {...props} />,
-                                            a: ({ node, ...props }) => <a className="text-blue-500 hover:underline" {...props} />,
+                                            h1: ({ node: _node, ...props }) => <h1 className="text-xl font-bold text-text-primary mt-4 mb-2" {...props} />,
+                                            h2: ({ node: _node, ...props }) => <h2 className="text-lg font-semibold text-text-primary mt-4 mb-2" {...props} />,
+                                            h3: ({ node: _node, ...props }) => <h3 className="text-base font-semibold text-text-primary mt-3 mb-1" {...props} />,
+                                            p: ({ node: _node, ...props }) => <p className="text-sm text-text-secondary leading-relaxed mb-2" {...props} />,
+                                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                                            ol: ({ node: _node, ...props }) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                                            li: ({ node: _node, ...props }) => <li className="text-sm text-text-secondary" {...props} />,
+                                            strong: ({ node: _node, ...props }) => <strong className="font-semibold text-text-primary" {...props} />,
+                                            a: ({ node: _node, ...props }) => <a className="text-blue-500 hover:underline" {...props} />,
                                         }}
                                     >
                                         {meeting.detailedSummary?.overview || ''}
@@ -437,13 +420,13 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                             <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                                 <div className="space-y-6">
                                     {(() => {
-                                        console.log('Raw Transcript:', meeting.transcript);
+                                        log.info('Raw Transcript:', meeting.transcript);
                                         const filteredTranscript = meeting.transcript?.filter(entry => {
                                             const isHidden = ['system', 'ai', 'assistant', 'model'].includes(entry.speaker?.toLowerCase());
-                                            if (isHidden) console.log('Filtered out:', entry);
+                                            if (isHidden) log.info('Filtered out:', entry);
                                             return !isHidden;
                                         }) || [];
-                                        console.log('Filtered Transcript:', filteredTranscript);
+                                        log.info('Filtered Transcript:', filteredTranscript);
 
                                         if (filteredTranscript.length === 0) {
                                             return <p className="text-text-tertiary">No transcript available.</p>;
@@ -619,7 +602,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                                 </div>
                                             </div>
                                         );
-                                    } catch (e) {
+                                    } catch {
                                         return <p className="text-text-tertiary">Error parsing session context.</p>;
                                     }
                                 })()}

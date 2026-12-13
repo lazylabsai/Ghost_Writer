@@ -76,7 +76,11 @@ impl SpeakerStream {
              BackendStream::Sck(s) => s.sample_rate(),
         }
     }
-    
+
+    pub fn sample_rate_atomic(&self) -> std::sync::Arc<std::sync::atomic::AtomicU32> {
+        std::sync::Arc::new(std::sync::atomic::AtomicU32::new(self.sample_rate()))
+    }
+
     pub fn take_consumer(&mut self) -> Option<HeapCons<f32>> {
         match &mut self.backend {
              BackendStream::CoreAudio(s) => s.take_consumer(),

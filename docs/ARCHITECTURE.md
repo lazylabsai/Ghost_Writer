@@ -1,248 +1,117 @@
 # Architecture
 
-> Technical deep-dive into Ghost Writer's system design and component interactions.
+Ghost Writer is a Windows x64 Electron application. React renders the launcher and overlay, a context-isolated preload exposes an allowlisted IPC surface, and the Electron main process owns capture, transcription, diarization, persistence, and answer generation.
 
----
+## Meeting pipeline
 
-## System Overview
-
-Ghost Writer is an Electron desktop application with a multi-layered architecture that separates concerns between audio capture, speech-to-text, AI processing, and UI rendering.
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        React Frontend                           │
-│  ┌────────────┐  ┌──────────────┐  ┌─────────────────────────┐  │
-│  │ Overlay UI │  │ Settings     │  │ Setup Wizard            │  │
-│  │ (5 modes)  │  │ Panels       │  │ (First-run onboarding)  │  │
-│  └────────────┘  └──────────────┘  └─────────────────────────┘  │
-├─────────────────────────────────────────────────────────────────┤
-│                   Electron IPC Bridge                           │
-│              (Context-Isolated, Preload Script)                 │
-├─────────────────────────────────────────────────────────────────┤
-│                    Electron Main Process                        │
-│  ┌──────────────┐  ┌──────────┐  ┌────────────────────────────┐│
-│  │ LLM Pipeline │  │ RAG      │  │ Whisper STT               ││
-│  │ (6 providers)│  │ Engine   │  │ (Server + CLI fallback)   ││
-│  └──────────────┘  └──────────┘  └────────────────────────────┘│
-│  ┌──────────────┐  ┌──────────┐  ┌────────────────────────────┐│
-│  │ Audio Manager│  │ Database │  │ Services                  ││
-│  │ (Rust NAPI)  │  │ (SQLite) │  │ (Licensing, Analytics, etc)││
-│  └──────────────┘  └──────────┘  └────────────────────────────┘│
-├─────────────────────────────────────────────────────────────────┤
-│                   Cloud Infrastructure                          │
-│  ┌──────────────┐  ┌──────────┐  ┌────────────────────────────┐│
-│  │ Supabase DB  │  │ Edge     │  │ Gumroad                   ││
-│  │ (Global State)│  │ Functions│  │ (Monetization Engine)      ││
-│  └──────────────┘  └──────────┘  └────────────────────────────┘│
-├─────────────────────────────────────────────────────────────────┤
-│               Native Audio Module (Rust)                        │
-│  ┌────────────────────┐  ┌────────────────────────────────────┐ │
-│  │ Microphone Capture │  │ System Audio Loopback              │ │
-│  │ (WASAPI/CoreAudio) │  │ (WASAPI/ScreenCaptureKit)          │ │
-│  └────────────────────┘  └────────────────────────────────────┘ │
-│  ┌────────────────────┐  ┌────────────────────────────────────┐ │
-│  │ Streaming Resampler│  │ Silence Suppressor                │ │
-│  │ (48kHz → 16kHz)    │  │ (Threshold + Hangover)            │ │
-│  └────────────────────┘  └────────────────────────────────────┘ │
-└─────────────────────────────────────────────────────────────────┘
+```text
+Capture source
+  -> source-tagged 16 kHz mono PCM
+  -> utterance-aligned STT and diarization
+  -> stable transcript segment with speaker metadata
+  -> session context
+  -> request-scoped Ctrl+J answer stream
 ```
 
----
+Meeting startup is transactional. The application does not mark a meeting active until it has verified the answer model, STT provider, selected diarization path, and required live audio frames.
 
-## Core Components
+The launcher, prepared-calendar flow, and calendar notifications all enter the same start dialog. The dialog asks only whether audio is playing on this PC or another device. The cloud/local diarization choice is stored once under Settings > Audio I/O and applied automatically to room-microphone meetings.
 
-### 1. Audio Pipeline
+### Capture modes
 
-The audio pipeline captures both microphone and system audio using a Rust native module compiled via N-API.
+`same-device-dual-stream`
 
-**Key files:**
-- `native-module/src/microphone.rs` — Microphone capture (WASAPI/CoreAudio)
-- `native-module/src/speaker/windows.rs` — Windows loopback capture (WASAPI)
-- `native-module/src/speaker/macos.rs` — macOS loopback capture (ScreenCaptureKit)
-- `electron/audio/MicrophoneCapture.ts` — TypeScript wrapper for mic
-- `electron/audio/SystemAudioCapture.ts` — TypeScript wrapper for loopback
+- System loopback is routed to the interviewer STT pipeline.
+- The selected microphone is routed to the user STT pipeline.
+- Each source is delivered to exactly one pipeline.
 
-**DSP Pipeline (Rust):**
-1. **Capture** — Platform-native capture at native sample rate (typically 48kHz)
-2. **Resample** — Linear interpolation from 48kHz → 16kHz (Whisper's expected input)
-3. **Silence Suppression** — RMS threshold with hangover period to avoid cutting off speech
-4. **Emit** — Sends 16kHz PCM chunks to JavaScript via N-API callbacks
-5. **Fallback Flow** — If N-API fails to initialize (e.g., missing dependencies, WASAPI access denied), `AppState` triggers the Web Audio Fallback system.
+`room-mic`
 
-### 2. Audio Fallback Management (`WebAudioFallback.ts`)
+- Only the selected PC microphone starts.
+- The microphone is treated as a mixed room signal, never pre-labeled as the user.
+- STT and diarization use the same utterance time boundaries.
+- Segments become `user`, `interviewer`, or `unknown`.
+- Overlap and low-confidence classification always remain `unknown`.
 
-When native capture is unavailable, the system switches to a renderer-side fallback:
-- **System Audio**: Utilizes `navigator.mediaDevices.getDisplayMedia` with `systemAudio: 'include'`.
-- **Microphone**: Utilizes `navigator.mediaDevices.getUserMedia(audio: true)`.
-- **Processing**: PCM data is captured at 16kHz, converted from Float32 to Int16 in the renderer, and streamed to the main process via the `raw-audio-stream` IPC channel.
-- **Integration**: The main process receives these buffers and writes them directly to the active STT engine, bypassing the native Rust loop.
+The preferred capture implementation is the Rust N-API module under `electron/native`. If native capture is unavailable or disconnects, `src/lib/audio/WebAudioFallback.ts` emits source-tagged `raw-audio-frame` messages. Room mode cannot start or route a system-audio fallback.
 
-### 3. Whisper STT (`LocalWhisperSTT.ts`)
+### Speech-to-text
 
-The speech-to-text engine uses `whisper.cpp` for GPU-accelerated transcription.
+Cloud room mode uses Deepgram streaming with word-level diarization. Local speech-to-text uses the in-process native model catalog managed by:
 
-**Two modes of operation:**
+- `electron/audio/LocalSttModelCatalog.ts`
+- `electron/audio/LocalSttModelManager.ts`
+- `electron/audio/LocalNativeSTT.ts`
+- `electron/native/src/local_transcription.rs`
 
-| Mode | How it works | Latency | When used |
-|------|-------------|---------|-----------|
-| **Server Mode** | Persistent `whisper-server` HTTP process | ~1-2s | Default (when server starts OK) |
-| **CLI Fallback** | Spawns `whisper-cli` per chunk | ~15s | If server fails to start |
+Optional model packs are downloaded after installation, verified with exact byte counts and SHA-256 checksums, and stored below the application user-data directory. They are not bundled in the installer.
 
-**Server lifecycle:**
-1. `start()` → Spawns `whisper-server` with model path
-2. Polls `http://127.0.0.1:8178/health` until the server responds (model loaded in VRAM)
-3. `transcribeViaServer()` → HTTP POST multipart WAV to `/inference`
-4. `stop()` → Kills server process, releases GPU/NPU VRAM
+### Speaker identity
 
-**Shared server:** Multiple `LocalWhisperSTT` instances (mic + system audio) share one server via reference counting.
+`electron/audio/SpeakerIdentityService.ts` owns voice enrollment and room-speaker mapping.
 
-### 3. LLM Pipeline
+- Enrollment requires three clean samples totaling 20 to 30 seconds.
+- Samples are checked for silence, clipping, and embedding consistency.
+- The resulting voice embedding is encrypted locally through Electron safe storage.
+- The enrolled embedding is never sent to Deepgram or telemetry.
+- Local diarization uses the optional Windows x64 `sherpa-onnx-node` runtime with the checksummed Pyannote segmentation and 3D-Speaker model pack.
 
-The LLM pipeline processes transcription text through multiple stages:
+## Transcript contract
 
-```
-Transcript → Intent Classifier → Prompt Builder → LLM Call → Post-Processor → UI
-```
+The shared public types are defined in `shared/meetingTypes.ts`. A transcript segment includes:
 
-**Components:**
-- **LLMOrchestrator** — The central router and fallback manager processing all AI requests
-- **Providers (`GroqProvider`, `OpenAIProvider`, `OllamaProvider`, etc.)** — Isolated API integrations handling specific network/inference protocols
-- **IntentClassifier** — Categorizes questions (technical, behavioral, situational, leadership)
-- **TemporalContextBuilder** — Prevents answer repetition by tracking recent responses
-- **Prompt System** — Dynamic prompts with persona, resume context, and conversation history
-- **Screenshot Session Context** — `ScreenshotSessionContext` caches the latest OCR text, assistant answer, and generated code for `LLMHelper` so follow-up prompts like "validate previous code" can work after a model switch without re-sending images.
-- **Fast Local Ollama Defaults** - `OllamaProvider` disables thinking output for local thinking model families such as `qwen3.5` and `gemma4`, and uses a lower default temperature for faster, more deterministic coding and MCQ answers.
-- **Recent Live Transcript Merge** — Streaming chat requests merge the last 100 seconds of live transcript with UI-provided chat context, preserving meeting context even when the renderer sends its own conversation history.
-- **PostProcessor** — Strips AI artifacts, meta-commentary, and formats responses
-- **TranscriptCleaner** — Normalizes raw whisper output
+- stable segment ID;
+- start and end timestamps;
+- audio source;
+- STT and diarization providers;
+- speaker role and provider speaker ID;
+- speaker confidence;
+- overlap and finality flags.
 
-### 4. RAG Engine
+SQLite migrations add these columns without invalidating older meetings. Missing metadata on historical rows is read as null or a safe default.
 
-The RAG (Retrieval-Augmented Generation) engine provides semantic search over conversation history:
+## Ctrl+J answer flow
 
-1. **Chunking** — Splits transcripts into overlapping segments
-2. **Embedding** — Generates 384-dim vectors using `all-MiniLM-L6-v2` (runs locally)
-3. **Storage** — SQLite-backed vector store with cosine similarity search
-4. **Retrieval** — Top-K relevant chunks injected into LLM context
+`electron/IntelligenceManager.ts` handles answer requests. Every request and streaming event has a unique request ID, inferred question, context cutoff timestamp, and explicit status.
 
-**Key files:**
-- `electron/rag/RAGManager.ts` — Orchestrates the pipeline
-- `electron/rag/EmbeddingPipeline.ts` — Batch embedding processor
-- `electron/rag/VectorStore.ts` — SQLite vector storage
-- `electron/rag/LocalEmbeddingManager.ts` — Transformer pipeline wrapper
+The answer context includes the latest confidently identified interviewer question, recent user response, previous completed answer, transcript history, resume, job description, project material, and an optional screenshot. Completed answers are persisted into session context so a genuine follow-up continues the previous answer.
 
-- `electron/rag/LocalEmbeddingManager.ts` — Transformer pipeline wrapper
+Duplicate presses cancel the previous request. Late tokens whose request ID no longer matches are ignored. If the speaker or question is unclear, the UI receives a recoverable status and no answer is fabricated.
 
-### 6. Hardware-Aware Status & Optimization
+Before meeting activation, the selected answer model must pass a semantic capability check. Refusals, empty output, meta-commentary, tool/function output, or answers that omit the supplied facts fail setup.
 
-Ghost Writer features a sophisticated hardware-aware layer (`GPUHelper.ts`) that manages local resources:
-- **Detection**: Uses `nvidia-smi` or DirectX/Metal queries to identify active GPUs.
-- **Tiering**: Classifies hardware into High (>=10GB VRAM), Medium (>=6GB VRAM), and Low (CPU/Mobile) tiers.
-- **Optimization**: Automatically adjusts `num_thread` and context windows based on target hardware tier.
-- **Pre-loading**: Models are warmed in VRAM background upon selection to minimize start-up delay.
+## Health and recovery
 
-### 7. Database Layer
+The main process publishes `MeetingAudioHealth` events containing:
 
-SQLite database (`ghost-writer.db`) with automatic migrations:
+- microphone and system-source state;
+- STT and diarization state;
+- frame counts and last-audio time;
+- last-transcript time and current transcription delay;
+- actionable degraded or failed status.
 
-| Table | Purpose |
-|-------|---------|
-| `meetings` | Meeting metadata, transcripts, summaries |
-| `segments` | Individual transcript segments with timestamps |
-| `embeddings` | Vector embeddings for RAG retrieval |
-| `credentials` | Encrypted API keys and settings |
+A watchdog detects source stalls. Capture errors start fallback for only the failed source. Deepgram keeps a short audio ring buffer for reconnects and realigns timestamps so reconnects do not create duplicate transcript segments.
 
-### 6. Security Model
+## Persistence and local data
 
-- **Context Isolation** — Renderer has no direct access to Node.js APIs
-- **Preload Bridge** — Explicit allowlist of IPC methods via `contextBridge`
-- **Encrypted Credentials** — API keys stored with OS-level encryption
-- **Content Protection** — BrowserWindow flag prevents screen capture
-- **Remote Kill Switch** — `is_service_active` flag in Supabase allows immediate remote application lockout.
-- **License Hardening** — Hardware-bound Machine IDs prevent license sharing.
+SQLite stores meetings, transcript segments, answer context, summaries, and local RAG vectors. The RAG layer uses normalized 384-dimensional lexical feature-hash vectors and has no separate transformer runtime.
 
-### 7. Cloud Integration Layer (Supabase + Gumroad)
+Credentials and the enrolled voice embedding are encrypted with OS-backed Electron safe storage. See `PRIVACY.md` for the product disclosure.
 
-Ghost Writer uses a hybrid approach for launch-grade desktop operations:
+## Remote viewer
 
-- **Licensing Engine**: `LicenseManager.ts` coordinates between local state, Supabase `checkout_sessions`, and Gumroad's API.
-- **Pulse Analytics**: A 5-minute heartbeat loop (`AnalyticsManager.ts`) synchronizes usage metrics (active time, launch counts) to Supabase.
-- **Edge Orchestration**: The `gumroad-webhook` Edge Function handles server-to-server notifications from Gumroad to instantly unlock clients via Supabase Realtime.
+The remote viewer is disabled by default. When explicitly enabled, the main process serves the packaged UI with secure headers, a random six-digit pairing PIN, per-IP pairing rate limits, and an expiring authenticated WebSocket session. The viewer is packaged as an explicit resource rather than being fetched from a third-party host.
 
----
+## Release system
 
-## Data Flow
+The Windows build uses Vite, TypeScript, napi-rs, and electron-builder. CI performs lint, the complete automated test suite, native compilation, a clean package build, production dependency audit, and packaged-app smoke checks.
 
-### Meeting Recording Flow
+The release workflow additionally requires:
 
-```
-1. User clicks "Start Meeting"
-2. MicrophoneCapture.start() → Native capture begins
-3. SystemAudioCapture.start() → Native loopback capture begins
-4. Both emit 16kHz PCM chunks every ~20ms
-5. LocalWhisperSTT buffers chunks for 800ms
-6. Buffer → WAV file → whisper-server HTTP POST
-7. Server returns transcript JSON
-8. Transcript emitted as 'transcript' event
-9. UI updates with real-time text
-10. User clicks "What to Answer"
-11. LLM Pipeline processes full conversation context
-12. AI response displayed in overlay
-```
+- acceptance evidence tied to the exact Git revision;
+- a Windows code-signing certificate;
+- a signed NSIS installer;
+- current checksums and update metadata;
+- installer size no greater than 600 MB without optional models.
 
-### Dynamic Shortcut Fallbacks (`shortcuts.ts`)
-
-Ghost Writer relies on global shortcuts (e.g., `Ctrl+H`) for rapid screenshot analysis. Because other robust applications often hook into the same keys, the system initializes an automatic fallback chain:
-1. Try `Ctrl+H` (Primary)
-2. Fallback `Ctrl+Shift+H` if Primary is claimed
-3. Fallback `Ctrl+Alt+H` if both are claimed
-4. `Unbound` (if all fail to register)
-
-The successfully bound key is exposed over IPC (`get-active-shortcut`) so the React frontend dynamically renders the correct keys in the UI overlay tooltips.
-
-### Whisper Server Flow
-
-```
-start() ──→ spawn(whisper-server.exe) ──→ poll /health
-                                              │
-                                     ┌────────┴────────┐
-                                     │  Model loading   │
-                                     │  (~15-20s)       │
-                                     └────────┬────────┘
-                                              │
-                                     Server ready ✅
-                                              │
-transcribe() ──→ POST /inference ──→ ~1-2s ──→ JSON response
-                 (multipart WAV)
-```
-
----
-
-## Build System
-
-| Tool | Purpose |
-|------|---------|
-| **Vite** | Frontend bundling and dev server |
-| **tsc** | TypeScript compilation for Electron main process |
-| **napi-rs** | Rust → Node.js native addon compilation |
-| **electron-builder** | Application packaging and installer creation |
-| **ESLint** | Code quality and style enforcement |
-| **GitHub Actions** | CI/CD pipeline for automated builds |
-
----
-
-## Performance Characteristics
-
-| Metric | Value |
-|--------|-------|
-| Startup time | ~3-5 seconds |
-| Audio capture latency | <10ms (Rust WASAPI) |
-| Whisper transcription (server mode) | ~1-2s per chunk | (optimized for CUDA/Metal) |
-| Whisper transcription (CLI fallback) | ~15s per chunk | (cold boot per chunk) |
-| LLM response (Groq/Flash) | ~0.5s - 1s |
-| LLM response (Local 8b GPU) | ~1-2s (8GB+ VRAM) |
-| VRAM warm-up (Cold start) | ~10-15s (Model pre-loading) |
-| Memory usage (idle) | ~150MB |
-| Memory usage (recording) | ~400MB + model size |
-| GPU VRAM (whisper small) | ~500MB |
-| GPU VRAM (llama 8b) | ~5-6GB |
+The measurable acoustic, latency, soak, clean-machine, and five-meeting gates are documented in `PRIVATE_BETA_RELEASE_GATES.md`. Automated success does not replace those physical acceptance tests.

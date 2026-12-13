@@ -1,8 +1,7 @@
 // Solutions.tsx
 import React, { useState, useEffect, useRef } from "react"
-import { useQuery, useQueryClient } from "react-query"
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
-import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { CodeBlock } from "../components/ui/CodeBlock"
 
 import ScreenshotQueue from "../components/Queue/ScreenshotQueue"
 import {
@@ -16,6 +15,8 @@ import { ProblemStatementData } from "../types/solutions"
 import { AudioResult } from "../types/audio"
 import SolutionCommands from "../components/Solutions/SolutionCommands"
 import Debug from "./Debug"
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('Solutions');
 
 // (Using global ElectronAPI type from src/types/electron.d.ts)
 
@@ -68,21 +69,13 @@ const SolutionSection = ({
       </div>
     ) : (
       <div className="w-full">
-        <SyntaxHighlighter
+        <CodeBlock
+          code={content as string}
           showLineNumbers
           language="python"
-          style={dracula}
-          customStyle={{
-            maxWidth: "100%",
-            margin: 0,
-            padding: "1rem",
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-all"
-          }}
-          wrapLongLines={true}
-        >
-          {content as string}
-        </SyntaxHighlighter>
+          wrapLongLines
+          className="py-4"
+        />
       </div>
     )}
   </div>
@@ -131,10 +124,6 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
   const queryClient = useQueryClient()
   const contentRef = useRef<HTMLDivElement>(null)
 
-  // Audio recording state
-  const [audioRecording, setAudioRecording] = useState(false)
-  const [audioResult, setAudioResult] = useState<AudioResult | null>(null)
-
   const [debugProcessing, setDebugProcessing] = useState(false)
   const [problemStatementData, setProblemStatementData] =
     useState<ProblemStatementData | null>(null)
@@ -146,7 +135,6 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
   const [spaceComplexityData, setSpaceComplexityData] = useState<string | null>(
     null
   )
-  const [customContent, setCustomContent] = useState<string | null>(null)
 
   const [toastOpen, setToastOpen] = useState(false)
   const [toastMessage, setToastMessage] = useState<ToastMessage>({
@@ -160,22 +148,20 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
 
   const [isResetting, setIsResetting] = useState(false)
 
-  const { data: extraScreenshots = [], refetch } = useQuery<Array<{ path: string; preview: string }>, Error>(
-    ["extras"],
-    async () => {
+  const { data: extraScreenshots = [], refetch } = useQuery<Array<{ path: string; preview: string }>, Error>({
+    queryKey: ["extras"],
+    queryFn: async () => {
       try {
         const existing = await window.electronAPI.getScreenshots()
         return existing
       } catch (error) {
-        console.error("Error loading extra screenshots:", error)
+        log.error("Error loading extra screenshots:", error)
         return []
       }
     },
-    {
-      staleTime: Infinity,
-      cacheTime: Infinity
-    }
-  )
+    staleTime: Infinity,
+    gcTime: Infinity
+  })
 
   const showToast = (
     title: string,
@@ -197,10 +183,10 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
       if (response.success) {
         refetch() // Refetch screenshots instead of managing state directly
       } else {
-        console.error("Failed to delete extra screenshot:", response.error)
+        log.error("Failed to delete extra screenshot:", response.error)
       }
     } catch (error) {
-      console.error("Error deleting extra screenshot:", error)
+      log.error("Error deleting extra screenshot:", error)
     }
   }
 
@@ -235,8 +221,8 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
         setIsResetting(true)
 
         // Clear the queries
-        queryClient.removeQueries(["solution"])
-        queryClient.removeQueries(["new_solution"])
+        queryClient.removeQueries({ queryKey: ["solution"] })
+        queryClient.removeQueries({ queryKey: ["new_solution"] })
 
         // Reset other states
         refetch()
@@ -252,19 +238,10 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
         setThoughtsData(null)
         setTimeComplexityData(null)
         setSpaceComplexityData(null)
-        setCustomContent(null)
-        setAudioResult(null)
 
         // LEGACY: Audio recording is now handled by native audio service continuously
         // The native service sends transcripts via WebSocket, not via this handler
-        console.log('[Solutions] onSolutionStart: Audio is now handled by native audio service')
-
-        // Simulate receiving custom content shortly after start
-        setTimeout(() => {
-          setCustomContent(
-            "This is the dynamically generated content appearing after loading starts."
-          )
-        }, 1500) // Example delay
+        log.info('onSolutionStart: Audio is now handled by native audio service')
       }),
       //if there was an error processing the initial solution
       window.electronAPI.onSolutionError((error: string) => {
@@ -287,16 +264,16 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
         setThoughtsData(solution?.thoughts || null)
         setTimeComplexityData(solution?.time_complexity || null)
         setSpaceComplexityData(solution?.space_complexity || null)
-        console.error("Processing error:", error)
+        log.error("Processing error:", error)
       }),
       //when the initial solution is generated, we'll set the solution data to that
       window.electronAPI.onSolutionSuccess((data) => {
         if (!data?.solution) {
-          console.warn("Received empty or invalid solution data")
+          log.warn("Received empty or invalid solution data")
           return
         }
 
-        console.log({ solution: data.solution })
+        log.info('Solution received', { solution: data.solution })
 
         const solutionData = {
           code: data.solution.code,
@@ -321,7 +298,7 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
       }),
       //the first time debugging works, we'll set the view to debug and populate the cache with the data
       window.electronAPI.onDebugSuccess((data) => {
-        console.log({ debug_data: data })
+        log.info('Debug solution received', { debug_data: data })
 
         queryClient.setQueryData(["new_solution"], data.solution)
         setDebugProcessing(false)

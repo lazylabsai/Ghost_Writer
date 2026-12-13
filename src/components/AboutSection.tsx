@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Cpu, Github, Heart, Mail, Shield, Star, User, Briefcase, Building2, AtSign, Edit2, Check, X, Loader2 } from 'lucide-react';
+import { Cpu, Github, Heart, Mail, Shield, Star, User, Briefcase, Building2, AtSign, Edit2, Check, X, Loader2, LogOut, RefreshCw } from 'lucide-react';
 import evinProfile from './icon.ico';
 import { APP_VERSION } from '../lib/appVersion';
+import type { AppAccessState, AuthState } from '../../shared/ipcTypes';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('AboutSection');
 
 interface UserProfile {
     fullName: string;
@@ -19,10 +22,14 @@ export const AboutSection: React.FC = () => {
     const [editedProfile, setEditedProfile] = useState<UserProfile | null>(null);
     const [isSaving, setIsSaving] = useState(false);
     const [saveSuccess, setSaveSuccess] = useState(false);
+    const [saveError, setSaveError] = useState('');
+    const [authState, setAuthState] = useState<AuthState | null>(null);
+    const [accessState, setAccessState] = useState<AppAccessState | null>(null);
+    const [refreshingAccess, setRefreshingAccess] = useState(false);
 
     useEffect(() => {
         if (window.electronAPI?.getUserProfile) {
-            window.electronAPI.getUserProfile().then((savedProfile: any) => {
+            window.electronAPI.getUserProfile().then((savedProfile) => {
                 if (savedProfile) {
                     setProfile({
                         fullName: savedProfile.fullName || '',
@@ -35,7 +42,35 @@ export const AboutSection: React.FC = () => {
                 }
             });
         }
+        if (window.electronAPI?.getAuthState) {
+            window.electronAPI.getAuthState().then(setAuthState).catch(() => undefined);
+        }
+        if (window.electronAPI?.getAccessState) {
+            window.electronAPI.getAccessState().then(setAccessState).catch(() => undefined);
+        }
     }, []);
+
+    const handleRefreshAccess = async () => {
+        if (!window.electronAPI?.refreshAccessState) return;
+        setRefreshingAccess(true);
+        try {
+            const next = await window.electronAPI.refreshAccessState();
+            setAccessState(next);
+        } catch (err) {
+            log.error('Failed to refresh account access:', err);
+        } finally {
+            setRefreshingAccess(false);
+        }
+    };
+
+    const handleSignOut = async () => {
+        if (!window.electronAPI?.authSignOut) return;
+        try {
+            await window.electronAPI.authSignOut();
+        } catch (err) {
+            log.error('Failed to sign out:', err);
+        }
+    };
 
     const openExternal = (url: string) => {
         if (window.electronAPI?.invoke) {
@@ -55,29 +90,42 @@ export const AboutSection: React.FC = () => {
         setEditedProfile(profile);
         setIsEditing(true);
         setSaveSuccess(false);
+        setSaveError('');
     };
 
     const handleCancel = () => {
         setIsEditing(false);
         setEditedProfile(null);
+        setSaveError('');
     };
 
     const handleSave = async () => {
         if (!editedProfile || !window.electronAPI?.saveUserProfile) return;
 
         setIsSaving(true);
+        setSaveError('');
         try {
             const result = await window.electronAPI.saveUserProfile(editedProfile);
             if (result.success) {
-                setProfile(editedProfile);
+                const savedProfile = result.profile || editedProfile;
+                setProfile({
+                    fullName: savedProfile.fullName || '',
+                    preferredName: savedProfile.preferredName || '',
+                    email: savedProfile.email || '',
+                    currentRole: savedProfile.currentRole || '',
+                    company: savedProfile.company || '',
+                    targetRole: savedProfile.targetRole || ''
+                });
                 setIsEditing(false);
                 setSaveSuccess(true);
                 setTimeout(() => setSaveSuccess(false), 3000);
             } else {
-                console.error('Failed to save profile:', result.error);
+                setSaveError(result.error || 'Failed to save profile.');
+                log.error('Failed to save profile:', result.error);
             }
         } catch (error) {
-            console.error('Error saving profile:', error);
+            setSaveError('Failed to save profile.');
+            log.error('Error saving profile:', error);
         } finally {
             setIsSaving(false);
         }
@@ -105,7 +153,7 @@ export const AboutSection: React.FC = () => {
                         Desktop Beta
                     </span>
                     <span className="px-3 py-1 rounded-full bg-white/5 text-text-tertiary text-[9px] font-bold border border-white/5 uppercase tracking-widest">
-                        {`v${APP_VERSION} Public Beta`}
+                        {`v${APP_VERSION} Windows Private Beta`}
                     </span>
                 </div>
                 <p className="text-center text-text-secondary text-sm leading-relaxed max-w-md">
@@ -134,6 +182,41 @@ export const AboutSection: React.FC = () => {
                     </p>
                 </div>
             </div>
+
+            {authState?.authenticated && (
+                <div className="bg-[var(--bg-card-alpha)] backdrop-blur-xl border border-border-subtle rounded-2xl p-5 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-text-primary uppercase tracking-wider">Account &amp; Access</span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                                {accessState?.planStatus || 'free'}
+                            </span>
+                        </div>
+                        <p className="text-xs text-text-secondary truncate mt-1">
+                            {authState.email || 'Signed in'}
+                        </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                        <button
+                            type="button"
+                            onClick={handleRefreshAccess}
+                            disabled={refreshingAccess}
+                            className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-text-primary transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                            <RefreshCw size={12} className={refreshingAccess ? 'animate-spin' : ''} />
+                            Refresh
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleSignOut}
+                            className="px-3 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-xs text-red-300 transition-colors flex items-center gap-1.5"
+                        >
+                            <LogOut size={12} />
+                            Sign Out
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {profile && (profile.fullName || profile.email) && (
                 <div className="bg-[var(--bg-card-alpha)] backdrop-blur-xl border border-border-subtle rounded-2xl overflow-hidden shadow-xl animated slideInUp">
@@ -282,6 +365,9 @@ export const AboutSection: React.FC = () => {
                                 )}
                             </div>
                         </div>
+                        {saveError && (
+                            <p className="mt-4 text-xs text-red-400 font-medium">{saveError}</p>
+                        )}
                     </div>
                 </div>
             )}
@@ -345,7 +431,7 @@ export const AboutSection: React.FC = () => {
                     <div>
                         <h4 className="text-xs font-black text-text-primary uppercase tracking-widest">Launch Platforms</h4>
                         <p className="text-[10px] text-text-tertiary mt-1 max-w-[220px] font-medium">
-                            Supported in v1.0.0 on Windows x64 and macOS arm64.
+                            This private beta supports Windows x64. Other platforms are deferred.
                         </p>
                     </div>
                 </div>

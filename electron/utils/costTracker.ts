@@ -1,5 +1,7 @@
 import { DatabaseManager } from '../db/DatabaseManager';
 import { AnalyticsManager } from '../services/AnalyticsManager';
+import { logger } from './logger';
+const log = logger.createChild('costTracker');
 
 interface TokenUsage {
     provider: string;
@@ -54,7 +56,7 @@ class CostTracker {
     calculateCost(provider: string, model: string, inputTokens: number, outputTokens: number): number {
         const rates = this.costRates[provider]?.[model];
         if (!rates) {
-            console.warn(`No cost rates found for ${provider}/${model}`);
+            log.warn(`No cost rates found for ${provider}/${model}`);
             return 0;
         }
 
@@ -91,7 +93,7 @@ class CostTracker {
                 metadata: { source: 'CostTracker' }
             }).catch(() => {}); // Fire and forget to not block DB write
         } catch (error) {
-            console.error('Failed to save token usage:', error);
+            log.error('Failed to save token usage:', error);
         }
     }
 
@@ -134,7 +136,7 @@ class CostTracker {
 
             return stats;
         } catch (error) {
-            console.error('Failed to get usage stats:', error);
+            log.error('Failed to get usage stats:', error);
             return {
                 totalCost: 0,
                 totalTokens: 0,
@@ -150,7 +152,7 @@ class CostTracker {
             const usage = await dbManager.getTokenUsageForSession(sessionId);
             return usage.reduce((total, record) => total + record.cost, 0);
         } catch (error) {
-            console.error('Failed to get session cost:', error);
+            log.error('Failed to get session cost:', error);
             return 0;
         }
     }

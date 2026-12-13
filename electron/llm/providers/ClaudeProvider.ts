@@ -1,4 +1,6 @@
 import { Anthropic } from "@anthropic-ai/sdk";
+import type { ContentBlockParam, TextBlock } from "@anthropic-ai/sdk/resources/messages";
+import { getErrorMessage } from "../../../shared/errorUtils";
 import fs from "fs";
 import { ILLMProvider, ChatPayload } from "./ILLMProvider";
 
@@ -8,7 +10,7 @@ export class ClaudeProvider implements ILLMProvider {
     readonly name = "Claude";
     readonly isVisionCapable = true;
 
-    constructor(private client: Anthropic) { }
+    constructor(private client: Anthropic, private modelId: string = CLAUDE_MODEL) { }
 
     public isAvailable(): boolean {
         return !!this.client;
@@ -21,14 +23,14 @@ export class ClaudeProvider implements ILLMProvider {
     public async testConnection(): Promise<{ success: boolean; error?: string }> {
         try {
             const response = await this.client.messages.create({
-                model: CLAUDE_MODEL,
+                model: this.modelId,
                 max_tokens: 10,
                 messages: [{ role: "user", content: "Say hello" }]
             });
             const block = response?.content?.[0];
             return (block && 'text' in block && block.text) ? { success: true } : { success: false, error: "Empty response" };
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     }
 
@@ -44,7 +46,7 @@ export class ClaudeProvider implements ILLMProvider {
             ? `CONTEXT:\n${payload.context}\n\nUSER QUESTION:\n${payload.message}`
             : payload.message;
 
-        const content: any[] = [];
+        const content: ContentBlockParam[] = [];
         if (payload.imagePath) {
             const imageData = await fs.promises.readFile(payload.imagePath);
             const base64Image = imageData.toString("base64");
@@ -60,13 +62,13 @@ export class ClaudeProvider implements ILLMProvider {
         content.push({ type: "text", text: userMessage });
 
         const response = await this.client.messages.create({
-            model: CLAUDE_MODEL,
+            model: this.modelId,
             max_tokens: 8192,
             ...(payload.systemPrompt ? { system: payload.systemPrompt } : {}),
             messages: [{ role: "user", content }],
         });
 
-        const textBlock = response.content.find((block: any) => block.type === 'text') as any;
+        const textBlock = response.content.find((block): block is TextBlock => block.type === 'text');
         return textBlock?.text || "";
     }
 
@@ -88,7 +90,7 @@ export class ClaudeProvider implements ILLMProvider {
 
     private async * streamInternal(userMessage: string, systemPrompt?: string): AsyncGenerator<string, void, unknown> {
         const stream = await this.client.messages.stream({
-            model: CLAUDE_MODEL,
+            model: this.modelId,
             max_tokens: 8192,
             ...(systemPrompt ? { system: systemPrompt } : {}),
             messages: [{ role: "user", content: userMessage }],
@@ -106,7 +108,7 @@ export class ClaudeProvider implements ILLMProvider {
         const base64Image = imageData.toString("base64");
 
         const stream = await this.client.messages.stream({
-            model: CLAUDE_MODEL,
+            model: this.modelId,
             max_tokens: 8192,
             ...(systemPrompt ? { system: systemPrompt } : {}),
             messages: [{

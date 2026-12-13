@@ -4,6 +4,8 @@
 
 import Database from 'better-sqlite3';
 import { Chunk } from './SemanticChunker';
+import { logger } from '../utils/logger';
+const log = logger.createChild('VectorStore');
 
 export interface StoredChunk extends Chunk {
     id: number;
@@ -21,6 +23,24 @@ export interface ScoredChunk extends StoredChunk {
  * Uses binary BLOBs for embedding storage (768 float32s = 3072 bytes)
  * Pure JS cosine similarity for retrieval (fast enough for <10K chunks)
  */
+interface ChunkRow {
+    id: number;
+    meeting_id: string;
+    chunk_index: number;
+    speaker: string;
+    start_timestamp_ms: number;
+    end_timestamp_ms: number;
+    cleaned_text: string;
+    token_count: number;
+    embedding: Buffer | null;
+}
+
+interface SummaryRow {
+    meeting_id: string;
+    summary_text: string;
+    embedding: Buffer;
+}
+
 export class VectorStore {
     private db: Database.Database;
 
@@ -34,12 +54,12 @@ export class VectorStore {
      * If existing embeddings are 768d (Gemini), clear them so they can be re-embedded as 384d (Local)
      */
     private validateEmbeddingDimensions(): void {
-        const sample = this.db.prepare('SELECT embedding FROM chunks WHERE embedding IS NOT NULL LIMIT 1').get() as any;
+        const sample = this.db.prepare('SELECT embedding FROM chunks WHERE embedding IS NOT NULL LIMIT 1').get() as { embedding?: Buffer } | undefined;
         if (!sample || !sample.embedding) return;
 
         const embedding = this.blobToEmbedding(sample.embedding);
         if (embedding.length !== 384) {
-            console.log(`[VectorStore] Dimension mismatch detected (${embedding.length} != 384). Clearing legacy embeddings...`);
+            log.info(`Dimension mismatch detected (${embedding.length} != 384). Clearing legacy embeddings...`);
             this.db.prepare('UPDATE chunks SET embedding = NULL').run();
             this.db.prepare('UPDATE chunk_summaries SET embedding = NULL').run();
             // Clear queue errors/status so they re-embed
@@ -93,7 +113,7 @@ export class VectorStore {
             SELECT * FROM chunks 
             WHERE meeting_id = ? AND embedding IS NULL
             ORDER BY chunk_index ASC
-        `).all(meetingId) as any[];
+        `).all(meetingId) as ChunkRow[];
 
         return rows.map(this.rowToChunk);
     }
@@ -106,7 +126,7 @@ export class VectorStore {
             SELECT * FROM chunks 
             WHERE meeting_id = ?
             ORDER BY chunk_index ASC
-        `).all(meetingId) as any[];
+        `).all(meetingId) as ChunkRow[];
 
         return rows.map(this.rowToChunk);
     }
@@ -126,19 +146,20 @@ export class VectorStore {
 
         // Build query based on filter
         let query = 'SELECT * FROM chunks WHERE embedding IS NOT NULL';
-        const params: any[] = [];
+        const params: string[] = [];
 
         if (meetingId) {
             query += ' AND meeting_id = ?';
             params.push(meetingId);
         }
 
-        const rows = this.db.prepare(query).all(...params) as any[];
+        const rows = this.db.prepare(query).all(...params) as ChunkRow[];
 
         // Compute similarities in JS (fast for <10K chunks)
         const scored: ScoredChunk[] = [];
 
         for (const row of rows) {
+            if (!row.embedding) continue;
             const chunkEmbedding = this.blobToEmbedding(row.embedding);
             const similarity = this.cosineSimilarity(queryEmbedding, chunkEmbedding);
 
@@ -171,9 +192,9 @@ export class VectorStore {
         const row = this.db.prepare(`
             SELECT COUNT(*) as count FROM chunks 
             WHERE meeting_id = ? AND embedding IS NOT NULL
-        `).get(meetingId) as any;
+        `).get(meetingId) as { count: number } | undefined;
 
-        return row.count > 0;
+        return (row?.count ?? 0) > 0;
     }
 
     // ============================================
@@ -207,7 +228,7 @@ export class VectorStore {
     ): { meetingId: string; summaryText: string; similarity: number }[] {
         const rows = this.db.prepare(`
             SELECT * FROM chunk_summaries WHERE embedding IS NOT NULL
-        `).all() as any[];
+        `).all() as SummaryRow[];
 
         const scored: { meetingId: string; summaryText: string; similarity: number }[] = [];
 
@@ -230,7 +251,7 @@ export class VectorStore {
     // Private Helpers
     // ============================================
 
-    private rowToChunk(row: any): StoredChunk {
+    private rowToChunk(row: ChunkRow): StoredChunk {
         return {
             id: row.id,
             meetingId: row.meeting_id,

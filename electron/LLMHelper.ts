@@ -1,13 +1,17 @@
 import { EventEmitter } from 'events';
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, type ContentListUnion, type GenerateContentParameters, type GenerateContentResponse, type Part } from "@google/genai";
 import { Anthropic } from "@anthropic-ai/sdk";
+import type { OpenRouterModelEntry } from "../shared/ipcTypes";
+import { getErrorMessage } from "../shared/errorUtils";
 import OpenAI from "openai";
 import Groq from "groq-sdk";
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
 
 import { GeminiProvider } from "./llm/providers/GeminiProvider";
 import { OllamaProvider, isLikelyVisionModelName } from "./llm/providers/OllamaProvider";
+import { isOllamaCloudModelName, type OllamaModelCatalogEntry } from "./llm/ollamaModelCatalog";
 import { OpenAICompatProvider } from "./llm/providers/OpenAICompatProvider";
 import { ClaudeProvider } from "./llm/providers/ClaudeProvider";
 import { GroqProvider } from "./llm/providers/GroqProvider";
@@ -16,24 +20,25 @@ import { ILLMProvider, ChatPayload, estimateTokens } from "./llm/providers/ILLMP
 import { AnalyticsManager } from "./services/AnalyticsManager";
 import { ScreenshotSessionContext } from "./llm/ScreenshotSessionContext";
 
-import { extractFromCommonFormats } from "./llm/providers/CustomCurlProvider";
-
 import { CustomProvider } from "./types/customProviders";
 import { GPUHelper, GPUInfo } from "./utils/GPUHelper";
-import { CostTracker } from "./utils/costTracker";
 import { MultimodalHelper } from "./utils/MultimodalHelper";
 import { buildFullPrivacyBlockingMessage, getFullPrivacyStatus } from "./utils/fullPrivacyMode";
+import {
+  ANSWER_CAPABILITY_FIXTURES,
+  ANSWER_CAPABILITY_VERSION,
+  validateAnswerCapability,
+} from "../shared/answerValidation";
 
 import {
   UNIVERSAL_SYSTEM_PROMPT,
-  HARD_SYSTEM_PROMPT,
-  GROQ_SYSTEM_PROMPT,
-  OPENAI_SYSTEM_PROMPT,
-  CLAUDE_SYSTEM_PROMPT,
+  UNIVERSAL_ASSIST_PROMPT,
   IMAGE_ANALYSIS_PROMPT,
   GEMINI_PRO_MODEL,
   GEMINI_FLASH_MODEL
 } from "./llm/prompts";
+import { logger } from './utils/logger';
+const log = logger.createChild('LLMHelper');
 
 export const OPENAI_MODEL = "gpt-4o-mini";
 export const CLAUDE_MODEL = "claude-3-5-haiku-latest";
@@ -41,15 +46,28 @@ export const DEEPSEEK_MODEL = "deepseek-reasoner";
 export const RUNPOD_MODEL = "openai/runpod-model";
 export const NVIDIA_MODEL = "meta/llama-3.3-70b-instruct";
 const GROQ_MODEL = "llama-3.3-70b-versatile";
+const CLAUDE_SONNET_MODEL = "claude-3-5-sonnet-latest";
 
 // Let the provider handle its own config, orchestrator shouldn't hardcode if possible
 // We keep it for the OpenAI/Claude instances for now
-const MAX_OUTPUT_TOKENS = 8192;
 const SCREENSHOT_VISION_PROXY_TIMEOUT_MS = 20000;
 
 type PreparedChatPayload = {
   payload: ChatPayload;
   cleanupPaths: string[];
+};
+
+type ConnectionTestDebug = {
+  provider: string;
+  elapsedMs?: number;
+  request?: unknown;
+  response?: unknown;
+};
+
+type ConnectionTestResult = {
+  success: boolean;
+  error?: string;
+  debug?: ConnectionTestDebug;
 };
 
 export class LLMHelper extends EventEmitter {
@@ -78,7 +96,8 @@ export class LLMHelper extends EventEmitter {
   private deepseekClient: OpenAI | null = null
   
   private openrouterApiKey: string = ""
-  private openrouterModelsCache: { models: any[], timestamp: number } | null = null;
+  private openrouterClient: OpenAI | null = null
+  private openrouterModelsCache: { models: OpenRouterModelEntry[], timestamp: number } | null = null;
 
   private gpuInfo: GPUInfo | null = null
   private isInitializing: boolean = false
@@ -87,6 +106,8 @@ export class LLMHelper extends EventEmitter {
   private customProvider: CustomProvider | null = null;
   private airGapMode: boolean = false;
   private screenshotSessionContext = new ScreenshotSessionContext();
+  private answerCapabilityCache = new Map<string, { checkedAt: number; result: ConnectionTestResult }>();
+  private pendingAnswerCapabilityChecks = new Map<string, Promise<ConnectionTestResult>>();
 
   constructor(apiKey: string = "") {
     super()
@@ -97,7 +118,7 @@ export class LLMHelper extends EventEmitter {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       this.airGapMode = CredentialsManager.getInstance().getAirGapMode();
-    } catch (e) {
+    } catch {
       this.airGapMode = false;
     }
 
@@ -117,7 +138,7 @@ export class LLMHelper extends EventEmitter {
         await provider.initializeModel()
         this.ollamaModel = provider.getModel() || this.ollamaModel
       } catch (error) {
-        console.warn("[LLMHelper] Non-critical error initializing GPU/Ollama:", error)
+        log.warn("Non-critical error initializing GPU/Ollama:", error)
       } finally {
         this.isInitializing = false
       }
@@ -129,7 +150,11 @@ export class LLMHelper extends EventEmitter {
   // ─── GETTERS & SETTERS ────────────────────────────────────────────
 
   public setApiKey(apiKey: string): void {
-    if (!apiKey) return
+    if (!apiKey) {
+      this.apiKey = "";
+      this.client = null;
+      return;
+    }
     this.apiKey = apiKey
     this.client = new GoogleGenAI({
       apiKey: apiKey,
@@ -138,41 +163,65 @@ export class LLMHelper extends EventEmitter {
   }
 
   public setGroqApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.groqApiKey = "";
+      this.groqClient = null;
+      return;
+    }
     this.groqApiKey = apiKey;
     this.groqClient = new Groq({ apiKey, dangerouslyAllowBrowser: true });
     GroqProvider.resolveModel(apiKey);
   }
 
   public setOpenaiApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.openaiApiKey = "";
+      this.openaiClient = null;
+      return;
+    }
     this.openaiApiKey = apiKey;
     this.openaiClient = new OpenAI({ apiKey, dangerouslyAllowBrowser: true });
   }
 
   public setClaudeApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.claudeApiKey = "";
+      this.claudeClient = null;
+      return;
+    }
     this.claudeApiKey = apiKey;
     this.claudeClient = new Anthropic({ apiKey });
   }
 
   public setNvidiaApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.nvidiaApiKey = "";
+      this.nvidiaClient = null;
+      return;
+    }
     this.nvidiaApiKey = apiKey;
     this.nvidiaClient = new OpenAI({ apiKey, baseURL: 'https://integrate.api.nvidia.com/v1', dangerouslyAllowBrowser: true });
   }
 
   public setDeepseekApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.deepseekApiKey = "";
+      this.deepseekClient = null;
+      return;
+    }
     this.deepseekApiKey = apiKey;
     this.deepseekClient = new OpenAI({ apiKey, baseURL: 'https://api.deepseek.com', dangerouslyAllowBrowser: true });
   }
 
   public setOpenrouterApiKey(apiKey: string): void {
-    if (!apiKey) return;
+    if (!apiKey) {
+      this.openrouterApiKey = "";
+      this.openrouterClient = null;
+      this.openrouterModelsCache = null;
+      return;
+    }
     this.openrouterApiKey = apiKey;
-    // OpenAI client for OpenRouter
-    this.openaiClient = new OpenAI({ 
+    this.openrouterClient = new OpenAI({
       apiKey, 
       baseURL: 'https://openrouter.ai/api/v1', 
       dangerouslyAllowBrowser: true,
@@ -206,13 +255,13 @@ export class LLMHelper extends EventEmitter {
       return 'groq'; // Default to groq for llama if unsure
     }
     if (this.currentModelId === DEEPSEEK_MODEL) return 'deepseek';
-    if (this.currentModelId.includes('/') || this.openrouterApiKey) return 'openrouter';
+    if (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-')) return 'openrouter';
     return 'unknown';
   }
 
   public getCurrentModel(): string {
     if (this.useOllama) return this.ollamaModel;
-    if (this.customProvider) return this.customProvider.name;
+    if (this.customProvider) return this.customProvider.id || this.customProvider.name;
     return this.currentModelId;
   }
 
@@ -220,16 +269,21 @@ export class LLMHelper extends EventEmitter {
     this.airGapMode = enabled;
     if (enabled && !this.useOllama) {
       this.useOllama = true;
-      console.log("[LLMHelper] Full Privacy Mode enabled: Switched to Ollama automatically");
+      this.customProvider = null;
+      log.info("Full Privacy Mode enabled: Switched to Ollama automatically");
     }
   }
 
   public setModel(modelId: string, customProviders: CustomProvider[] = []): void {
-    const isLocalOllama = modelId.startsWith("ollama:") || modelId.startsWith("ollama-");
+    const isOllama = modelId.startsWith("ollama:") || modelId.startsWith("ollama-");
+    const ollamaModelName = isOllama
+      ? modelId.replace(/^ollama[:-]/, "")
+      : "";
+    const isLocalOllama = isOllama && !isOllamaCloudModelName(ollamaModelName);
 
     // Strict Full Privacy Mode enforcement
     if (this.airGapMode && !isLocalOllama) {
-      console.warn(`[LLMHelper] Blocked non-Ollama model switch due to Full Privacy Mode: ${modelId}`);
+      log.warn(`Blocked non-local model switch due to Full Privacy Mode: ${modelId}`);
       this.useOllama = true;
       return;
     }
@@ -237,8 +291,9 @@ export class LLMHelper extends EventEmitter {
     let targetModelId = modelId;
     if (modelId === 'gemini') targetModelId = GEMINI_FLASH_MODEL;
     if (modelId === 'gemini-pro') targetModelId = GEMINI_PRO_MODEL;
-    if (modelId === 'gpt-4o') targetModelId = OPENAI_MODEL;
+    if (modelId === 'gpt-4o-mini') targetModelId = OPENAI_MODEL;
     if (modelId === 'claude') targetModelId = CLAUDE_MODEL;
+    if (modelId === 'claude-sonnet') targetModelId = CLAUDE_SONNET_MODEL;
     if (modelId === 'llama') targetModelId = GROQ_MODEL;
     if (modelId === 'nvidia') targetModelId = NVIDIA_MODEL;
     if (modelId === 'deepseek') targetModelId = DEEPSEEK_MODEL;
@@ -247,7 +302,7 @@ export class LLMHelper extends EventEmitter {
       this.useOllama = true;
       this.ollamaModel = targetModelId.replace('ollama-', '');
       this.customProvider = null;
-      console.log(`[LLMHelper] Switched to Ollama: ${this.ollamaModel}`);
+      log.info(`Switched to Ollama: ${this.ollamaModel}`);
       this.preloadModel(this.ollamaModel);
       return;
     }
@@ -256,7 +311,8 @@ export class LLMHelper extends EventEmitter {
     if (custom) {
       this.useOllama = false;
       this.customProvider = custom;
-      console.log(`[LLMHelper] Switched to Custom Provider: ${custom.name}`);
+      this.currentModelId = custom.id || custom.name;
+      log.info(`Switched to Custom Provider: ${custom.name}`);
       return;
     }
 
@@ -267,7 +323,7 @@ export class LLMHelper extends EventEmitter {
     if (targetModelId === GEMINI_PRO_MODEL) this.geminiModel = GEMINI_PRO_MODEL;
     if (targetModelId === GEMINI_FLASH_MODEL) this.geminiModel = GEMINI_FLASH_MODEL;
 
-    console.log(`[LLMHelper] Switched to Cloud Model: ${targetModelId}`);
+    log.info(`Switched to Cloud Model: ${targetModelId}`);
   }
 
   // ─── MODEL MANAGEMENT ─────────────────────────────────────────────
@@ -282,7 +338,7 @@ export class LLMHelper extends EventEmitter {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       airGapMode = CredentialsManager.getInstance().getAirGapMode();
-    } catch (e) { }
+    } catch { }
 
     if (airGapMode) return `ollama-${this.ollamaModel}`;
     if (this.apiKey) return GEMINI_FLASH_MODEL;
@@ -332,9 +388,10 @@ export class LLMHelper extends EventEmitter {
     for (let i = 0; i < retries; i++) {
       try {
         return await fn();
-      } catch (error: any) {
+      } catch (error: unknown) {
         if (i === retries - 1) throw error;
-        if (error.message?.includes("503") || error.message?.includes("overloaded")) {
+        const msg = getErrorMessage(error, "");
+        if (msg.includes("503") || msg.includes("overloaded")) {
           await this.delay(1000 * (i + 1));
         } else {
           throw error;
@@ -382,7 +439,7 @@ export class LLMHelper extends EventEmitter {
   }
 
   private buildCustomPayload(payload: ChatPayload): ChatPayload {
-    const basePayload = this.buildProviderPayload(payload, HARD_SYSTEM_PROMPT);
+    const basePayload = this.buildProviderPayload(payload, UNIVERSAL_ASSIST_PROMPT);
     return {
       ...basePayload,
       systemPrompt: basePayload.systemPrompt
@@ -452,7 +509,7 @@ export class LLMHelper extends EventEmitter {
       if (sortedModels.length > 0) {
         const modeLabel = isPrivacyActive ? "Local-Only" : "Hybrid";
         const modelNames = visionModelsWithMetadata.map(m => `${m.name}${m.isCloud ? '(Cloud)' : ''}`);
-        console.log(`[VisionGateway] Discovery [${modeLabel}]. Available: ${modelNames.join(', ')}. Selected: ${sortedModels[0].name}`);
+        log.info(`[VisionGateway] Discovery [${modeLabel}]. Available: ${modelNames.join(', ')}. Selected: ${sortedModels[0].name}`);
         return new OllamaProvider(this.ollamaUrl, sortedModels[0].name);
       }
     }
@@ -461,7 +518,7 @@ export class LLMHelper extends EventEmitter {
   }
 
   private async generateVisualDescriptionFromHelper(helper: ILLMProvider, imagePath: string): Promise<string> {
-    console.log(`[VisionGateway] Delegating image analysis to ${helper.name}...`);
+    log.info(`[VisionGateway] Delegating image analysis to ${helper.name}...`);
 
     const proxyPrompt = `Analyze the attached screenshot in detail. 
 Focus on:
@@ -571,7 +628,7 @@ Be literal and detailed. Do NOT include any filler, meta-talk, or advice. Just d
     // Filter to only images that exist on disk
     const existingPaths = allImagePaths.filter(p => {
       if (!fs.existsSync(p)) {
-        console.warn(`[LLMHelper] Attached image not found: ${p}`);
+        log.warn(`Attached image not found: ${p}`);
         return false;
       }
       return true;
@@ -615,8 +672,8 @@ Be literal and detailed. Do NOT include any filler, meta-talk, or advice. Just d
           allOcrTexts.push(processed.ocrText);
         }
 
-        console.log(
-          `[LLMHelper] Prepared image ${path.basename(imgPath)} -> ${path.basename(processed.processedPath)} (ocr=${processed.metadata.usedOCR}, size=${processed.metadata.processedSize})`
+        log.info(
+          `Prepared image ${path.basename(imgPath)} -> ${path.basename(processed.processedPath)} (ocr=${processed.metadata.usedOCR}, size=${processed.metadata.processedSize})`
         );
       }
 
@@ -645,7 +702,7 @@ Readable screenshot text was extracted with OCR and will be used as the primary 
           );
           finalPayload.imagePath = undefined;
           finalPayload.imagePaths = undefined;
-          console.log(`[LLMHelper] OCR fast path: using extracted text for ${processedPaths.length} image(s), skipping vision proxy for text-only model ${this.currentModelId}.`);
+          log.info(`OCR fast path: using extracted text for ${processedPaths.length} image(s), skipping vision proxy for text-only model ${this.currentModelId}.`);
         } else {
           try {
             // Generate visual descriptions for ALL images
@@ -670,9 +727,9 @@ ${descriptions.join('\n\n')}
             // Strip image paths so text-only provider doesn't attempt native multimodal
             finalPayload.imagePath = undefined;
             finalPayload.imagePaths = undefined;
-            console.log(`[VisionGateway] Successfully injected visual context for ${processedPaths.length} image(s) into primary text-only model. Model ID: ${this.currentModelId}`);
-          } catch (proxyError: any) {
-            console.warn(`[VisionGateway] Proxy analysis failed:`, proxyError.message);
+            log.info(`[VisionGateway] Successfully injected visual context for ${processedPaths.length} image(s) into primary text-only model. Model ID: ${this.currentModelId}`);
+          } catch (proxyError: unknown) {
+            log.warn(`[VisionGateway] Proxy analysis failed:`, getErrorMessage(proxyError));
             finalPayload.context = this.appendContextNote(
               finalPayload.context,
               `[SCREENSHOT PROCESSING]
@@ -680,7 +737,7 @@ The attached screenshot could not be analyzed visually by the available vision h
             );
             finalPayload.imagePath = undefined;
             finalPayload.imagePaths = undefined;
-            console.log(`[VisionGateway] Falling back to OCR/text-only route for ${processedPaths.length} image(s).`);
+            log.info(`[VisionGateway] Falling back to OCR/text-only route for ${processedPaths.length} image(s).`);
           }
         }
       }
@@ -690,7 +747,7 @@ The attached screenshot could not be analyzed visually by the available vision h
         cleanupPaths,
       };
     } catch (error) {
-      console.warn("[LLMHelper] Image preprocessing failed, using original images:", error);
+      log.warn("Image preprocessing failed, using original images:", error);
       return {
         payload: {
           ...normalizedPayload,
@@ -759,6 +816,19 @@ The attached screenshot could not be analyzed visually by the available vision h
     return provider.getModels();
   }
 
+  public async getOllamaModelCatalog(): Promise<OllamaModelCatalogEntry[]> {
+    const provider = new OllamaProvider(this.ollamaUrl, this.ollamaModel);
+    return provider.getModelCatalog();
+  }
+
+  public async isOllamaCloudModel(modelName: string): Promise<boolean> {
+    if (isOllamaCloudModelName(modelName)) {
+      return true;
+    }
+    const catalog = await this.getOllamaModelCatalog();
+    return catalog.find(model => model.name === modelName)?.runtime === "cloud";
+  }
+
   public async forceRestartOllama(): Promise<boolean> {
     const provider = new OllamaProvider(this.ollamaUrl, this.ollamaModel);
     return provider.forceRestart();
@@ -771,17 +841,17 @@ The attached screenshot could not be analyzed visually by the available vision h
 
   // ─── GEMINI PROVIDER DELEGATIONS ──────────────────────────────────
 
-  public async generateWithPro(contents: any[]): Promise<string> {
+  public async generateWithPro(contents: ContentListUnion): Promise<string> {
     const provider = new GeminiProvider(this.client!);
     return provider.generateWithPro(contents);
   }
 
-  public async generateWithFlash(contents: any[]): Promise<string> {
+  public async generateWithFlash(contents: ContentListUnion): Promise<string> {
     const provider = new GeminiProvider(this.client!);
     return provider.generateWithFlash(contents);
   }
 
-  public async generateContent(contents: any[]): Promise<string> {
+  public async generateContent(contents: ContentListUnion): Promise<string> {
     const provider = new GeminiProvider(this.client!);
     return provider.generateContent(contents, this.geminiModel);
   }
@@ -789,7 +859,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   // ─── GEMINI LLMHELPER METHODS (previously missed) ─────────────────
 
   public async extractProblemFromImages(imagePaths: string[]) {
-    const parts: any[] = [];
+    const parts: Part[] = [];
     for (const imagePath of imagePaths) {
       const imageData = await fs.promises.readFile(imagePath);
       parts.push({
@@ -802,14 +872,14 @@ The attached screenshot could not be analyzed visually by the available vision h
     return JSON.parse(this.cleanJsonResponse(text));
   }
 
-  public async generateSolution(problemInfo: any) {
+  public async generateSolution(problemInfo: unknown) {
     const prompt = `${IMAGE_ANALYSIS_PROMPT}\n\nGiven this problem or situation:\n${JSON.stringify(problemInfo, null, 2)}\n\nPlease provide your response in the following JSON format:\n{\n  "solution": {\n    "code": "...",\n    "problem_statement": "...",\n    "context": "...",\n    "suggested_responses": ["..."],\n    "reasoning": "..."\n  }\n}\nImportant: Return ONLY the JSON object.`;
     const text = await this.generateWithFlash([{ text: prompt }]);
     return JSON.parse(this.cleanJsonResponse(text));
   }
 
-  public async debugSolutionWithImages(problemInfo: any, currentCode: string, debugImagePaths: string[]) {
-    const parts: any[] = [];
+  public async debugSolutionWithImages(problemInfo: unknown, currentCode: string, debugImagePaths: string[]) {
+    const parts: Part[] = [];
     for (const imagePath of debugImagePaths) {
       const imageData = await fs.promises.readFile(imagePath);
       parts.push({
@@ -823,7 +893,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   }
 
   public async analyzeImageFile(imagePath: string) {
-    const prompt = `${HARD_SYSTEM_PROMPT}\n\nDescribe the content of this image in a short, concise answer. If it contains code or a problem, solve it. \n\n${IMAGE_ANALYSIS_PROMPT}`;
+    const prompt = `${UNIVERSAL_ASSIST_PROMPT}\n\nDescribe the content of this image in a short, concise answer. If it contains code or a problem, solve it. \n\n${IMAGE_ANALYSIS_PROMPT}`;
 
     // Use the standardized, provider-agnostic chat logic
     const text = await this.chat({
@@ -850,12 +920,12 @@ The attached screenshot could not be analyzed visually by the available vision h
   // ─── MORE GEMINI STREAMS ──────────────────────────────────────────
 
   private async * streamWithGeminiMultimodal(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new GeminiProvider(this.client!);
+    const provider = new GeminiProvider(this.client!, this.geminiModel);
     yield* provider.stream(payload);
   }
 
   private async * streamWithGeminiModel(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new GeminiProvider(this.client!);
+    const provider = new GeminiProvider(this.client!, this.geminiModel);
     yield* provider.stream(payload);
   }
 
@@ -874,7 +944,7 @@ The attached screenshot could not be analyzed visually by the available vision h
     return provider.createRobustClient(realClient);
   }
 
-  private async generateWithFallback(client: GoogleGenAI, args: any): Promise<any> {
+  private async generateWithFallback(client: GoogleGenAI, args: GenerateContentParameters): Promise<GenerateContentResponse> {
     const provider = new GeminiProvider(client);
     return provider.generateWithFallback(client, args);
   }
@@ -887,7 +957,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   }
 
   private async generateWithGemini(payload: ChatPayload): Promise<string> {
-    const provider = new GeminiProvider(this.client!);
+    const provider = new GeminiProvider(this.client!, this.geminiModel);
     return provider.generate(payload);
   }
 
@@ -907,7 +977,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   // ─── OPENAI-COMPAT PROVIDER DELEGATIONS ───────────────────────────
 
   private async generateWithOpenai(payload: ChatPayload): Promise<string> {
-    const provider = new OpenAICompatProvider(this.openaiClient!, OPENAI_MODEL, "OpenAI");
+    const provider = new OpenAICompatProvider(this.openaiClient!, this.currentModelId, "OpenAI");
     return provider.generate(payload);
   }
 
@@ -921,8 +991,13 @@ The attached screenshot could not be analyzed visually by the available vision h
     return provider.generate(payload);
   }
 
-  private async * streamWithOpenai(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new OpenAICompatProvider(this.openaiClient!, OPENAI_MODEL, "OpenAI");
+  private async * streamWithOpenai(payload: ChatPayload, modelId: string = this.currentModelId): AsyncGenerator<string, void, unknown> {
+    const provider = new OpenAICompatProvider(this.openaiClient!, modelId, "OpenAI");
+    yield* provider.stream(payload);
+  }
+
+  private async * streamWithOpenrouter(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
+    const provider = new OpenAICompatProvider(this.openrouterClient!, this.currentModelId, "OpenRouter");
     yield* provider.stream(payload);
   }
 
@@ -936,25 +1011,25 @@ The attached screenshot could not be analyzed visually by the available vision h
     yield* provider.stream(payload);
   }
 
-  private async * streamWithOpenaiMultimodal(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new OpenAICompatProvider(this.openaiClient!, OPENAI_MODEL, "OpenAI");
+  private async * streamWithOpenaiMultimodal(payload: ChatPayload, modelId: string = this.currentModelId): AsyncGenerator<string, void, unknown> {
+    const provider = new OpenAICompatProvider(this.openaiClient!, modelId, "OpenAI");
     yield* provider.stream(payload);
   }
 
   // ─── CLAUDE PROVIDER DELEGATIONS ──────────────────────────────────
 
   private async generateWithClaude(payload: ChatPayload): Promise<string> {
-    const provider = new ClaudeProvider(this.claudeClient!);
+    const provider = new ClaudeProvider(this.claudeClient!, this.currentModelId);
     return provider.generate(payload);
   }
 
-  private async * streamWithClaude(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new ClaudeProvider(this.claudeClient!);
+  private async * streamWithClaude(payload: ChatPayload, modelId: string = this.currentModelId): AsyncGenerator<string, void, unknown> {
+    const provider = new ClaudeProvider(this.claudeClient!, modelId);
     yield* provider.stream(payload);
   }
 
-  private async * streamWithClaudeMultimodal(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
-    const provider = new ClaudeProvider(this.claudeClient!);
+  private async * streamWithClaudeMultimodal(payload: ChatPayload, modelId: string = this.currentModelId): AsyncGenerator<string, void, unknown> {
+    const provider = new ClaudeProvider(this.claudeClient!, modelId);
     yield* provider.stream(payload);
   }
 
@@ -978,43 +1053,190 @@ The attached screenshot could not be analyzed visually by the available vision h
 
   // ─── CONNECTION TESTING ───────────────────────────────────────────
 
-  public async testSpecificConnection(provider: string, apiKey: string): Promise<{ success: boolean; error?: string }> {
+  private redactDebugString(value: string): string {
+    const truncated = value.length > 4000 ? `${value.slice(0, 4000)}...[truncated]` : value;
+    return truncated
+      .replace(/(authorization\s*[:=]\s*(?:bearer|token)?\s*)[^\s"',\\]+/gi, '$1[redacted]')
+      .replace(/((?:api[-_]?key|x-api-key|xi-api-key|ocp-apim-subscription-key)\s*[:=]\s*)[^\s"',\\]+/gi, '$1[redacted]')
+      .replace(/("(?:apiKey|api_key|token|secret|password|authorization)"\s*:\s*")[^"]+(")/gi, '$1[redacted]$2');
+  }
+
+  private sanitizeForConnectionDebug(value: unknown): unknown {
+    if (value === null || value === undefined) return value;
+    if (typeof value === 'string') return this.redactDebugString(value);
+    if (typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map(item => this.sanitizeForConnectionDebug(item));
+
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (/(authorization|api[-_]?key|token|secret|password|credential)/i.test(key)) {
+        sanitized[key] = '[redacted]';
+      } else {
+        sanitized[key] = this.sanitizeForConnectionDebug(entry);
+      }
+    }
+    return sanitized;
+  }
+
+  private buildConnectionDebug(
+    provider: string,
+    request: unknown,
+    response: unknown,
+    startedAt: number
+  ): ConnectionTestDebug {
+    return {
+      provider,
+      elapsedMs: Date.now() - startedAt,
+      request: this.sanitizeForConnectionDebug(request),
+      response: this.sanitizeForConnectionDebug(response)
+    };
+  }
+
+  private extractConnectionErrorResponse(error: unknown): unknown {
+    const errObj = error as { status?: unknown; response?: { status?: unknown; data?: unknown }; error?: unknown; message?: unknown } | null | undefined;
+    return {
+      status: errObj?.status || errObj?.response?.status || 'error',
+      body: errObj?.response?.data || errObj?.error || errObj?.message || 'Connection failed'
+    };
+  }
+
+  public async testSpecificConnection(provider: string, apiKey: string): Promise<ConnectionTestResult> {
+    let debugRequest: unknown;
+    const startedAt = Date.now();
     try {
       switch (provider) {
         case 'gemini': {
+          debugRequest = {
+            transport: 'GoogleGenAI SDK',
+            method: 'models.generateContent',
+            headers: { apiKey: '[redacted]' },
+            body: { model: GEMINI_FLASH_MODEL, contents: [{ role: 'user', parts: [{ text: 'Say "Hello"' }] }] }
+          };
           const client = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: "v1alpha" } });
           const response = await client.models.generateContent({ model: GEMINI_FLASH_MODEL, contents: [{ role: 'user', parts: [{ text: 'Say "Hello"' }] }] });
-          return response?.text ? { success: true } : { success: false, error: "Empty response" };
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: { model: GEMINI_FLASH_MODEL, text: response?.text || '' }
+          }, startedAt);
+          return response?.text ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'groq': {
+          const body = { model: GROQ_MODEL, messages: [{ role: "user" as const, content: "Say hello" }], max_tokens: 10 };
+          debugRequest = {
+            transport: 'Groq SDK',
+            method: 'POST',
+            url: 'https://api.groq.com/openai/v1/chat/completions',
+            headers: { Authorization: 'Bearer [redacted]' },
+            body
+          };
           const client = new Groq({ apiKey, dangerouslyAllowBrowser: true });
-          const response = await client.chat.completions.create({ model: GROQ_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 });
-          return response?.choices?.[0]?.message?.content ? { success: true } : { success: false, error: "Empty response" };
+          const response = await client.chat.completions.create(body);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: {
+              id: response?.id,
+              model: response?.model,
+              content: response?.choices?.[0]?.message?.content || '',
+              usage: response?.usage
+            }
+          }, startedAt);
+          return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'openai': {
+          const body = { model: OPENAI_MODEL, messages: [{ role: "user" as const, content: "Say hello" }], max_tokens: 10 };
+          debugRequest = {
+            transport: 'OpenAI SDK',
+            method: 'POST',
+            url: 'https://api.openai.com/v1/chat/completions',
+            headers: { Authorization: 'Bearer [redacted]' },
+            body
+          };
           const client = new OpenAI({ apiKey, dangerouslyAllowBrowser: true });
-          const response = await client.chat.completions.create({ model: OPENAI_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 });
-          return response?.choices?.[0]?.message?.content ? { success: true } : { success: false, error: "Empty response" };
+          const response = await client.chat.completions.create(body);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: {
+              id: response?.id,
+              model: response?.model,
+              content: response?.choices?.[0]?.message?.content || '',
+              usage: response?.usage
+            }
+          }, startedAt);
+          return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'claude': {
+          const body = { model: CLAUDE_MODEL, max_tokens: 10, messages: [{ role: "user" as const, content: "Say hello" }] };
+          debugRequest = {
+            transport: 'Anthropic SDK',
+            method: 'POST',
+            url: 'https://api.anthropic.com/v1/messages',
+            headers: { 'x-api-key': '[redacted]', 'anthropic-version': 'sdk-default' },
+            body
+          };
           const client = new Anthropic({ apiKey });
-          const response = await client.messages.create({ model: CLAUDE_MODEL, max_tokens: 10, messages: [{ role: "user", content: "Say hello" }] });
+          const response = await client.messages.create(body);
           const block = response?.content?.[0];
-          return (block && 'text' in block && block.text) ? { success: true } : { success: false, error: "Empty response" };
+          const text = block && 'text' in block ? block.text : '';
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: { id: response?.id, model: response?.model, content: response?.content, usage: response?.usage }
+          }, startedAt);
+          return text ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'nvidia': {
+          const body = { model: NVIDIA_MODEL, messages: [{ role: "user" as const, content: "Say hello" }], max_tokens: 10 };
+          debugRequest = {
+            transport: 'OpenAI-compatible SDK',
+            method: 'POST',
+            url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+            headers: { Authorization: 'Bearer [redacted]' },
+            body
+          };
           const client = new OpenAI({ apiKey, baseURL: 'https://integrate.api.nvidia.com/v1', dangerouslyAllowBrowser: true });
-          const response = await client.chat.completions.create({ model: NVIDIA_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 });
-          return response?.choices?.[0]?.message?.content ? { success: true } : { success: false, error: "Empty response" };
+          const response = await client.chat.completions.create(body);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: {
+              id: response?.id,
+              model: response?.model,
+              content: response?.choices?.[0]?.message?.content || '',
+              usage: response?.usage
+            }
+          }, startedAt);
+          return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'deepseek': {
+          const body = { model: DEEPSEEK_MODEL, messages: [{ role: "user" as const, content: "Say hello" }], max_tokens: 10 };
+          debugRequest = {
+            transport: 'OpenAI-compatible SDK',
+            method: 'POST',
+            url: 'https://api.deepseek.com/chat/completions',
+            headers: { Authorization: 'Bearer [redacted]' },
+            body
+          };
           const client = new OpenAI({ apiKey, baseURL: 'https://api.deepseek.com', dangerouslyAllowBrowser: true });
-          const response = await client.chat.completions.create({ model: DEEPSEEK_MODEL, messages: [{ role: "user", content: "Say hello" }], max_tokens: 10 });
-          return response?.choices?.[0]?.message?.content ? { success: true } : { success: false, error: "Empty response" };
+          const response = await client.chat.completions.create(body);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: 'ok',
+            body: {
+              id: response?.id,
+              model: response?.model,
+              content: response?.choices?.[0]?.message?.content || '',
+              usage: response?.usage
+            }
+          }, startedAt);
+          return response?.choices?.[0]?.message?.content ? { success: true, debug } : { success: false, error: "Empty response", debug };
         }
         case 'ollama': {
+          debugRequest = { method: 'GET', url: `${this.ollamaUrl}/api/tags` };
           const resp = await fetch(`${this.ollamaUrl}/api/tags`);
-          return resp.ok ? { success: true } : { success: false, error: `HTTP ${resp.status}` };
+          const body = await resp.json().catch((): null => null);
+          const debug = this.buildConnectionDebug(provider, debugRequest, {
+            status: resp.status,
+            ok: resp.ok,
+            body
+          }, startedAt);
+          return resp.ok ? { success: true, debug } : { success: false, error: `HTTP ${resp.status}`, debug };
         }
         case 'custom': {
           // In this case, apiKey is actually the curlCommand (reused parameter)
@@ -1023,12 +1245,26 @@ The attached screenshot could not be analyzed visually by the available vision h
         default:
           return { success: false, error: `Unknown provider: ${provider}` };
       }
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      const responseMsg = (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+      return {
+        success: false,
+        error: responseMsg || getErrorMessage(error, 'Connection failed'),
+        debug: this.buildConnectionDebug(provider, debugRequest || { provider }, this.extractConnectionErrorResponse(error), startedAt)
+      };
     }
   }
 
-  public async testCustomProvider(curlCommand: string): Promise<{ success: boolean; error?: string }> {
+  public async testCustomProvider(curlCommand: string): Promise<ConnectionTestResult> {
+    const startedAt = Date.now();
+    const debugRequest = {
+      transport: 'Custom cURL adapter',
+      curlCommand: this.redactDebugString(curlCommand),
+      body: {
+        message: 'Hello',
+        systemPrompt: "You are a helpful assistant. Reply only with 'Hello' if you hear me."
+      }
+    };
     try {
       const provider = new CustomCurlProvider({
         id: 'test',
@@ -1040,36 +1276,225 @@ The attached screenshot could not be analyzed visually by the available vision h
         systemPrompt: "You are a helpful assistant. Reply only with 'Hello' if you hear me."
       });
       if (response && response.trim().length > 0) {
-        return { success: true };
+        return {
+          success: true,
+          debug: this.buildConnectionDebug('custom', debugRequest, { status: 'ok', body: { text: response } }, startedAt)
+        };
       }
-      return { success: false, error: "Empty response from custom provider" };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+      return {
+        success: false,
+        error: "Empty response from custom provider",
+        debug: this.buildConnectionDebug('custom', debugRequest, { status: 'empty', body: '' }, startedAt)
+      };
+    } catch (error: unknown) {
+      return {
+        success: false,
+        error: getErrorMessage(error),
+        debug: this.buildConnectionDebug('custom', debugRequest, this.extractConnectionErrorResponse(error), startedAt)
+      };
     }
   }
 
-  public async testConnection(): Promise<{ success: boolean; error?: string }> {
+  public async testConnection(): Promise<ConnectionTestResult> {
+    const startedAt = Date.now();
     try {
       if (this.useOllama) {
+        const request = { method: 'GET', url: `${this.ollamaUrl}/api/tags` };
         const available = await this.checkOllamaAvailable();
         if (!available) {
-          return { success: false, error: `Ollama not available at ${this.ollamaUrl}` };
+          return {
+            success: false,
+            error: `Ollama not available at ${this.ollamaUrl}`,
+            debug: this.buildConnectionDebug('ollama', request, { status: 'unavailable' }, startedAt)
+          };
         }
         await this.callOllama("Hello");
-        return { success: true };
+        return { success: true, debug: this.buildConnectionDebug('ollama', request, { status: 'ok' }, startedAt) };
       } else {
         if (!this.client) {
           return { success: false, error: "No Gemini client configured" };
         }
+        const request = {
+          transport: 'GoogleGenAI SDK',
+          method: 'models.generateContent',
+          headers: { apiKey: '[redacted]' },
+          body: { model: this.geminiModel, contents: [{ text: 'Hello' }] }
+        };
         const text = await this.generateContent([{ text: "Hello" }]);
         if (text) {
-          return { success: true };
+          return { success: true, debug: this.buildConnectionDebug('gemini', request, { status: 'ok', body: { text } }, startedAt) };
         } else {
-          return { success: false, error: "Empty response from Gemini" };
+          return { success: false, error: "Empty response from Gemini", debug: this.buildConnectionDebug('gemini', request, { status: 'empty' }, startedAt) };
         }
       }
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error: unknown) {
+      return { success: false, error: getErrorMessage(error) };
+    }
+  }
+
+  private static readonly VERIFIED_CAPABILITY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+  private buildAnswerCapabilityCacheKey(): string {
+    const provider = this.getCurrentProvider();
+    const model = this.getCurrentModel();
+    if (provider === 'custom' && this.customProvider) {
+      const hash = crypto
+        .createHash('sha256')
+        .update(this.customProvider.curlCommand || '')
+        .digest('hex')
+        .slice(0, 12);
+      return `custom:${model}:${hash}`;
+    }
+    return `${provider}:${model}`;
+  }
+
+  private async isOllamaReachableFast(timeoutMs = 2000): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal });
+      return resp.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private isProviderConfiguredForFastCheck(provider: string): boolean {
+    switch (provider) {
+      case 'gemini':
+        return Boolean(this.client || this.apiKey);
+      case 'groq':
+        return Boolean(this.groqClient || this.groqApiKey);
+      case 'openai':
+        return Boolean(this.openaiClient || this.openaiApiKey);
+      case 'claude':
+        return Boolean(this.claudeClient || this.claudeApiKey);
+      case 'nvidia':
+        return Boolean(this.nvidiaClient || this.nvidiaApiKey);
+      case 'deepseek':
+        return Boolean(this.deepseekClient || this.deepseekApiKey);
+      case 'openrouter':
+        return Boolean(this.openrouterClient || this.openrouterApiKey);
+      case 'custom':
+        return Boolean(this.customProvider?.curlCommand);
+      default:
+        return false;
+    }
+  }
+
+  public prewarmSelectedModel(): void {
+    if (this.useOllama && this.ollamaModel && !isOllamaCloudModelName(this.ollamaModel)) {
+      void this.testAnswerCapability(false).catch(() => {});
+    }
+  }
+
+  /**
+   * Verify that the selected model can produce a direct, user-speakable answer.
+   * A transport-only "hello" check is insufficient: tool-only/function models,
+   * refusals, empty text, and meta-commentary must not activate a meeting.
+   */
+  public async testAnswerCapability(force = false): Promise<ConnectionTestResult> {
+    const provider = this.getCurrentProvider();
+    const cacheKey = this.buildAnswerCapabilityCacheKey();
+
+    if (!force) {
+      const cached = this.answerCapabilityCache.get(cacheKey);
+      if (cached && cached.result.success && Date.now() - cached.checkedAt < 10 * 60 * 1000) {
+        if (provider !== 'ollama') {
+          return cached.result;
+        }
+        const reachable = await this.isOllamaReachableFast();
+        if (reachable) {
+          void new OllamaProvider(this.ollamaUrl, this.ollamaModel).warmUpModel(this.ollamaModel);
+          return cached.result;
+        }
+        return { success: false, error: `Ollama is not reachable at ${this.ollamaUrl}. Start Ollama and try again.` };
+      }
+
+      try {
+        const { CredentialsManager } = require('./services/CredentialsManager');
+        const persisted = CredentialsManager.getInstance().getVerifiedAnswerModels()[cacheKey];
+        if (
+          persisted
+          && persisted.version === ANSWER_CAPABILITY_VERSION
+          && Date.now() - persisted.verifiedAt < LLMHelper.VERIFIED_CAPABILITY_TTL_MS
+        ) {
+          if (provider === 'ollama') {
+            const reachable = await this.isOllamaReachableFast();
+            if (!reachable) {
+              return { success: false, error: `Ollama is not reachable at ${this.ollamaUrl}. Start Ollama and try again.` };
+            }
+            void new OllamaProvider(this.ollamaUrl, this.ollamaModel).warmUpModel(this.ollamaModel);
+            const result: ConnectionTestResult = { success: true };
+            this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
+            return result;
+          }
+          if (this.isProviderConfiguredForFastCheck(provider)) {
+            const result: ConnectionTestResult = { success: true };
+            this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
+            return result;
+          }
+        }
+      } catch {
+        // Fall through to live capability verification if encrypted store is unavailable.
+      }
+    }
+
+    const inFlight = this.pendingAnswerCapabilityChecks.get(cacheKey);
+    if (inFlight && !force) {
+      return inFlight;
+    }
+
+    const checkPromise = (async (): Promise<ConnectionTestResult> => {
+      try {
+        let unsuitable: string | null = null;
+        for (const fixture of ANSWER_CAPABILITY_FIXTURES) {
+          const response = (await this.chatWithGemini({
+            systemPrompt: 'Return only the exact first-person answer requested. Do not explain your role, use tools, return JSON, add coaching, or invent facts.',
+            message: fixture.message,
+            options: {
+              maxTokens: 80,
+              temperature: 0,
+              skipSystemPrompt: false,
+              strictSelectedProvider: true,
+            },
+          })).trim();
+          unsuitable = validateAnswerCapability(response, fixture.evidence, fixture.validation);
+          if (unsuitable) break;
+        }
+        const result: ConnectionTestResult = unsuitable
+          ? { success: false, error: `The selected model failed the semantic answer check: ${unsuitable} Choose a general chat/instruct model.` }
+          : { success: true };
+        if (result.success) {
+          this.answerCapabilityCache.set(cacheKey, { checkedAt: Date.now(), result });
+          try {
+            const { CredentialsManager } = require('./services/CredentialsManager');
+            CredentialsManager.getInstance().setVerifiedAnswerModel(cacheKey, {
+              verifiedAt: Date.now(),
+              version: ANSWER_CAPABILITY_VERSION,
+            });
+          } catch {
+            // Ignore persistence failures in isolated test contexts.
+          }
+        }
+        return result;
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    })();
+
+    this.pendingAnswerCapabilityChecks.set(cacheKey, checkPromise);
+    try {
+      return await checkPromise;
+    } finally {
+      if (this.pendingAnswerCapabilityChecks.get(cacheKey) === checkPromise) {
+        this.pendingAnswerCapabilityChecks.delete(cacheKey);
+      }
     }
   }
 
@@ -1077,6 +1502,7 @@ The attached screenshot could not be analyzed visually by the available vision h
 
   public async switchToOllama(model?: string, url?: string): Promise<void> {
     this.useOllama = true;
+    this.customProvider = null;
     if (url) this.ollamaUrl = url;
 
     if (model) {
@@ -1118,12 +1544,8 @@ The attached screenshot could not be analyzed visually by the available vision h
   public async switchToCustom(provider: CustomProvider): Promise<void> {
     this.customProvider = provider;
     this.useOllama = false;
-    this.client = null;
-    this.groqClient = null;
-    this.openaiClient = null;
-    this.claudeClient = null;
     this.currentModelId = provider.name;
-    console.log(`[LLMHelper] Switched to Custom Provider: ${provider.name}`);
+    log.info(`Switched to Custom Provider: ${provider.name}`);
   }
 
   // ─── GEMINI GENERATION HELPERS ────────────────────────────────────
@@ -1167,12 +1589,12 @@ The attached screenshot could not be analyzed visually by the available vision h
       return fullPrivacyError;
     }
 
-    const geminiPayload = this.buildProviderPayload(preparedPayload, HARD_SYSTEM_PROMPT);
-    const groqPayload = this.buildProviderPayload(preparedPayload, GROQ_SYSTEM_PROMPT, {
+    const geminiPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_ASSIST_PROMPT);
+    const groqPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT, {
       message: preparedPayload.options?.alternateGroqMessage || preparedPayload.message
     });
-    const openaiPayload = this.buildProviderPayload(preparedPayload, OPENAI_SYSTEM_PROMPT);
-    const claudePayload = this.buildProviderPayload(preparedPayload, CLAUDE_SYSTEM_PROMPT);
+    const openaiPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT);
+    const claudePayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT);
     const customPayload = this.buildCustomPayload(preparedPayload);
 
     const processProviderResponse = async (request: Promise<string>): Promise<string> => {
@@ -1180,6 +1602,16 @@ The attached screenshot could not be analyzed visually by the available vision h
       const processed = this.processResponse(response);
       this.screenshotSessionContext.rememberAssistantResponse(processed, this.getCurrentModel());
       return processed;
+    };
+
+    const trySelectedProvider = async (name: string, request: Promise<string>): Promise<string | null> => {
+      try {
+        return await processProviderResponse(request);
+      } catch (error: unknown) {
+        if (preparedPayload.options?.strictSelectedProvider) throw error;
+        log.warn(`Selected provider ${name} failed, trying configured fallbacks: ${getErrorMessage(error)}`);
+        return null;
+      }
     };
 
     try {
@@ -1193,42 +1625,50 @@ The attached screenshot could not be analyzed visually by the available vision h
         return await processProviderResponse(provider.generate(customPayload));
       }
 
-      if (this.currentModelId === OPENAI_MODEL && this.openaiClient) {
-        const provider = new OpenAICompatProvider(this.openaiClient, OPENAI_MODEL, "OpenAI");
-        return await processProviderResponse(provider.generate(openaiPayload));
+      if ((this.currentModelId === GEMINI_FLASH_MODEL || this.currentModelId === GEMINI_PRO_MODEL) && this.client) {
+        const provider = new GeminiProvider(this.client, this.geminiModel);
+        const response = await trySelectedProvider("Gemini", provider.generate(geminiPayload));
+        if (response) return response;
       }
 
-      if (this.currentModelId === CLAUDE_MODEL && this.claudeClient) {
-        const provider = new ClaudeProvider(this.claudeClient);
-        return await processProviderResponse(provider.generate(claudePayload));
+      if (this.currentModelId.startsWith('gpt-') && this.openaiClient) {
+        const provider = new OpenAICompatProvider(this.openaiClient, this.currentModelId, "OpenAI");
+        const response = await trySelectedProvider("OpenAI", provider.generate(openaiPayload));
+        if (response) return response;
+      }
+
+      if (this.currentModelId.startsWith('claude-') && this.claudeClient) {
+        const provider = new ClaudeProvider(this.claudeClient, this.currentModelId);
+        const response = await trySelectedProvider("Claude", provider.generate(claudePayload));
+        if (response) return response;
       }
 
       if (this.currentModelId === GROQ_MODEL && this.groqClient && !isMultimodal) {
         const provider = new GroqProvider(this.groqClient);
-        return await processProviderResponse(provider.generate(groqPayload));
+        const response = await trySelectedProvider("Groq", provider.generate(groqPayload));
+        if (response) return response;
       }
 
       if (this.currentModelId === NVIDIA_MODEL && this.nvidiaClient && !isMultimodal) {
         const provider = new OpenAICompatProvider(this.nvidiaClient, NVIDIA_MODEL, "NVIDIA");
-        return await processProviderResponse(provider.generate(openaiPayload));
+        const response = await trySelectedProvider("NVIDIA", provider.generate(openaiPayload));
+        if (response) return response;
       }
 
       if (this.currentModelId === DEEPSEEK_MODEL && this.deepseekClient && !isMultimodal) {
         const provider = new OpenAICompatProvider(this.deepseekClient, DEEPSEEK_MODEL, "DeepSeek");
-        return await processProviderResponse(provider.generate(openaiPayload));
+        const response = await trySelectedProvider("DeepSeek", provider.generate(openaiPayload));
+        if (response) return response;
       }
 
-      if (this.openrouterApiKey && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-'))) {
-        const provider = new OpenAICompatProvider(this.openaiClient!, this.currentModelId, "OpenRouter");
-        try {
-          return await processProviderResponse(provider.generate(openaiPayload));
-        } catch (error: any) {
-          // OpenRouter specific: catch 402 Payment Required
-          if (error.status === 402 || error.message?.includes('402') || error.message?.includes('insufficient_credits')) {
-            throw new Error("Payment Required: Your OpenRouter account has insufficient credits. Please switch to a :free model or add credits at openrouter.ai.");
-          }
-          throw error;
-        }
+      if (this.openrouterClient && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-'))) {
+        const provider = new OpenAICompatProvider(this.openrouterClient, this.currentModelId, "OpenRouter");
+        const response = await trySelectedProvider("OpenRouter", provider.generate(openaiPayload));
+        if (response) return response;
+      }
+
+      if (preparedPayload.options?.strictSelectedProvider) {
+        throw new Error(`The selected answer model is not configured or supported: ${this.currentModelId}`);
       }
 
       type ProviderAttempt = { name: string; execute: () => Promise<string> };
@@ -1244,7 +1684,7 @@ The attached screenshot could not be analyzed visually by the available vision h
           providers.push({ name: "OpenAI", execute: () => provider.generate(openaiPayload) });
         }
         if (this.claudeClient) {
-          const provider = new ClaudeProvider(this.claudeClient);
+          const provider = new ClaudeProvider(this.claudeClient, CLAUDE_MODEL);
           providers.push({ name: "Claude", execute: () => provider.generate(claudePayload) });
         }
         if (!this.useOllama) {
@@ -1253,7 +1693,7 @@ The attached screenshot could not be analyzed visually by the available vision h
         }
       } else {
         if (this.claudeClient) {
-          const provider = new ClaudeProvider(this.claudeClient);
+          const provider = new ClaudeProvider(this.claudeClient, CLAUDE_MODEL);
           providers.push({ name: "Claude", execute: () => provider.generate(claudePayload) });
         }
         if (this.client) {
@@ -1306,14 +1746,16 @@ The attached screenshot could not be analyzed visually by the available vision h
       }
 
       return "I apologize, but I couldn't generate a response. Please try again.";
-    } catch (error: any) {
-      if (error.message.includes("503") || error.message.includes("overloaded")) {
+    } catch (error: unknown) {
+      if (preparedPayload.options?.strictSelectedProvider) throw error;
+      const errMsg = getErrorMessage(error, "Unknown error");
+      if (errMsg.includes("503") || errMsg.includes("overloaded")) {
         return "The AI service is currently overloaded. Please try again in a moment.";
       }
-      if (error.message.includes("API key")) {
+      if (errMsg.includes("API key")) {
         return "Authentication failed. Please check your API key in settings.";
       }
-      return `I encountered an error: ${error.message || "Unknown error"}. Please try again.`;
+      return `I encountered an error: ${errMsg}. Please try again.`;
     } finally {
       await this.cleanupPreparedPayload(cleanupPaths);
     }
@@ -1329,8 +1771,8 @@ The attached screenshot could not be analyzed visually by the available vision h
     const groqPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT, {
       message: preparedPayload.options?.alternateGroqMessage || preparedPayload.message
     });
-    const openaiPayload = this.buildProviderPayload(preparedPayload, OPENAI_SYSTEM_PROMPT);
-    const claudePayload = this.buildProviderPayload(preparedPayload, CLAUDE_SYSTEM_PROMPT);
+    const openaiPayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT);
+    const claudePayload = this.buildProviderPayload(preparedPayload, UNIVERSAL_SYSTEM_PROMPT);
     const customPayload = this.buildCustomPayload(preparedPayload);
 
     type StreamAttempt = {
@@ -1352,27 +1794,28 @@ The attached screenshot could not be analyzed visually by the available vision h
       } else if (this.customProvider) {
         addAttempt("Custom", true, () => this.streamWithCustom(customPayload));
       } else if (isMultimodal) {
-        addAttempt("OpenAI", !!this.openaiClient && this.currentModelId === OPENAI_MODEL, () => this.streamWithOpenai(openaiPayload));
-        addAttempt("Claude", !!this.claudeClient && this.currentModelId === CLAUDE_MODEL, () => this.streamWithClaude(claudePayload));
+        addAttempt("OpenRouter", !!this.openrouterClient && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-')), () => this.streamWithOpenrouter(openaiPayload));
+        addAttempt("OpenAI", !!this.openaiClient && this.currentModelId.startsWith('gpt-'), () => this.streamWithOpenai(openaiPayload));
+        addAttempt("Claude", !!this.claudeClient && this.currentModelId.startsWith('claude-'), () => this.streamWithClaude(claudePayload));
         addAttempt("Gemini", !!this.client && (this.currentModelId === GEMINI_FLASH_MODEL || this.currentModelId === GEMINI_PRO_MODEL), () => this.streamWithGeminiModel(geminiPayload));
         addAttempt("Gemini", !!this.client, () => this.streamWithGeminiModel(geminiPayload));
-        addAttempt("OpenAI", !!this.openaiClient, () => this.streamWithOpenai(openaiPayload));
-        addAttempt("Claude", !!this.claudeClient, () => this.streamWithClaude(claudePayload));
+        addAttempt("OpenAI", !!this.openaiClient, () => this.streamWithOpenai(openaiPayload, OPENAI_MODEL));
+        addAttempt("Claude", !!this.claudeClient, () => this.streamWithClaude(claudePayload, CLAUDE_MODEL));
         addAttempt("Ollama", !this.useOllama, () => this.streamWithOllama(geminiPayload));
       } else {
-        addAttempt("Claude", !!this.claudeClient && this.currentModelId === CLAUDE_MODEL, () => this.streamWithClaude(claudePayload));
-        addAttempt("OpenAI", !!this.openaiClient && this.currentModelId === OPENAI_MODEL, () => this.streamWithOpenai(openaiPayload));
+        addAttempt("Claude", !!this.claudeClient && this.currentModelId.startsWith('claude-'), () => this.streamWithClaude(claudePayload));
+        addAttempt("OpenAI", !!this.openaiClient && this.currentModelId.startsWith('gpt-'), () => this.streamWithOpenai(openaiPayload));
         addAttempt("Groq", !!this.groqClient && this.currentModelId === GROQ_MODEL, () => this.streamWithGroq(groqPayload));
         addAttempt("NVIDIA", !!this.nvidiaClient && this.currentModelId === NVIDIA_MODEL, () => this.streamWithNvidia(openaiPayload));
         addAttempt("DeepSeek", !!this.deepseekClient && this.currentModelId === DEEPSEEK_MODEL, () => this.streamWithDeepseek(openaiPayload));
-        addAttempt("OpenRouter", !!this.openrouterApiKey && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-')), () => this.streamWithOpenai(openaiPayload));
+        addAttempt("OpenRouter", !!this.openrouterClient && (this.currentModelId.includes('/') || this.currentModelId.startsWith('openrouter-')), () => this.streamWithOpenrouter(openaiPayload));
         addAttempt("Gemini", !!this.client && (this.currentModelId === GEMINI_FLASH_MODEL || this.currentModelId === GEMINI_PRO_MODEL), () => this.streamWithGeminiModel(geminiPayload));
-        addAttempt("Claude", !!this.claudeClient, () => this.streamWithClaude(claudePayload));
+        addAttempt("Claude", !!this.claudeClient, () => this.streamWithClaude(claudePayload, CLAUDE_MODEL));
         addAttempt("Gemini", !!this.client, () => this.streamWithGeminiModel(geminiPayload));
         addAttempt("NVIDIA", !!this.nvidiaClient, () => this.streamWithNvidia(openaiPayload));
         addAttempt("DeepSeek", !!this.deepseekClient, () => this.streamWithDeepseek(openaiPayload));
         addAttempt("Groq", !!this.groqClient, () => this.streamWithGroq(groqPayload));
-        addAttempt("OpenAI", !!this.openaiClient, () => this.streamWithOpenai(openaiPayload));
+        addAttempt("OpenAI", !!this.openaiClient, () => this.streamWithOpenai(openaiPayload, OPENAI_MODEL));
         addAttempt("Ollama", !this.useOllama, () => this.streamWithOllama(geminiPayload));
       }
 
@@ -1394,8 +1837,8 @@ The attached screenshot could not be analyzed visually by the available vision h
           if (hasContent) {
             return;
           }
-        } catch (error: any) {
-          console.warn(`[LLMHelper] Stream attempt failed for ${attempt.name}: ${error.message}`);
+        } catch (error: unknown) {
+          log.warn(`Stream attempt failed for ${attempt.name}: ${getErrorMessage(error)}`);
         }
       }
 
@@ -1415,7 +1858,7 @@ The attached screenshot could not be analyzed visually by the available vision h
   public async * streamChat(payload: ChatPayload): AsyncGenerator<string, void, unknown> {
     const fullPrivacyError = await this.getFullPrivacyBlockingMessage(payload.imagePath);
     if (fullPrivacyError) {
-      console.error("[LLMHelper] Full Privacy Mode block:", fullPrivacyError);
+      log.error("Full Privacy Mode block:", fullPrivacyError);
       yield fullPrivacyError;
       return;
     }
@@ -1427,7 +1870,7 @@ The attached screenshot could not be analyzed visually by the available vision h
       yield chunk;
     }
     this.screenshotSessionContext.rememberAssistantResponse(this.processResponse(fullResponse), this.getCurrentModel());
-    console.log(`[LLMHelper] streamChat completed via ${this.getCurrentProvider()} in ${Date.now() - startedAt}ms`);
+    log.info(`streamChat completed via ${this.getCurrentProvider()} in ${Date.now() - startedAt}ms`);
   }
 
   // ─── MEETING SUMMARY LOGIC ────────────────────────────────────────
@@ -1464,7 +1907,7 @@ The attached screenshot could not be analyzed visually by the available vision h
         return response;
       }
     } catch (error) {
-      console.warn(`[LLMHelper] Selected model summary generation failed for ${this.getCurrentModel()}:`, error);
+      log.warn(`Selected model summary generation failed for ${this.getCurrentModel()}:`, error);
     }
 
     throw new Error(`Failed to generate summary with selected model: ${this.getCurrentModel()}`);
@@ -1505,15 +1948,15 @@ The attached screenshot could not be analyzed visually by the available vision h
           durationMs,
           metadata: { type: 'chat' }
         }).catch(() => {});
-      } catch (e) {}
+      } catch {}
 
       return result;
-    } catch (error: any) {
+    } catch {
       return this.chatWithGemini(payload);
     }
   }
 
-  public async getOpenRouterModels(): Promise<any[]> {
+  public async getOpenRouterModels(): Promise<OpenRouterModelEntry[]> {
     if (!this.openrouterApiKey) return [];
 
     // Cache for 1 hour
@@ -1532,7 +1975,13 @@ The attached screenshot could not be analyzed visually by the available vision h
       if (!response.ok) throw new Error('Failed to fetch OpenRouter models');
 
       const data = await response.json();
-      const models = (data.data || []).map((m: any) => ({
+      const models: OpenRouterModelEntry[] = ((data.data || []) as Array<{
+        id: string;
+        name: string;
+        description?: string;
+        pricing?: { prompt?: string; completion?: string };
+        context_length?: number;
+      }>).map((m) => ({
         id: m.id,
         name: m.name,
         description: m.description,
@@ -1543,7 +1992,7 @@ The attached screenshot could not be analyzed visually by the available vision h
       this.openrouterModelsCache = { models, timestamp: Date.now() };
       return models;
     } catch (error) {
-      console.error("[LLMHelper] OpenRouter discovery failed:", error);
+      log.error("OpenRouter discovery failed:", error);
       return [];
     }
   }

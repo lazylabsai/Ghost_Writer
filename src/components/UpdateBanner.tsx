@@ -2,14 +2,26 @@ import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { RefreshCw } from 'lucide-react';
 import { APP_VERSION } from '../lib/appVersion';
+import type { AppUpdateInfo } from '../../shared/ipcTypes';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('UpdateBanner');
 
 const UpdateBanner: React.FC = () => {
-    const [updateInfo, setUpdateInfo] = useState<any>(null);
+    const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
     const [isVisible, setIsVisible] = useState(false);
     const [downloadProgress, setDownloadProgress] = useState(0);
-    const [status, setStatus] = useState<'idle' | 'downloading' | 'ready'>('idle');
+    const [errorMessage, setErrorMessage] = useState('');
+    const [status, setStatus] = useState<'idle' | 'available' | 'downloading' | 'ready' | 'error'>('idle');
 
     useEffect(() => {
+        const unsubAvailable = window.electronAPI.onUpdateAvailable((info) => {
+            log.info('Update available:', info);
+            setUpdateInfo(info);
+            setErrorMessage('');
+            setStatus((current) => (current === 'downloading' || current === 'ready' ? current : 'available'));
+            setIsVisible(true);
+        });
+
         // Listen for download progress
         const unsubProgress = window.electronAPI.onDownloadProgress((progressObj) => {
             setIsVisible(true);
@@ -19,15 +31,29 @@ const UpdateBanner: React.FC = () => {
 
         // Listen for update-downloaded event
         const unsubDownloaded = window.electronAPI.onUpdateDownloaded((info) => {
-            console.log('[UpdateBanner] Update ready:', info);
+            log.info('Update ready:', info);
             setUpdateInfo(info);
+            setErrorMessage('');
             setStatus('ready');
             setIsVisible(true);
         });
 
+        const unsubError = window.electronAPI.onUpdateError((err) => {
+            setStatus((current) => {
+                if (current === 'available' || current === 'downloading') {
+                    setErrorMessage(err || 'Update check or download failed.');
+                    setIsVisible(true);
+                    return 'error';
+                }
+                return current;
+            });
+        });
+
         return () => {
+            unsubAvailable();
             unsubProgress();
             unsubDownloaded();
+            unsubError();
         };
     }, []);
 
@@ -45,13 +71,27 @@ const UpdateBanner: React.FC = () => {
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, []);
 
+    const handleDownload = async () => {
+        log.info('Download button clicked - starting update download...');
+        setErrorMessage('');
+        setDownloadProgress(0);
+        setStatus('downloading');
+        try {
+            await window.electronAPI.downloadUpdate();
+        } catch (err) {
+            log.error('downloadUpdate failed:', err);
+            setErrorMessage(err instanceof Error ? err.message : 'Failed to start update download.');
+            setStatus('error');
+        }
+    };
+
     const handleRestart = async () => {
-        console.log('[UpdateBanner] Restart button clicked - calling restartAndInstall...');
+        log.info('Restart button clicked - calling restartAndInstall...');
         try {
             await window.electronAPI.restartAndInstall();
-            console.log('[UpdateBanner] restartAndInstall call completed');
+            log.info('restartAndInstall call completed');
         } catch (err) {
-            console.error('[UpdateBanner] restartAndInstall failed:', err);
+            log.error('restartAndInstall failed:', err);
         }
     };
 
@@ -85,7 +125,13 @@ const UpdateBanner: React.FC = () => {
 
                                 {/* Typography: Calm, sentence-case, confident */}
                                 <h3 className="text-[17px] font-semibold text-[#ffffffe6] mb-1 tracking-tight">
-                                    {status === 'downloading' ? 'Downloading Update...' : 'Update Ready'}
+                                    {status === 'downloading'
+                                        ? 'Downloading Update...'
+                                        : status === 'available'
+                                            ? `Update Available${updateInfo?.version ? ` (v${updateInfo.version})` : ''}`
+                                            : status === 'error'
+                                                ? 'Update Failed'
+                                                : 'Update Ready'}
                                 </h3>
 
                                 {status === 'downloading' ? (
@@ -100,6 +146,15 @@ const UpdateBanner: React.FC = () => {
                                         </div>
                                         <p className="text-[11px] text-[#ffffff8a] mt-2 font-medium tabular-nums">{Math.round(downloadProgress)}%</p>
                                     </div>
+                                ) : status === 'available' ? (
+                                    <p className="text-[13px] text-[#ffffff8a] leading-relaxed mb-6 font-medium">
+                                        A new version of Ghost Writer{updateInfo?.version ? ` (v${updateInfo.version})` : ''} is available.<br />
+                                        Download now to update.
+                                    </p>
+                                ) : status === 'error' ? (
+                                    <p className="text-[13px] text-red-300 leading-relaxed mb-6 font-medium">
+                                        {errorMessage || 'Could not download the update.'}
+                                    </p>
                                 ) : (
                                     <p className="text-[13px] text-[#ffffff8a] leading-relaxed mb-6 font-medium">
                                         A new version of Ghost Writer is ready.<br />
@@ -108,6 +163,35 @@ const UpdateBanner: React.FC = () => {
                                 )}
 
                                 {/* Buttons: Horizontal, balanced, native feel */}
+                                {status === 'available' && (
+                                    <div className="flex w-full gap-3">
+                                        <button
+                                            onClick={handleDismiss}
+                                            className="flex-1 py-[6px] text-[13px] font-medium text-[#ffffff99] hover:text-white hover:bg-[#ffffff10] rounded-[8px] transition-all duration-200"
+                                        >
+                                            Later
+                                        </button>
+
+                                        <button
+                                            onClick={handleDownload}
+                                            className="flex-1 py-[6px] bg-[#0091FF]/70 hover:bg-[#0091FF] active:scale-[0.98] text-[13px] font-medium text-white rounded-[8px] transition-all duration-200 shadow-[0_1px_2px_rgba(0,0,0,0.2)]"
+                                        >
+                                            Download Update
+                                        </button>
+                                    </div>
+                                )}
+
+                                {status === 'error' && (
+                                    <div className="flex w-full gap-3">
+                                        <button
+                                            onClick={handleDismiss}
+                                            className="flex-1 py-[6px] text-[13px] font-medium text-[#ffffff99] hover:text-white hover:bg-[#ffffff10] rounded-[8px] transition-all duration-200"
+                                        >
+                                            Dismiss
+                                        </button>
+                                    </div>
+                                )}
+
                                 {status === 'ready' && (
                                     <div className="flex w-full gap-3">
                                         <button

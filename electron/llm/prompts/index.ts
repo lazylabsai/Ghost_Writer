@@ -11,11 +11,15 @@ export {
     UNIVERSAL_SYSTEM_PROMPT,
     GROQ_TITLE_PROMPT,
     GROQ_SUMMARY_JSON_PROMPT,
-    FOLLOWUP_EMAIL_PROMPT
+    FOLLOWUP_EMAIL_PROMPT,
+    GROQ_FOLLOWUP_EMAIL_PROMPT,
+    GEMINI_PRO_MODEL,
+    GEMINI_FLASH_MODEL
 } from './shared';
 
 export {
     INTERVIEW_WHAT_TO_ANSWER_PROMPT,
+    INTERVIEW_WHAT_TO_ANSWER_PROMPT as UNIVERSAL_WHAT_TO_ANSWER_PROMPT,
     UNIVERSAL_FOLLOW_UP_QUESTIONS_PROMPT
 } from './interviews';
 
@@ -24,10 +28,7 @@ export {
     MEETING_WHAT_TO_ANSWER_PROMPT as UNIVERSAL_MEETING_ANSWER_PROMPT
 } from './meetings';
 
-/**
- * Legacy support for WhatToAnswerLLM
- */
-export const UNIVERSAL_WHAT_TO_ANSWER_PROMPT = `You are an expert Ghost Writer interview copilot...`;
+// Re-exported above from ./interviews for compatibility with the Ctrl+J workflow.
 
 /**
  * Inject User Context into prompts based on mode
@@ -49,8 +50,8 @@ export function injectUserContext(
     const projectBlock = projectKnowledge ? `<project_knowledge>\n${projectKnowledge}\n</project_knowledge>` : "";
     const agendaBlock = agendaText ? `<session_agenda>\n${agendaText}\n</session_agenda>` : "";
 
-    const userContext = (resumeBlock || jdBlock)
-        ? `<user_context>\n${resumeBlock}\n${jdBlock}\n</user_context>`
+    const userContext = (resumeBlock || jdBlock || (isInterview && projectBlock))
+        ? `<user_context>\n${[resumeBlock, jdBlock, isInterview ? projectBlock : ""].filter(Boolean).join("\n")}\n</user_context>`
         : "";
 
     const meetingContext = (projectBlock || agendaBlock)
@@ -96,5 +97,4 @@ export function injectUserContext(
 
     return enrichedPrompt;
 }
-
 

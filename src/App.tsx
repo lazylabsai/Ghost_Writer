@@ -1,16 +1,23 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react"
-import { QueryClient, QueryClientProvider } from "react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ToastProvider, ToastViewport } from "./components/ui/toast"
 import StartupSequence from "./components/StartupSequence"
 import { AnimatePresence, motion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
-import Paywall from "./components/Paywall"
-import TrialBanner from "./components/ui/TrialBanner"
 import Maintenance from "./components/Maintenance"
+import AuthScreen from "./components/AuthScreen"
+import ForceUpdateScreen from "./components/ForceUpdateScreen"
+import PaywallScreen from "./components/PaywallScreen"
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
-import { WhisperDownloadProgress } from "./components/WhisperDownloadProgress"
 import ScreenshotFeedback from "./components/ScreenshotFeedback"
+import { reconcileOnboardingFlag, shouldRequireAuthGate, shouldShowSetupWizard } from "./lib/onboardingSetup"
+import type { AppAccessState, AuthState } from "../shared/ipcTypes"
+import { WebAudioFallback } from "./lib/audio/WebAudioFallback"
+import type { MeetingAudioMode, MeetingStartMetadata } from "../shared/meetingTypes"
+import { migrateLegacyRendererSettings } from "./lib/appSettingsClient"
+import { createRendererLogger } from './lib/logger';
+const log = createRendererLogger('App');
 
 const queryClient = new QueryClient()
 const GhostWriterInterface = lazy(() => import("./components/GhostWriterInterface"))
@@ -18,7 +25,7 @@ const SettingsPopup = lazy(() => import("./components/SettingsPopup"))
 const Launcher = lazy(() => import("./components/Launcher"))
 const SettingsOverlay = lazy(() => import("./components/SettingsOverlay"))
 const SetupWizard = lazy(() => import("./components/SetupWizard"))
-const ModeSelectionModal = lazy(() => import("./components/ModeSelectionModal"))
+const MeetingStartModal = lazy(() => import("./components/MeetingStartModal"))
 
 const LazyFallback: React.FC<{ label?: string }> = ({ label = "Loading Ghost Writer..." }) => (
   <div className="flex h-full min-h-[240px] w-full items-center justify-center text-sm text-text-secondary">
@@ -38,23 +45,35 @@ const App: React.FC = () => {
   const telemetrySessionStarted = useRef(false);
 
   useEffect(() => {
+    migrateLegacyRendererSettings(localStorage).catch((error) => {
+      log.error('Failed to migrate legacy renderer preferences:', error);
+    });
+  }, []);
+
+  useEffect(() => {
     let unsubscribe: (() => void) | undefined;
     let mounted = true;
 
     const loadTelemetry = async () => {
+      if (!window.electronAPI) {
+        if (mounted) {
+          setTelemetryEnabled(false);
+        }
+        return;
+      }
       try {
         const settings = await window.electronAPI.getTelemetrySettings();
         if (mounted) {
           setTelemetryEnabled(!!settings.enabled);
         }
       } catch (error) {
-        console.error('[App] Failed to load telemetry settings:', error);
+        log.error('Failed to load telemetry settings:', error);
       }
     };
 
     loadTelemetry();
 
-    if (window.electronAPI.onTelemetrySettingsChanged) {
+    if (window.electronAPI?.onTelemetrySettingsChanged) {
       unsubscribe = window.electronAPI.onTelemetrySettingsChanged(({ enabled }) => {
         setTelemetryEnabled(enabled);
       });
@@ -102,101 +121,146 @@ const App: React.FC = () => {
 
   // State
   const [showStartup, setShowStartup] = useState(true);
-  const [showSetupWizard, setShowSetupWizard] = useState(false);
+  const [showSetupWizard, setShowSetupWizard] = useState<boolean>(
+    () => (isLauncherWindow || isDefault) && localStorage.getItem('setupComplete') !== 'true'
+  );
+  const [initialGateLoaded, setInitialGateLoaded] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [showModeSelection, setShowModeSelection] = useState(false);
+  const [showMeetingStart, setShowMeetingStart] = useState(false);
+  const [meetingStartError, setMeetingStartError] = useState('');
+  const [pendingMeetingMetadata, setPendingMeetingMetadata] = useState<MeetingStartMetadata | undefined>();
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'audio'>('general');
+  const [resumeMeetingSetupAfterSettings, setResumeMeetingSetupAfterSettings] = useState(false);
 
-  // License state
-  const [licenseStatus, setLicenseStatus] = useState<'beta' | 'trial' | 'paid' | 'expired' | 'loading'>('loading');
-  const [trialDaysRemaining, setTrialDaysRemaining] = useState(0);
-  const [isServiceActive, setIsServiceActive] = useState(true);
-  const [maintenanceMessage, setMaintenanceMessage] = useState('');
-
-  // Check license on mount (launcher window only)
   useEffect(() => {
-    if (!isLauncherWindow && !isDefault) return;
-    const checkLicense = async () => {
+    if (!window.electronAPI?.onAudioCaptureFallback) return;
+    const fallback = WebAudioFallback.getInstance();
+    const unsubscribeStart = window.electronAPI.onAudioCaptureFallback(async ({ source, mode, inputDeviceId, inputDeviceName }) => {
       try {
-        const state = await window.electronAPI.invoke('get-license-status');
-        setLicenseStatus(state.status);
-        setTrialDaysRemaining(state.remainingDays || 0);
-        setIsServiceActive(state.isServiceActive ?? true);
-        setMaintenanceMessage(state.maintenanceMessage || '');
-      } catch (err) {
-        console.error('[App] License check failed:', err);
-        setLicenseStatus('beta'); // Be generous on error
+        const roomMicrophoneOnly = mode === 'room-mic';
+        if (!roomMicrophoneOnly && (source === 'system' || source === 'both')) {
+          await fallback.startSystemCapture();
+        }
+        if (roomMicrophoneOnly || source === 'microphone' || source === 'both') {
+          await fallback.startMicCapture(inputDeviceId, inputDeviceName);
+        }
+      } catch (error) {
+        log.error('Web Audio fallback failed:', error);
       }
-    };
-    if (!showStartup) {
-      checkLicense();
-    }
-  }, [showStartup, isLauncherWindow, isDefault]);
-
-  // Listen for global license updates (Instant Unlock from anywhere)
-  useEffect(() => {
-    if (!isLauncherWindow && !isDefault) return;
-
-    const unsubscribe = window.electronAPI.onLicenseStatusUpdated((state: any) => {
-      console.log('[App] 🚀 Global license update received:', state.status);
-      setLicenseStatus(state.status);
-      setTrialDaysRemaining(state.remainingDays || 0);
-      setIsServiceActive(state.isServiceActive ?? true);
-      setMaintenanceMessage(state.maintenanceMessage || '');
     });
+    const unsubscribeStop = window.electronAPI.onStopAudioCaptureFallback?.(() => fallback.stop());
+    return () => {
+      unsubscribeStart();
+      unsubscribeStop?.();
+      fallback.stop();
+    };
+  }, []);
 
-    return () => unsubscribe();
-  }, [isLauncherWindow, isDefault]);
+  // Service, Auth & Entitlement availability state
+  const [authState, setAuthState] = useState<AuthState | null>(null);
+  const [accessState, setAccessState] = useState<AppAccessState | null>(null);
+  const [profileHint, setProfileHint] = useState<{ email?: string; fullName?: string }>({});
 
-  const handlePaywallUnlocked = async () => {
-    // Optimistically set to paid to clear the paywall immediately
-    setLicenseStatus('paid');
-
-    // Then re-fetch full state from server/cache to sync details
+  const refreshAccessAndAuth = async () => {
     try {
-      const state = await window.electronAPI.invoke('get-license-status');
-      if (state.status) {
-        setLicenseStatus(state.status);
-        setTrialDaysRemaining(state.remainingDays || 0);
-        setIsServiceActive(state.isServiceActive ?? true);
-        setMaintenanceMessage(state.maintenanceMessage || '');
-      }
+      const [nextAuth, nextAccess] = await Promise.all([
+        window.electronAPI.getAuthState(),
+        window.electronAPI.refreshAccessState(),
+      ]);
+      setAuthState(nextAuth);
+      setAccessState(nextAccess);
     } catch (err) {
-      console.error('[App] handlePaywallUnlocked state sync failed:', err);
+      log.error('Status check failed:', err);
     }
   };
 
-  // Check for first run setup
   useEffect(() => {
-    const launcherSurface = isLauncherWindow || isDefault;
-    if (!showStartup && launcherSurface) {
-      const evaluateOnboarding = async () => {
-        const setupComplete = localStorage.getItem('setupComplete');
-        if (!setupComplete) {
-          setShowSetupWizard(true);
-          return;
-        }
+    let active = true;
+    const loadInitialGates = async () => {
+      try {
+        const [profile, initialAuth, initialAccess] = await Promise.all([
+          window.electronAPI.getUserProfile().catch(() => null),
+          window.electronAPI.getAuthState(),
+          window.electronAPI.getAccessState(),
+        ]);
+        if (!active) return;
 
-        try {
-          const profile = await window.electronAPI.getUserProfile();
-          if (!profile?.fullName?.trim()) {
-            setShowSetupWizard(true);
+        setProfileHint({
+          email: profile?.email || initialAuth.email || '',
+          fullName: profile?.fullName || initialAuth.fullName || '',
+        });
+        setAuthState(initialAuth);
+        setAccessState(initialAccess);
+
+        if (isLauncherWindow || isDefault) {
+          const setupComplete = localStorage.getItem('setupComplete');
+          const needsWizard = shouldShowSetupWizard(profile, setupComplete, initialAuth);
+          setShowSetupWizard(needsWizard);
+          if (needsWizard) {
+            reconcileOnboardingFlag(profile);
           }
-        } catch (error) {
-          console.error('[App] Failed to load user profile for onboarding check:', error);
         }
-      };
+      } catch (err) {
+        log.error('Initial auth/access check failed:', err);
+      } finally {
+        if (active) {
+          setInitialGateLoaded(true);
+        }
+      }
+    };
 
-      evaluateOnboarding();
-    } else if (showStartup || !launcherSurface) {
-      setShowSetupWizard(false);
+    void loadInitialGates();
+
+    const unsubAuth = window.electronAPI.onAuthStateChanged?.((nextAuth) => {
+      if (!active) return;
+      setAuthState(nextAuth);
+    });
+    const unsubAccess = window.electronAPI.onAccessStateChanged?.((nextAccess) => {
+      if (!active) return;
+      setAccessState(nextAccess);
+    });
+
+    return () => {
+      active = false;
+      unsubAuth?.();
+      unsubAccess?.();
+    };
+  }, [isLauncherWindow, isDefault]);
+
+  const handleSetupComplete = async () => {
+    setShowSetupWizard(false);
+    await refreshAccessAndAuth();
+  };
+
+  const handleSignOut = async () => {
+    try {
+      const res = await window.electronAPI.authSignOut();
+      if (res.authState) {
+        setAuthState(res.authState);
+      }
+      const nextAccess = await window.electronAPI.refreshAccessState();
+      setAccessState(nextAccess);
+    } catch (err) {
+      log.error('Sign out failed:', err);
     }
-  }, [showStartup, isLauncherWindow, isDefault]);
+  };
+
+  const handleAuthenticated = async (nextAuth?: AuthState) => {
+    if (nextAuth) {
+      setAuthState(nextAuth);
+    } else {
+      const loadedAuth = await window.electronAPI.getAuthState();
+      setAuthState(loadedAuth);
+    }
+    const nextAccess = await window.electronAPI.refreshAccessState();
+    setAccessState(nextAccess);
+  };
 
   useEffect(() => {
     const restartOnboarding = () => {
       if (!isLauncherWindow && !isDefault) return;
       setIsSettingsOpen(false);
-      setShowModeSelection(false);
+      setShowMeetingStart(false);
       setShowSetupWizard(true);
     };
 
@@ -207,24 +271,58 @@ const App: React.FC = () => {
   }, [isDefault, isLauncherWindow]);
 
   // Handlers
-  const handleStartMeetingTrigger = () => {
-    setShowModeSelection(true);
+  const handleStartMeetingTrigger = (metadata?: MeetingStartMetadata) => {
+    setMeetingStartError('');
+    setPendingMeetingMetadata(metadata);
+    setIsSettingsOpen(false);
+    setShowMeetingStart(true);
   };
 
-  const handleStartMeeting = async () => {
-    setShowModeSelection(false);
-    try {
-      const inputDeviceId = localStorage.getItem('preferredInputDeviceId');
-      let outputDeviceId = localStorage.getItem('preferredOutputDeviceId');
-      const useLegacyAudio = localStorage.getItem('useLegacyAudioBackend') === 'true';
+  useEffect(() => {
+    if (!isLauncherWindow && !isDefault) return;
+    if (!window.electronAPI?.onMeetingStartRequested) return;
 
-      // Default to standard system audio
-      outputDeviceId = "default";
+    const openPendingMeetingSetup = async () => {
+      const metadata = await window.electronAPI.takePendingMeetingStartRequest();
+      if (metadata) handleStartMeetingTrigger(metadata);
+    };
+    const unsubscribe = window.electronAPI.onMeetingStartRequested(() => {
+      void openPendingMeetingSetup();
+    });
+    void openPendingMeetingSetup();
+    return unsubscribe;
+  }, [isDefault, isLauncherWindow]);
+
+  const handleStartMeeting = async (audioMode: MeetingAudioMode) => {
+    setMeetingStartError('');
+    try {
+      const modeResult = await window.electronAPI.setMeetingMode(true);
+      if (!modeResult.success) {
+        setMeetingStartError(modeResult.error || 'Could not enable meeting mode.');
+        return;
+      }
+
+      const settings = await window.electronAPI.getAppSettings();
+      const inputDeviceId = settings.preferredInputDeviceId;
+      const outputDeviceId = settings.preferredOutputDeviceId;
+      const diarizationMode = settings.diarizationMode;
+      const voiceProfile = audioMode === 'room-mic'
+        ? await window.electronAPI.getVoiceEnrollmentProfile()
+        : null;
 
       const result = await window.electronAPI.startMeeting({
-        audio: { inputDeviceId, outputDeviceId }
+        ...(pendingMeetingMetadata || {}),
+        audio: {
+          mode: audioMode,
+          diarizationMode,
+          inputDeviceId: inputDeviceId || undefined,
+          outputDeviceId: audioMode === 'same-device-dual-stream' ? outputDeviceId : undefined,
+          enrolledProfileId: voiceProfile?.id,
+        }
       });
       if (result.success) {
+        setShowMeetingStart(false);
+        setPendingMeetingMetadata(undefined);
         analytics.trackMeetingStarted();
         // Switch to Overlay Mode via IPC
         // The main process handles window switching, but we can reinforce it or just trust main.
@@ -233,61 +331,150 @@ const App: React.FC = () => {
         // Let's explicitly request mode change.
         await window.electronAPI.setWindowMode('overlay');
       } else {
-        console.error("Failed to start meeting:", result.error);
+        log.error("Failed to start meeting:", result.error);
+        setMeetingStartError(result.error || 'Meeting preflight failed.');
+        setShowMeetingStart(true);
       }
     } catch (err) {
-      console.error("Failed to start meeting:", err);
+      log.error("Failed to start meeting:", err);
+      setMeetingStartError(err instanceof Error ? err.message : String(err));
+      setShowMeetingStart(true);
+    }
+  };
+
+  const closeMeetingStart = () => {
+    setShowMeetingStart(false);
+    setMeetingStartError('');
+    setPendingMeetingMetadata(undefined);
+  };
+
+  const openAudioSettingsFromMeeting = () => {
+    setShowMeetingStart(false);
+    setSettingsInitialTab('audio');
+    setResumeMeetingSetupAfterSettings(true);
+    setIsSettingsOpen(true);
+  };
+
+  const closeSettings = () => {
+    setIsSettingsOpen(false);
+    if (resumeMeetingSetupAfterSettings) {
+      setResumeMeetingSetupAfterSettings(false);
+      setShowMeetingStart(true);
     }
   };
 
   const handleEndMeeting = async () => {
-    console.log("[App.tsx] handleEndMeeting triggered");
+    log.info("[App.tsx] handleEndMeeting triggered");
     analytics.trackMeetingEnded();
     try {
       await window.electronAPI.endMeeting();
-      console.log("[App.tsx] endMeeting IPC completed");
+      log.info("[App.tsx] endMeeting IPC completed");
       // Switch back to Native Launcher Mode
       await window.electronAPI.setWindowMode('launcher');
     } catch (err) {
-      console.error("Failed to end meeting:", err);
+      log.error("Failed to end meeting:", err);
       window.electronAPI.setWindowMode('launcher');
     }
   };
 
   const handleRefreshApp = async () => {
-    console.log('[App] 🔄 Manual refresh triggered');
+    log.info('🔄 Manual refresh triggered');
     try {
-      // 1. Refresh license
-      const state = await window.electronAPI.invoke('get-license-status');
-      if (state.status) {
-        setLicenseStatus(state.status);
-        setTrialDaysRemaining(state.remainingDays || 0);
-        setIsServiceActive(state.isServiceActive ?? true);
-        setMaintenanceMessage(state.maintenanceMessage || '');
-      }
+      await refreshAccessAndAuth();
 
       // 2. Refresh meetings/calendar (Backend task)
       if (window.electronAPI.calendarRefresh) {
         await window.electronAPI.calendarRefresh();
       }
     } catch (err) {
-      console.error('[App] Refresh failed:', err);
+      log.error('Refresh failed:', err);
     }
   };
 
-  // --- MAINTENANCE / KILL SWITCH ---
-  if (!isServiceActive) {
+  // --- GLOBAL REMOTE KILL SWITCH ---
+  if (accessState && !accessState.isServiceActive) {
     return (
-      <ErrorBoundary>
-        <Maintenance message={maintenanceMessage} />
+      <ErrorBoundary label="Maintenance view">
+        <Maintenance
+          message={accessState.maintenanceMessage}
+          onRetry={handleRefreshApp}
+        />
       </ErrorBoundary>
     );
+  }
+
+  // --- MINIMUM VERSION FORCE UPDATE ---
+  if (accessState && accessState.updateRequired) {
+    return (
+      <ErrorBoundary label="Force update view">
+        <ForceUpdateScreen
+          minSupportedVersion={accessState.minSupportedVersion}
+          message={accessState.forceUpdateMessage}
+          onRefreshAccess={handleRefreshApp}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  const effectiveAuthState: AuthState | null = authState
+    ? {
+        ...authState,
+        required: authState.required && (accessState?.requireAuth ?? true),
+      }
+    : null;
+  const needsAuth = shouldRequireAuthGate(effectiveAuthState);
+  const launcherSurface = isLauncherWindow || isDefault;
+
+  // --- PER-USER DISABLEMENT ---
+  if (accessState && accessState.isUserDisabled && !needsAuth) {
+    return (
+      <ErrorBoundary label="Account disabled view">
+        <Maintenance
+          title="Account Disabled"
+          message={accessState.userDisabledReason || 'Your Ghost Writer account has been paused by an administrator.'}
+          onRetry={handleRefreshApp}
+          onSignOut={handleSignOut}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  // --- FUTURE PAYWALL GATE ---
+  if (accessState && accessState.paywallEnabled && !accessState.hasActiveAccess && !needsAuth) {
+    return (
+      <ErrorBoundary label="Subscription required view">
+        <PaywallScreen
+          accessState={accessState}
+          userEmail={effectiveAuthState?.email || null}
+          onRefreshAccess={handleRefreshApp}
+          onSignOut={handleSignOut}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  // --- RETURNING-USER AUTH GATE (AND OVERLAY AUTH ENFORCEMENT) ---
+  if (needsAuth && (!launcherSurface || (!showStartup && !showSetupWizard))) {
+    return (
+      <ErrorBoundary label="Authentication view">
+        <AuthScreen
+          initialEmail={profileHint.email}
+          initialFullName={profileHint.fullName}
+          sessionError={effectiveAuthState?.error}
+          onAuthenticated={handleAuthenticated}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (!initialGateLoaded && (!launcherSurface || !showStartup)) {
+    return <LazyFallback label="Checking account status..." />;
   }
 
   // Render Logic
   if (isSettingsWindow) {
     return (
-      <ErrorBoundary>
+      <ErrorBoundary label="Settings">
         <div className="h-full min-h-0 w-full">
           <QueryClientProvider client={queryClient}>
             <ToastProvider>
@@ -305,8 +492,8 @@ const App: React.FC = () => {
   // --- OVERLAY WINDOW (Meeting Interface) ---
   if (isOverlayWindow) {
     return (
-      <ErrorBoundary>
-        <div className="w-full relative bg-transparent">
+      <ErrorBoundary label="Meeting overlay">
+        <div className="ghost-overlay-window stable-cursor w-full relative bg-transparent">
           <QueryClientProvider client={queryClient}>
             <ToastProvider>
               <Suspense fallback={<LazyFallback label="Loading meeting overlay..." />}>
@@ -325,24 +512,9 @@ const App: React.FC = () => {
   // --- LAUNCHER WINDOW (Default) ---
   // Renders if window=launcher OR no param
 
-  // Show paywall if trial expired
-  if (licenseStatus === 'expired') {
-    return (
-      <ErrorBoundary>
-        <Paywall onUnlocked={handlePaywallUnlocked} />
-      </ErrorBoundary>
-    );
-  }
-
   return (
-    <ErrorBoundary>
+    <ErrorBoundary label="Launcher">
       <div className="h-full min-h-0 w-full relative">
-        {licenseStatus === 'trial' && (
-          <TrialBanner
-            remainingDays={trialDaysRemaining}
-            onBuyClick={() => window.electronAPI.invoke('initiate-checkout')}
-          />
-        )}
         <AnimatePresence>
           {showStartup ? (
             <motion.div
@@ -354,7 +526,11 @@ const App: React.FC = () => {
             </motion.div>
           ) : showSetupWizard ? (
             <Suspense fallback={<LazyFallback />}>
-              <SetupWizard onComplete={() => setShowSetupWizard(false)} />
+              <SetupWizard
+                onComplete={handleSetupComplete}
+                initialAuthState={effectiveAuthState}
+                onAuthChanged={setAuthState}
+              />
             </Suspense>
           ) : (
             <motion.div
@@ -373,17 +549,25 @@ const App: React.FC = () => {
                   <Suspense fallback={<LazyFallback />}>
                     <Launcher
                       onStartMeeting={handleStartMeetingTrigger}
-                      onOpenSettings={() => setIsSettingsOpen(true)}
+                      onOpenSettings={() => {
+                        setSettingsInitialTab('general');
+                        setResumeMeetingSetupAfterSettings(false);
+                        setIsSettingsOpen(true);
+                      }}
                       onRefresh={handleRefreshApp}
                     />
-                    <ModeSelectionModal
-                      isOpen={showModeSelection}
-                      onClose={() => setShowModeSelection(false)}
+                    <MeetingStartModal
+                      isOpen={showMeetingStart}
+                      onClose={closeMeetingStart}
                       onConfirm={handleStartMeeting}
+                      onOpenAudioSettings={openAudioSettingsFromMeeting}
+                      errorMessage={meetingStartError}
+                      meetingTitle={pendingMeetingMetadata?.title}
                     />
                     <SettingsOverlay
                       isOpen={isSettingsOpen}
-                      onClose={() => setIsSettingsOpen(false)}
+                      onClose={closeSettings}
+                      initialTab={settingsInitialTab}
                     />
                   </Suspense>
                   <ToastViewport />
@@ -393,7 +577,6 @@ const App: React.FC = () => {
           )}
         </AnimatePresence>
         <UpdateBanner />
-        <WhisperDownloadProgress />
         <ScreenshotFeedback />
       </div>
     </ErrorBoundary>

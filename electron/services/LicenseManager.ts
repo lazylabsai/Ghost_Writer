@@ -1,45 +1,51 @@
 /**
- * LicenseManager - Manages Ghost Writer's licensing, beta tracking, and trial system
+ * LicenseManager - Manages Ghost Writer remote app control, user login tracking,
+ * kill switch, minimum version enforcement, and future paywall entitlements via Supabase.
  */
 
-import { app, shell } from 'electron';
-import { createClient, SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
-import { isBetaFreeLaunch, launchConfig } from '../config/launchConfig';
-import type { LicenseVerificationRecord } from '../llm/promptTypes';
-import { CredentialsManager } from './CredentialsManager';
-import { AnalyticsManager } from './AnalyticsManager';
-import { DatabaseManager } from '../db/DatabaseManager';
-import * as https from 'https';
+import { app, BrowserWindow, shell } from 'electron';
 import * as crypto from 'crypto';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { AppAccessState, IpcActionResult } from '../../shared/ipcTypes';
+import { getErrorMessage } from '../../shared/errorUtils';
+import { launchConfig } from '../config/launchConfig';
+import { DatabaseManager, UserProfile } from '../db/DatabaseManager';
+import { normalizeUserProfile } from '../utils/userIdentity';
+import { logger } from '../utils/logger';
+import { CredentialsManager } from './CredentialsManager';
+import { AuthManager } from './AuthManager';
+import { createSupabaseClientForDesktop } from './SupabaseClientFactory';
+import {
+    canUseOfflineGrace,
+    evaluateAppAccessState,
+    type RemoteAppControlPayload,
+} from './accessPolicy';
 
-const LICENSE_GRACE_PERIOD_DAYS = 7;
+const log = logger.createChild('LicenseManager');
 
-export interface LicenseState {
-    status: 'beta' | 'trial' | 'paid' | 'expired';
-    remainingDays: number;      // Days left in trial (0 if beta/paid/expired)
-    isBetaUser: boolean;        // Was this user in the first 1000
-    betaUsersCount: number;     // How many beta users so far
-    machineId: string;
-    licenseKey?: string;        // Gumroad license key if paid
-    isServiceActive?: boolean;  // Remote kill switch
-    maintenanceMessage?: string; // Custom maintenance alert
-}
+const PERIODIC_ACCESS_CHECK_MS = 5 * 60 * 1000;
+
+export type AccessSyncEventType =
+    | 'app_launch'
+    | 'sign_up'
+    | 'sign_in'
+    | 'heartbeat'
+    | 'refresh'
+    | 'sign_out';
+
+export type LicenseState = AppAccessState;
 
 export class LicenseManager {
     private static instance: LicenseManager;
-    private supabase: SupabaseClient;
+    private publicClient: SupabaseClient | null = null;
+    private publicClientInitialized: boolean = false;
     private credentials: CredentialsManager;
     private machineId: string = '';
-    private currentState: LicenseState | null = null;
-    private realtimeChannel: RealtimeChannel | null = null;
-    private pollInterval: NodeJS.Timeout | null = null;
-    private onLicenseActivated: ((state: LicenseState) => void) | null = null;
+    private currentState: AppAccessState | null = null;
+    private checkInFlight: Promise<AppAccessState> | null = null;
+    private pollTimer: NodeJS.Timeout | null = null;
 
     private constructor() {
-        this.supabase = createClient(
-            launchConfig.remoteServices.supabaseUrl,
-            launchConfig.remoteServices.supabaseAnonKey
-        );
         this.credentials = CredentialsManager.getInstance();
     }
 
@@ -50,275 +56,365 @@ export class LicenseManager {
         return LicenseManager.instance;
     }
 
-    public setOnLicenseActivated(callback: (state: LicenseState) => void): void {
-        this.onLicenseActivated = callback;
+    private getPublicClient(): SupabaseClient | null {
+        if (!this.publicClientInitialized) {
+            this.publicClient = createSupabaseClientForDesktop('LicenseManager');
+            this.publicClientInitialized = true;
+        }
+        return this.publicClient;
     }
 
-    /**
-     * Initialize and check license status on app startup.
-     */
-    public async checkLicense(): Promise<LicenseState> {
-        try {
-            this.machineId = await this.getMachineId();
+    public startPeriodicChecks(): void {
+        if (process.env.GHOST_WRITER_PACKAGED_SMOKE_TEST === '1') {
+            return;
+        }
+        if (this.pollTimer) {
+            return;
+        }
 
-            if (isBetaFreeLaunch()) {
-                const betaState = await this.getBetaLaunchState();
-                this.currentState = betaState;
-                this.credentials.setLicenseStatus('beta');
-                this.credentials.setLicenseVerificationRecord({
-                    status: 'disabled',
-                    verifiedAt: new Date().toISOString(),
-                    source: 'beta-free'
-                });
-                return betaState;
-            }
+        this.pollTimer = setInterval(() => {
+            const authState = AuthManager.getInstance().getCachedAuthState();
+            const eventType: AccessSyncEventType = authState.authenticated ? 'heartbeat' : 'refresh';
+            void this.checkAccess(eventType).catch((error: unknown) => {
+                log.warn('Periodic access check failed:', getErrorMessage(error));
+            });
+        }, PERIODIC_ACCESS_CHECK_MS);
+        this.pollTimer.unref();
+    }
 
-            const localKey = this.credentials.getLicenseKey();
-            if (localKey) {
-                const verification = await this.verifyGumroadLicense(localKey);
-                if (verification.valid) {
-                    this.cacheVerifiedLicense('gumroad');
-                    this.currentState = {
-                        status: 'paid',
-                        remainingDays: 0,
-                        isBetaUser: false,
-                        betaUsersCount: 0,
-                        machineId: this.machineId,
-                        licenseKey: localKey,
-                    };
-                    return this.currentState;
-                }
-            }
-
-            const cloudState = await this.checkCloudLicense();
-            this.currentState = cloudState;
-            this.credentials.setLicenseStatus(cloudState.status);
-            if (cloudState.licenseKey) {
-                this.credentials.setLicenseKey(cloudState.licenseKey);
-                this.cacheVerifiedLicense('supabase');
-            }
-
-            return cloudState;
-        } catch (err: any) {
-            const cachedStatus = this.credentials.getLicenseStatus();
-            const cachedKey = this.credentials.getLicenseKey();
-            this.currentState = {
-                status: cachedKey ? 'paid' : cachedStatus,
-                remainingDays: cachedStatus === 'trial' ? 1 : 0,
-                isBetaUser: cachedStatus === 'beta',
-                betaUsersCount: 0,
-                machineId: this.machineId,
-                licenseKey: cachedKey,
-            };
-            return this.currentState;
+    public stopPeriodicChecks(): void {
+        if (this.pollTimer) {
+            clearInterval(this.pollTimer);
+            this.pollTimer = null;
         }
     }
 
-    public getState(): LicenseState | null {
+    public async checkLicense(): Promise<AppAccessState> {
+        return this.checkAccess('app_launch');
+    }
+
+    public async checkAccess(eventType: AccessSyncEventType = 'app_launch'): Promise<AppAccessState> {
+        if (this.checkInFlight && eventType === 'app_launch') {
+            return this.checkInFlight;
+        }
+
+        const runner = this.performCheckAccess(eventType).finally(() => {
+            if (this.checkInFlight === runner) {
+                this.checkInFlight = null;
+            }
+        });
+
+        if (eventType === 'app_launch') {
+            this.checkInFlight = runner;
+        }
+        return runner;
+    }
+
+    private async performCheckAccess(eventType: AccessSyncEventType): Promise<AppAccessState> {
+        this.machineId = await this.getMachineId();
+        const appVersion = this.getAppVersionSafe();
+
+        if (process.env.GHOST_WRITER_PACKAGED_SMOKE_TEST === '1') {
+            const smokeState = evaluateAppAccessState({
+                remote: {
+                    is_service_active: true,
+                    require_auth: false,
+                    paywall_enabled: false,
+                    min_supported_version: appVersion,
+                },
+                appVersion,
+                machineId: this.machineId,
+                defaultRequireAuth: false,
+                source: 'fallback',
+            });
+            this.currentState = smokeState;
+            return smokeState;
+        }
+
+        const defaultRequireAuth = launchConfig.remoteServices?.auth?.requireAuth ?? true;
+        const authManager = AuthManager.getInstance();
+
+        try {
+            const authenticatedClient = await authManager.getAuthenticatedClient();
+            if (authenticatedClient) {
+                const localProfile = this.getLocalProfileSafe();
+                const { data, error } = await authenticatedClient.rpc('sync_user_access_state', {
+                    p_machine_id: this.machineId,
+                    p_app_version: appVersion,
+                    p_os: `${process.platform}-${process.arch}`,
+                    p_event_type: eventType === 'refresh' ? 'app_launch' : eventType,
+                    p_full_name: localProfile?.fullName || null,
+                    p_preferred_name: localProfile?.preferredName || null,
+                    p_current_role: localProfile?.currentRole || null,
+                    p_company: localProfile?.company || null,
+                    p_target_role: localProfile?.targetRole || null,
+                });
+
+                if (error) {
+                    throw new Error(error.message);
+                }
+
+                const remote = (data || {}) as RemoteAppControlPayload;
+                const evaluated = evaluateAppAccessState({
+                    remote,
+                    appVersion,
+                    machineId: this.machineId,
+                    defaultRequireAuth,
+                    source: 'supabase',
+                });
+
+                this.persistAndBroadcast(evaluated);
+                return evaluated;
+            }
+
+            const anonClient = this.getPublicClient();
+            if (anonClient) {
+                const { data, error } = await anonClient.rpc('get_public_app_control');
+                if (error) {
+                    throw new Error(error.message);
+                }
+
+                const remote = (data || {}) as RemoteAppControlPayload;
+                const evaluated = evaluateAppAccessState({
+                    remote,
+                    appVersion,
+                    machineId: this.machineId,
+                    defaultRequireAuth,
+                    source: 'supabase',
+                });
+
+                if (!authManager.isAuthRequired()) {
+                    this.persistAndBroadcast(evaluated);
+                } else {
+                    this.currentState = evaluated;
+                    this.broadcastAccessState(evaluated);
+                }
+                return evaluated;
+            }
+        } catch (error: unknown) {
+            log.warn('Remote access check unavailable, falling back to cache policy:', getErrorMessage(error));
+        }
+
+        const cached = this.credentials.getCachedAccessState();
+        const graceResult = canUseOfflineGrace(cached, appVersion);
+        if (graceResult.state) {
+            this.currentState = graceResult.state;
+            this.broadcastAccessState(graceResult.state);
+            return graceResult.state;
+        }
+
+        const fallbackState = evaluateAppAccessState({
+            remote: {
+                is_service_active: true,
+                require_auth: defaultRequireAuth,
+                paywall_enabled: false,
+                min_supported_version: '1.0.0',
+            },
+            appVersion,
+            machineId: this.machineId,
+            defaultRequireAuth,
+            source: 'fallback',
+        });
+        this.currentState = fallbackState;
+        return fallbackState;
+    }
+
+    public getState(): AppAccessState | null {
         return this.currentState;
     }
 
-    public async initiateCheckout(): Promise<string> {
-        // Only block checkout if they are currently in an active beta period.
-        // If they are trial/expired, let them buy even if the config is "beta-free".
-        if (isBetaFreeLaunch() && this.currentState?.status === 'beta') {
-            throw new Error('Checkout is disabled for active beta users.');
+    public isAccessCurrentlyAllowed(): { allowed: boolean; reason?: string } {
+        const authManager = AuthManager.getInstance();
+        const authState = authManager.getCachedAuthState();
+        const access = this.currentState || this.credentials.getCachedAccessState() || null;
+
+        if (access && !access.isServiceActive) {
+            return {
+                allowed: false,
+                reason: access.maintenanceMessage || 'Ghost Writer is temporarily paused for maintenance.',
+            };
         }
 
-        const sessionId = crypto.randomUUID();
-        await this.supabase.from('checkout_sessions').insert({
-            session_id: sessionId,
-            machine_id: this.machineId,
-            status: 'pending',
-        });
-        const checkoutUrl = `https://sasiwave04.gumroad.com/l/${launchConfig.remoteServices.gumroadProductPermalink}?wanted=true&session_id=${sessionId}&machine_id=${this.machineId}&select_session_id=${sessionId}&select_machine_id=${this.machineId}`;
-        await shell.openExternal(checkoutUrl);
-        this.subscribeToCheckout(sessionId, (licenseKey) => {
-            if (licenseKey) AnalyticsManager.getInstance().reportBusinessEvent('checkout_completed', { source: 'auto_monitor' });
-        });
-        AnalyticsManager.getInstance().reportBusinessEvent('checkout_started', { sessionId });
-        return sessionId;
-    }
-
-    public subscribeToCheckout(sessionId: string, onComplete: (licenseKey: string) => void): void {
-        this.stopCheckoutMonitoring();
-        const timeout = setTimeout(() => {
-            this.stopCheckoutMonitoring();
-            onComplete('');
-        }, 120000);
-
-        this.realtimeChannel = this.supabase
-            .channel(`checkout-${sessionId}`)
-            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'checkout_sessions', filter: `session_id=eq.${sessionId}` }, (payload: any) => {
-                const { status, license_key } = payload.new;
-                if (status === 'completed' && license_key) {
-                    clearTimeout(timeout);
-                    this.stopCheckoutMonitoring();
-                    this.activateLicense(license_key);
-                    onComplete(license_key);
-                }
-            })
-            .subscribe();
-
-        this.pollInterval = setInterval(async () => {
-            try {
-                const { data } = await this.supabase.from('checkout_sessions').select('status, license_key').eq('session_id', sessionId).maybeSingle();
-                if (data && data.status === 'completed' && data.license_key) {
-                    clearTimeout(timeout);
-                    this.stopCheckoutMonitoring();
-                    this.activateLicense(data.license_key);
-                    onComplete(data.license_key);
-                }
-            } catch (err) {}
-        }, 5000);
-    }
-
-    private stopCheckoutMonitoring(): void {
-        if (this.realtimeChannel) { this.supabase.removeChannel(this.realtimeChannel); this.realtimeChannel = null; }
-        if (this.pollInterval) { clearInterval(this.pollInterval); this.pollInterval = null; }
-    }
-
-    public async activateLicense(licenseKey: string): Promise<boolean> {
-        try {
-            // Allow manual activation even in beta-free mode if they have a key
-            const verification = await this.verifyGumroadLicense(licenseKey);
-            if (!verification.valid) return false;
-
-            this.credentials.setLicenseKey(licenseKey);
-            this.credentials.setLicenseStatus('paid');
-            this.cacheVerifiedLicense('manual');
-
-            await this.supabase.from('installations').update({ has_paid_license: true }).eq('machine_id', this.machineId);
-            AnalyticsManager.getInstance().reportBusinessEvent('checkout_completed', { source: 'activation', licenseKey: licenseKey.substring(0, 8) + '...' });
-
-            this.currentState = {
-                status: 'paid',
-                remainingDays: 0,
-                isBetaUser: this.currentState?.isBetaUser || false,
-                betaUsersCount: this.currentState?.betaUsersCount || 0,
-                machineId: this.machineId,
-                licenseKey,
+        if (access && access.updateRequired) {
+            return {
+                allowed: false,
+                reason: access.forceUpdateMessage || `Update to v${access.minSupportedVersion} or newer to continue.`,
             };
+        }
 
-            if (this.onLicenseActivated && this.currentState) this.onLicenseActivated(this.currentState);
-            return true;
-        } catch (err: any) { return false; }
+        if (authManager.isAuthRequired() && !authState.authenticated) {
+            return {
+                allowed: false,
+                reason: 'Please sign in to your Ghost Writer account before starting a session.',
+            };
+        }
+
+        if (access && access.isUserDisabled) {
+            return {
+                allowed: false,
+                reason: access.userDisabledReason || 'Your account access has been disabled by an administrator.',
+            };
+        }
+
+        if (access && access.paywallEnabled && !access.hasActiveAccess) {
+            return {
+                allowed: false,
+                reason: 'An active Ghost Writer plan is required to start a session.',
+            };
+        }
+
+        return { allowed: true };
+    }
+
+    public async openCheckoutUrl(): Promise<IpcActionResult> {
+        const state = this.currentState || (await this.checkAccess('refresh'));
+        const rawUrl = (state.checkoutUrl || '').trim();
+        if (!rawUrl) {
+            return { success: false, error: 'Checkout link is not configured yet.' };
+        }
+
+        let targetUrl: URL;
+        try {
+            targetUrl = new URL(rawUrl);
+        } catch {
+            return { success: false, error: 'Configured checkout URL is invalid.' };
+        }
+
+        if (targetUrl.protocol !== 'https:') {
+            return { success: false, error: 'Checkout URL must use HTTPS.' };
+        }
+
+        const authState = AuthManager.getInstance().getCachedAuthState();
+        if (authState.email && !targetUrl.searchParams.has('email')) {
+            targetUrl.searchParams.set('email', authState.email);
+        }
+        if (authState.userId && !targetUrl.searchParams.has('user_id')) {
+            targetUrl.searchParams.set('user_id', authState.userId);
+        }
+
+        await shell.openExternal(targetUrl.toString());
+        return { success: true };
+    }
+
+    public async redeemLicenseCode(code: string): Promise<{ success: boolean; error?: string; accessState?: AppAccessState }> {
+        const trimmedCode = (code || '').trim();
+        if (!trimmedCode) {
+            return { success: false, error: 'Enter an access or license code.' };
+        }
+
+        const authenticatedClient = await AuthManager.getInstance().getAuthenticatedClient();
+        if (!authenticatedClient) {
+            return { success: false, error: 'Sign in while connected to the internet to redeem a code.' };
+        }
+
+        const { data, error } = await authenticatedClient.rpc('redeem_license_code', {
+            p_code: trimmedCode,
+        });
+
+        if (error) {
+            return { success: false, error: error.message };
+        }
+
+        const result = (data || {}) as { success?: boolean; error?: string };
+        if (!result.success) {
+            return { success: false, error: result.error || 'Invalid or already redeemed access code.' };
+        }
+
+        const updatedState = await this.checkAccess('refresh');
+        return {
+            success: true,
+            accessState: updatedState,
+        };
+    }
+
+    public async syncUserProfile(
+        profile?: UserProfile
+    ): Promise<{ success: boolean; error?: string; cloudSyncError?: string; licenseState?: AppAccessState }> {
+        const userProfile = profile || this.getLocalProfileSafe();
+        if (!userProfile) {
+            return { success: false, error: 'No user profile found.' };
+        }
+
+        const normalized = normalizeUserProfile(userProfile);
+        if (!normalized.success) {
+            return { success: false, error: 'error' in normalized ? normalized.error : 'Invalid profile.' };
+        }
+
+        this.machineId = await this.getMachineId();
+
+        try {
+            const accessState = await this.checkAccess('refresh');
+            return { success: true, licenseState: accessState };
+        } catch (error: unknown) {
+            const cloudSyncError = getErrorMessage(error);
+            log.warn('Cloud profile sync skipped:', cloudSyncError);
+            return { success: true, cloudSyncError, licenseState: this.currentState || undefined };
+        }
+    }
+
+    private persistAndBroadcast(state: AppAccessState): void {
+        this.currentState = state;
+        this.credentials.setCachedAccessState(state);
+
+        if (state.planStatus === 'beta' || state.planStatus === 'free') {
+            this.credentials.setLicenseStatus('beta');
+        } else if (state.planStatus === 'pro') {
+            this.credentials.setLicenseStatus('paid');
+        } else if (state.planStatus === 'trial') {
+            this.credentials.setLicenseStatus('trial');
+        } else {
+            this.credentials.setLicenseStatus('expired');
+        }
+
+        this.credentials.setLicenseVerificationRecord({
+            status: state.hasActiveAccess ? 'verified' : 'failed',
+            verifiedAt: state.checkedAt,
+            source: state.source === 'offline-grace' ? 'cache' : 'supabase',
+        });
+
+        this.broadcastAccessState(state);
+    }
+
+    private broadcastAccessState(state: AppAccessState): void {
+        try {
+            for (const win of BrowserWindow.getAllWindows()) {
+                if (!win.isDestroyed()) {
+                    win.webContents.send('access-state-changed', state);
+                }
+            }
+        } catch {
+            // BrowserWindow may not be initialized in standalone scripts
+        }
+    }
+
+    private getLocalProfileSafe(): UserProfile | null {
+        try {
+            return DatabaseManager.getInstance().getUserProfile();
+        } catch {
+            return null;
+        }
+    }
+
+    private getAppVersionSafe(): string {
+        try {
+            return app.getVersion();
+        } catch {
+            return launchConfig.version || '1.0.0';
+        }
     }
 
     private async getMachineId(): Promise<string> {
         const cached = this.credentials.getMachineId();
         if (cached) return cached;
         try {
-            const { machineIdSync } = require('node-machine-id');
+            const { machineIdSync } = require('node-machine-id') as { machineIdSync: (original: boolean) => string };
             const id = machineIdSync(true);
             this.credentials.setMachineId(id);
             return id;
-        } catch (err) {
+        } catch {
             const fallbackId = `gw-${crypto.randomUUID()}`;
             this.credentials.setMachineId(fallbackId);
             return fallbackId;
         }
-    }
-
-    private async checkCloudLicense(): Promise<LicenseState> {
-        const appVersion = app.getVersion();
-        const osInfo = `${process.platform}-${process.arch}`;
-        
-        const profile = DatabaseManager.getInstance().getUserProfile();
-        const fullName = profile?.fullName || '';
-        const email = profile?.email || '';
-
-        const { data, error } = await this.supabase.rpc('register_beta_user', {
-            p_machine_id: this.machineId,
-            p_version: appVersion,
-            p_os: osInfo,
-            p_full_name: fullName,
-            p_email: email,
-        });
-
-        if (error) throw new Error(`Supabase RPC failed: ${error.message}`);
-        const result = data?.[0] || data;
-        if (!result) throw new Error('No data returned.');
-
-        // Map column names from Supabase RPC (RETURNS TABLE) to JS local variables
-        const { 
-            is_new_user, 
-            trial_started_at: first_opened, 
-            days_remaining: remaining_days, 
-            has_paid_license: has_license, 
-            total_beta_users: beta_users_count, 
-            is_beta_program_active: is_beta_period, 
-            is_beta_expired, // used to determine if they registered during beta
-            is_service_active, 
-            maintenance_message, 
-            license_key 
-        } = result;
-
-        let status: LicenseState['status'];
-        let reportedRemainingDays = parseFloat(remaining_days) || 0;
-
-        if (has_license) { status = 'paid'; }
-        else if (is_beta_period) { status = 'beta'; reportedRemainingDays = 3; }
-        else if (reportedRemainingDays > 0) { status = 'trial'; }
-        else { status = 'expired'; }
-
-        if (is_new_user) this.credentials.setBetaRegisteredAt(first_opened);
-
-        return {
-            status,
-            remainingDays: reportedRemainingDays,
-            isBetaUser: !is_beta_expired, // If not expired/not-beta, they are a beta user
-            betaUsersCount: beta_users_count || 0,
-            machineId: this.machineId,
-            licenseKey: license_key,
-            isServiceActive: is_service_active ?? true,
-            maintenanceMessage: maintenance_message || 'Service is currently unavailable.'
-        };
-    }
-
-    private async getBetaLaunchState(): Promise<LicenseState> {
-        try {
-            return await this.checkCloudLicense();
-        } catch {
-            return { status: 'beta', remainingDays: 0, isBetaUser: true, betaUsersCount: 0, machineId: this.machineId, isServiceActive: true, maintenanceMessage: '' };
-        }
-    }
-
-    private verifyGumroadLicense(licenseKey: string): Promise<{ valid: boolean; failureReason?: string }> {
-        return new Promise((resolve) => {
-            const postData = `product_id=${launchConfig.remoteServices.gumroadProductPermalink}&license_key=${encodeURIComponent(licenseKey)}`;
-            const options: https.RequestOptions = {
-                hostname: 'api.gumroad.com',
-                path: '/v2/licenses/verify',
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(postData) },
-                timeout: 10000,
-            };
-            const req = https.request(options, (res) => {
-                const chunks: Buffer[] = [];
-                res.on('data', (chunk: Buffer) => chunks.push(chunk));
-                res.on('end', () => {
-                    try {
-                        const body = JSON.parse(Buffer.concat(chunks).toString());
-                        if (body.success === true) resolve({ valid: true });
-                        else resolve({ valid: false, failureReason: body.message || 'invalid_license' });
-                    } catch { resolve({ valid: false, failureReason: 'invalid_response' }); }
-                });
-            });
-            req.on('error', () => resolve({ valid: false, failureReason: 'network' }));
-            req.on('timeout', () => { req.destroy(); resolve({ valid: false, failureReason: 'timeout' }); });
-            req.write(postData);
-            req.end();
-        });
-    }
-
-    private cacheVerifiedLicense(source: LicenseVerificationRecord['source']): void {
-        const now = new Date();
-        this.credentials.setLicenseVerificationRecord({
-            status: 'verified',
-            verifiedAt: now.toISOString(),
-            graceUntil: new Date(now.getTime() + LICENSE_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000).toISOString(),
-            source
-        });
     }
 }

@@ -3,13 +3,9 @@ import { deepVariableReplacer } from '../../utils/curlUtils';
 import curl2Json from "@bany/curl-to-json";
 import { CustomProvider } from '../../services/CredentialsManager';
 import { ILLMProvider, ChatPayload } from "./ILLMProvider";
-import {
-    UNIVERSAL_SYSTEM_PROMPT, UNIVERSAL_ANSWER_PROMPT, UNIVERSAL_WHAT_TO_ANSWER_PROMPT,
-    UNIVERSAL_RECAP_PROMPT, UNIVERSAL_FOLLOWUP_PROMPT, UNIVERSAL_FOLLOW_UP_QUESTIONS_PROMPT, UNIVERSAL_ASSIST_PROMPT,
-    CUSTOM_SYSTEM_PROMPT, CUSTOM_ANSWER_PROMPT, CUSTOM_WHAT_TO_ANSWER_PROMPT,
-    CUSTOM_RECAP_PROMPT, CUSTOM_FOLLOWUP_PROMPT, CUSTOM_FOLLOW_UP_QUESTIONS_PROMPT, CUSTOM_ASSIST_PROMPT,
-    HARD_SYSTEM_PROMPT,
-} from "../prompts";
+import { getErrorMessage } from "../../../shared/errorUtils";
+import { logger } from '../../utils/logger';
+const log = logger.createChild('CustomCurlProvider');
 
 export class CustomCurlProvider implements ILLMProvider {
     readonly name = "Custom";
@@ -36,8 +32,8 @@ export class CustomCurlProvider implements ILLMProvider {
         try {
             await this.generate({ message: "Hello" });
             return { success: true };
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     }
 
@@ -54,7 +50,7 @@ export class CustomCurlProvider implements ILLMProvider {
                 const imageData = await fs.promises.readFile(payload.imagePath);
                 base64Image = imageData.toString("base64");
             } catch (e) {
-                console.warn("[CustomCurlProvider] Failed to read image:", e);
+                log.warn("Failed to read image:", e);
             }
         }
 
@@ -89,7 +85,7 @@ export class CustomCurlProvider implements ILLMProvider {
 
             return extractFromCommonFormats(data);
         } catch (error) {
-            console.error("[CustomCurlProvider] Error:", error);
+            log.error("Error:", error);
             throw error;
         }
     }
@@ -107,7 +103,7 @@ export class CustomCurlProvider implements ILLMProvider {
             try {
                 const data = await fs.promises.readFile(payload.imagePath);
                 base64Image = data.toString("base64");
-            } catch (e) { }
+            } catch { }
         }
 
         const combinedMessageWithSystem = payload.systemPrompt
@@ -135,7 +131,7 @@ export class CustomCurlProvider implements ILLMProvider {
             });
 
             if (!response.ok) {
-                const errorText = await response.text();
+                await response.text().catch(() => '');
                 yield `Error: Custom Provider returned HTTP ${response.status}`;
                 return;
             }
@@ -145,7 +141,6 @@ export class CustomCurlProvider implements ILLMProvider {
             let fullBody = "";
             let yieldedAny = false;
 
-            // @ts-ignore
             for await (const chunk of response.body) {
                 const text = new TextDecoder().decode(chunk);
                 fullBody += text;
@@ -170,7 +165,7 @@ export class CustomCurlProvider implements ILLMProvider {
                     if (fullBody.length < 5000) yield fullBody.trim();
                 }
             }
-        } catch (e) {
+        } catch {
             yield "Error streaming from custom provider.";
         }
     }
@@ -180,26 +175,27 @@ export class CustomCurlProvider implements ILLMProvider {
     // =========================================================================
 
     public static mapToCustomPrompt(prompt: string): string {
-        if (prompt === UNIVERSAL_SYSTEM_PROMPT || prompt === HARD_SYSTEM_PROMPT) return CUSTOM_SYSTEM_PROMPT;
-        if (prompt === UNIVERSAL_ANSWER_PROMPT) return CUSTOM_ANSWER_PROMPT;
-        if (prompt === UNIVERSAL_WHAT_TO_ANSWER_PROMPT) return CUSTOM_WHAT_TO_ANSWER_PROMPT;
-        if (prompt === UNIVERSAL_RECAP_PROMPT) return CUSTOM_RECAP_PROMPT;
-        if (prompt === UNIVERSAL_FOLLOWUP_PROMPT) return CUSTOM_FOLLOWUP_PROMPT;
-        if (prompt === UNIVERSAL_FOLLOW_UP_QUESTIONS_PROMPT) return CUSTOM_FOLLOW_UP_QUESTIONS_PROMPT;
-        if (prompt === UNIVERSAL_ASSIST_PROMPT) return CUSTOM_ASSIST_PROMPT;
         return prompt;
     }
 }
 
-export function extractFromCommonFormats(data: any): string {
-    if (!data || typeof data === 'string') return data || "";
-    if (typeof data.response === 'string') return data.response;
-    if (data.choices?.[0]?.message?.content) return data.choices[0].message.content;
-    if (data.choices?.[0]?.delta?.content) return data.choices[0].delta.content;
-    if (Array.isArray(data.content) && data.content[0]?.text) return data.content[0].text;
-    if (typeof data.text === 'string') return data.text;
-    if (typeof data.output === 'string') return data.output;
-    if (typeof data.result === 'string') return data.result;
+export function extractFromCommonFormats(data: unknown): string {
+    if (!data || typeof data === 'string') return typeof data === 'string' ? data : "";
+    const obj = data as {
+        response?: unknown;
+        choices?: Array<{ message?: { content?: unknown }; delta?: { content?: unknown } }>;
+        content?: Array<{ text?: unknown }>;
+        text?: unknown;
+        output?: unknown;
+        result?: unknown;
+    };
+    if (typeof obj.response === 'string') return obj.response;
+    if (typeof obj.choices?.[0]?.message?.content === 'string') return obj.choices[0].message.content;
+    if (typeof obj.choices?.[0]?.delta?.content === 'string') return obj.choices[0].delta.content;
+    if (Array.isArray(obj.content) && typeof obj.content[0]?.text === 'string') return obj.content[0].text;
+    if (typeof obj.text === 'string') return obj.text;
+    if (typeof obj.output === 'string') return obj.output;
+    if (typeof obj.result === 'string') return obj.result;
     return JSON.stringify(data);
 }
 

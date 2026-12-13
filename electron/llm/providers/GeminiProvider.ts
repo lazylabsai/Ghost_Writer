@@ -1,7 +1,10 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, type ContentListUnion, type GenerateContentParameters, type GenerateContentResponse } from "@google/genai";
 import fs from "fs";
 import { DEFAULT_MAX_OUTPUT_TOKENS, ILLMProvider, ChatPayload } from "./ILLMProvider";
 import { GEMINI_FLASH_MODEL, GEMINI_PRO_MODEL } from "../prompts";
+import { getErrorMessage } from "../../../shared/errorUtils";
+import { logger } from '../../utils/logger';
+const log = logger.createChild('GeminiProvider');
 
 // Re-export model constants for use by LLMHelper orchestrator
 export { GEMINI_PRO_MODEL, GEMINI_FLASH_MODEL } from "../prompts";
@@ -12,7 +15,7 @@ export class GeminiProvider implements ILLMProvider {
     readonly name = "Gemini";
     readonly isVisionCapable = true;
 
-    constructor(private client: GoogleGenAI) { }
+    constructor(private client: GoogleGenAI, private modelId: string = GEMINI_FLASH_MODEL) { }
 
     public isAvailable(): boolean {
         return !!this.client;
@@ -29,8 +32,8 @@ export class GeminiProvider implements ILLMProvider {
                 contents: [{ role: 'user', parts: [{ text: 'Say "Hello"' }] }]
             });
             return response?.text ? { success: true } : { success: false, error: "Empty response" };
-        } catch (error: any) {
-            return { success: false, error: error.message };
+        } catch (error: unknown) {
+            return { success: false, error: getErrorMessage(error) };
         }
     }
 
@@ -47,10 +50,10 @@ export class GeminiProvider implements ILLMProvider {
             return this.generateContent([
                 { text: fullPrompt },
                 { inlineData: { mimeType: "image/png", data: imageData.toString("base64") } }
-            ], GEMINI_FLASH_MODEL);
+            ], this.modelId);
         }
 
-        return this.generateContent([{ text: fullPrompt }], GEMINI_FLASH_MODEL);
+        return this.generateContent([{ text: fullPrompt }], this.modelId);
     }
 
     /**
@@ -62,9 +65,9 @@ export class GeminiProvider implements ILLMProvider {
         fullPrompt += `\n\nUSER QUESTION:\n${payload.message}`;
 
         if (payload.imagePath) {
-            yield* this.streamMultimodal(fullPrompt, payload.imagePath, GEMINI_FLASH_MODEL);
+            yield* this.streamMultimodal(fullPrompt, payload.imagePath, this.modelId);
         } else {
-            yield* this.streamWithModel(fullPrompt, GEMINI_FLASH_MODEL);
+            yield* this.streamWithModel(fullPrompt, this.modelId);
         }
     }
 
@@ -72,16 +75,16 @@ export class GeminiProvider implements ILLMProvider {
     // Core Generation
     // =========================================================================
 
-    public async generateWithPro(contents: any[]): Promise<string> {
+    public async generateWithPro(contents: ContentListUnion): Promise<string> {
         return this.generateContent(contents, GEMINI_PRO_MODEL);
     }
 
-    public async generateWithFlash(contents: any[]): Promise<string> {
+    public async generateWithFlash(contents: ContentListUnion): Promise<string> {
         return this.generateContent(contents, GEMINI_FLASH_MODEL);
     }
 
-    public async generateContent(contents: any[], model: string): Promise<string> {
-        console.log(`[GeminiProvider] Calling ${model}...`);
+    public async generateContent(contents: ContentListUnion, model: string): Promise<string> {
+        log.info(`Calling ${model}...`);
         const response = await this.client.models.generateContent({
             model: model,
             contents: contents,
@@ -179,7 +182,7 @@ export class GeminiProvider implements ILLMProvider {
         const modelsProxy = new Proxy(realClient.models, {
             get: (target, prop, receiver) => {
                 if (prop === 'generateContent') {
-                    return async (args: any) => this.generateWithFallback(realClient, args);
+                    return async (args: GenerateContentParameters) => this.generateWithFallback(realClient, args);
                 }
                 return Reflect.get(target, prop, receiver);
             }
@@ -193,31 +196,34 @@ export class GeminiProvider implements ILLMProvider {
         });
     }
 
-    public async generateWithFallback(client: GoogleGenAI, args: any): Promise<any> {
+    public async generateWithFallback(client: GoogleGenAI, args: GenerateContentParameters): Promise<GenerateContentResponse> {
         const originalModel = args.model;
         try {
             const response = await client.models.generateContent({ ...args, model: originalModel });
             if (response.text) return response;
-        } catch (e) { }
+        } catch { }
 
         const flashRetryPromise = client.models.generateContent({ ...args, model: originalModel });
         const proBackupPromise = client.models.generateContent({ ...args, model: GEMINI_PRO_MODEL });
 
         try {
             return await Promise.any([flashRetryPromise, proBackupPromise]);
-        } catch (e) {
+        } catch {
             return client.models.generateContent({ ...args, model: originalModel });
         }
     }
 
-    private async * iterateStream(streamResult: any): AsyncGenerator<string, void, unknown> {
-        const stream = streamResult.stream || streamResult;
+    private async * iterateStream(
+        streamResult: AsyncIterable<GenerateContentResponse> | { stream: AsyncIterable<GenerateContentResponse> }
+    ): AsyncGenerator<string, void, unknown> {
+        const stream = 'stream' in streamResult ? streamResult.stream : streamResult;
         for await (const chunk of stream) {
+            const rawText = (chunk as { text?: unknown }).text;
             let chunkText = "";
-            if (typeof chunk.text === 'function') {
-                chunkText = chunk.text();
-            } else if (typeof chunk.text === 'string') {
-                chunkText = chunk.text;
+            if (typeof rawText === 'function') {
+                chunkText = (rawText as () => string)();
+            } else if (typeof rawText === 'string') {
+                chunkText = rawText;
             } else if (chunk.candidates?.[0]?.content?.parts?.[0]?.text) {
                 chunkText = chunk.candidates[0].content.parts[0].text;
             }

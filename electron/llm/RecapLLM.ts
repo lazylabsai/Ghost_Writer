@@ -2,6 +2,8 @@ import { LLMHelper } from "../LLMHelper";
 import { buildPromptForMode } from "./promptRegistry";
 import { ContextDocumentManager } from "../services/ContextDocumentManager";
 import { CredentialsManager } from "../services/CredentialsManager";
+import { logger } from '../utils/logger';
+const log = logger.createChild('RecapLLM');
 
 export class RecapLLM {
     private llmHelper: LLMHelper;
@@ -25,7 +27,7 @@ export class RecapLLM {
             for await (const chunk of stream) fullResponse += chunk;
             return this.clampRecapResponse(fullResponse);
         } catch (error) {
-            console.error("[RecapLLM] Generation failed:", error);
+            log.error("Generation failed:", error);
             return "";
         }
     }
@@ -43,7 +45,7 @@ export class RecapLLM {
                 systemPrompt: prompt
             });
         } catch (error) {
-            console.error("[RecapLLM] Streaming generation failed:", error);
+            log.error("Streaming generation failed:", error);
         }
     }
 

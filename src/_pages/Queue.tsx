@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from "react"
-import { useQuery } from "react-query"
-import ScreenshotQueue from "../components/Queue/ScreenshotQueue"
+import { useQuery } from "@tanstack/react-query"
 import {
   Toast,
   ToastTitle,
@@ -15,6 +14,8 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('Queue');
 
 interface QueueProps {
   setView: React.Dispatch<React.SetStateAction<"queue" | "solutions" | "debug">>
@@ -43,25 +44,23 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
   const barRef = useRef<HTMLDivElement>(null)
 
-  const { data: screenshots = [], refetch } = useQuery<Array<{ path: string; preview: string }>, Error>(
-    ["screenshots"],
-    async () => {
+  const { data: screenshots = [], refetch } = useQuery<Array<{ path: string; preview: string }>, Error>({
+    queryKey: ["screenshots"],
+    queryFn: async () => {
       try {
         const existing = await window.electronAPI.getScreenshots()
         return existing
       } catch (error) {
-        console.error("Error loading screenshots:", error)
+        log.error("Error loading screenshots:", error)
         showToast("Error", "Failed to load existing screenshots", "error")
         return []
       }
     },
-    {
-      staleTime: Infinity,
-      cacheTime: Infinity,
-      refetchOnWindowFocus: true,
-      refetchOnMount: true
-    }
-  )
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnWindowFocus: true,
+    refetchOnMount: true
+  })
 
   const showToast = (
     title: string,
@@ -72,24 +71,6 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     setToastOpen(true)
   }
 
-  const handleDeleteScreenshot = async (index: number) => {
-    const screenshotToDelete = screenshots[index]
-
-    try {
-      const response = await window.electronAPI.deleteScreenshot(
-        screenshotToDelete.path
-      )
-
-      if (response.success) {
-        refetch()
-      } else {
-        console.error("Failed to delete screenshot:", response.error)
-        showToast("Error", "Failed to delete the screenshot file", "error")
-      }
-    } catch (error) {
-      console.error("Error deleting screenshot:", error)
-    }
-  }
 
   // Setup Streaming Listeners
   useEffect(() => {
@@ -165,7 +146,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
         const config = await window.electronAPI.getCurrentLlmConfig();
         if (config && config.model) setCurrentModel(config.model);
       } catch (error) {
-        console.error('Error loading current model config:', error);
+        log.error('Error loading current model config:', error);
       }
     };
     loadCurrentModel();
@@ -202,7 +183,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
           "error"
         )
         setView("queue")
-        console.error("Processing error:", error)
+        log.error("Processing error:", error)
       }),
       window.electronAPI.onProcessingNoScreenshots(() => {
         showToast(
@@ -263,7 +244,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
 
   const handleModelChange = (modelId: string) => {
     setCurrentModel(modelId)
-    window.electronAPI.invoke('set-model', modelId).catch(console.error);
+    window.electronAPI.invoke('set-model', modelId).catch((err: unknown) => log.error('Failed to switch model:', err));
     setChatMessages((msgs) => [...msgs, {
       role: "gemini",
       text: `🔄 Switched to ${modelId}. Ready for your questions!`
@@ -336,9 +317,9 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
                           remarkPlugins={[remarkGfm, remarkMath]}
                           rehypePlugins={[rehypeKatex]}
                           components={{
-                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
-                            a: ({ node, ...props }: any) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
-                            code: ({ node, ...props }: any) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
+                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
+                            a: ({ node: _node, ...props }) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
+                            code: ({ node: _node, ...props }) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
                           }}
                         >
                           {msg.text}

@@ -34,7 +34,7 @@ const NON_SPEECH_TURN_PATTERNS = [
  * Removes fillers, acknowledgements, and cleans up formatting
  * PRESERVES original casing for proper nouns and technical terms
  */
-function cleanText(text: string, preserveCase: boolean = false): string {
+function cleanText(text: string, _preserveCase: boolean = false): string {
     let result = text.trim();
 
     // Remove repeated words (yeah yeah, okay okay)

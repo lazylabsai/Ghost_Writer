@@ -11,7 +11,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   server: {
@@ -19,15 +19,16 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 1000,
+    sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'framer-motion'],
-          ui: ['lucide-react', '@radix-ui/react-dialog', '@radix-ui/react-toast'],
-          markdown: ['react-markdown', 'remark-gfm'],
-          markdownMath: ['remark-math', 'rehype-katex', 'katex'],
-          syntax: ['react-syntax-highlighter', 'react-code-blocks'],
-          export: ['jspdf'],
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/[/\\]node_modules[/\\](react|react-dom|framer-motion)[/\\]/.test(id)) return 'vendor';
+          if (/[/\\]node_modules[/\\](lucide-react|@radix-ui[/\\]react-dialog|@radix-ui[/\\]react-toast)[/\\]/.test(id)) return 'ui';
+          if (/[/\\]node_modules[/\\](react-markdown|remark-gfm)[/\\]/.test(id)) return 'markdown';
+          if (/[/\\]node_modules[/\\](remark-math|rehype-katex|katex)[/\\]/.test(id)) return 'markdownMath';
+          return undefined;
         },
       },
     },

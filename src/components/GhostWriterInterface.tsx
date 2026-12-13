@@ -4,43 +4,34 @@ import {
     Pencil,
     MessageSquare,
     RefreshCw,
-    Settings,
-    ArrowUp,
     ArrowRight,
     HelpCircle,
-    ChevronUp,
-    ChevronDown,
 
     CornerDownLeft,
     Mic,
-    MicOff,
-    Image,
     Camera,
     X,
-    LogOut,
     Zap,
-    Edit3,
     SlidersHorizontal,
-    Ghost,
-    Link,
     Code,
     Copy,
     Check,
     Info
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { dracula } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { CodeBlock } from './ui/CodeBlock';
 import { ModelSelector } from './ui/ModelSelector';
+import { SttProviderSelector } from './ui/SttProviderSelector';
 import TopPill from './ui/TopPill';
-import RollingTranscript from './ui/RollingTranscript';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { analytics, detectProviderType } from '../lib/analytics/analytics.service';
-import { WhisperDownloadProgress } from './WhisperDownloadProgress';
+import type { MeetingAudioHealth, SpeakerRole } from '../../shared/meetingTypes';
+import { createRendererLogger } from '../lib/logger';
+const log = createRendererLogger('GhostWriterInterface');
 
 // ============================================
 // UI Helpers for Intelligence Transparency
@@ -141,6 +132,7 @@ interface Message {
     isCode?: boolean;
     intent?: string;
     model?: string;
+    requestId?: string;
 }
 
 interface GhostWriterInterfaceProps {
@@ -151,7 +143,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const [isExpanded, setIsExpanded] = useState(true);
     const [inputValue, setInputValue] = useState('');
     const [messages, setMessages] = useState<Message[]>([]);
-    const [isConnected, setIsConnected] = useState(false);
+    const [, setIsConnected] = useState(false);
     const [isProcessing, setIsProcessing] = useState(false);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
@@ -159,10 +151,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const [isManualRecording, setIsManualRecording] = useState(false);
     const isRecordingRef = useRef(false);  // Ref to track recording state (avoids stale closure)
     const [manualTranscript, setManualTranscript] = useState('');
-    const [showTranscript, setShowTranscript] = useState(() => {
-        const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-        return stored !== 'false';
-    });
+    const [, setShowTranscript] = useState(true);
     const [activeShortcut, setActiveShortcut] = useState<string>("Ctrl+H");
 
     // Analytics State
@@ -170,38 +159,39 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const [isMeetingMode, setIsMeetingMode] = useState(false);
     const [isUserTalking, setIsUserTalking] = useState(false);
     const talkingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const activeAnswerRequestIdRef = useRef<string | null>(null);
+    const [audioHealth, setAudioHealth] = useState<MeetingAudioHealth | null>(null);
 
     // Sync transcript setting and meeting mode
     useEffect(() => {
         if (typeof window !== 'undefined') {
-            const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-            setShowTranscript(stored !== 'false');
+            window.electronAPI.getAppSettings()
+                .then((settings) => setShowTranscript(settings.participantTranscriptVisible))
+                .catch((err: unknown) => log.error('Failed to load participant transcript setting:', err));
 
-            window.electronAPI.getContextDocuments?.().then((docs: any) => {
+            window.electronAPI.getContextDocuments?.().then((docs) => {
                 if (docs && docs.isMeetingMode) {
                     setIsMeetingMode(true);
                 }
-            }).catch(console.error);
+            }).catch((err: unknown) => log.error('Failed to load context documents:', err));
         }
     }, []);
 
     useEffect(() => {
-        const handleStorage = () => {
-            const stored = localStorage.getItem('ghost_writer_interviewer_transcript');
-            setShowTranscript(stored !== 'false');
-        };
-        window.addEventListener('storage', handleStorage);
-        return () => window.removeEventListener('storage', handleStorage);
+        return window.electronAPI.onAppSettingsChanged((settings) => {
+            setShowTranscript(settings.participantTranscriptVisible);
+            setIsUndetectable(settings.undetectableMode);
+        });
     }, []);
 
-    const [rollingTranscript, setRollingTranscript] = useState('');  // For interviewer rolling text bar
+    const [, setRollingTranscript] = useState('');  // For interviewer rolling text bar
     const [isInterviewerSpeaking, setIsInterviewerSpeaking] = useState(false);  // Track if actively speaking
     const [voiceInput, setVoiceInput] = useState('');  // Accumulated user voice input
     const voiceInputRef = useRef<string>('');  // Ref for capturing in async handlers
     const textInputRef = useRef<HTMLInputElement>(null); // Ref for input focus
 
     // Split-screen transcript history (left panel)
-    const [transcriptHistory, setTranscriptHistory] = useState<Array<{ id: string; speaker: 'interviewer' | 'user'; text: string; timestamp: number }>>([]);
+    const [transcriptHistory, setTranscriptHistory] = useState<Array<{ id: string; speaker: SpeakerRole; text: string; timestamp: number; speakerConfidence?: number | null }>>([]);
     const transcriptEndRef = useRef<HTMLDivElement>(null);
 
     const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -214,11 +204,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
     // Settings State with Persistence
     const [isClickThrough, setIsClickThrough] = useState(false);
-    const [isUndetectable, setIsUndetectable] = useState(false);
-    const [hideChatHidesWidget, setHideChatHidesWidget] = useState(() => {
-        const stored = localStorage.getItem('ghost_writer_hideChatHidesWidget');
-        return stored ? stored === 'true' : true;
-    });
+    const [, setIsUndetectable] = useState(false);
 
     // Model Selection State
     const [currentModel, setCurrentModel] = useState<string>('gemini-3-flash-preview');
@@ -226,21 +212,21 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     useEffect(() => {
         // Fetch initial model
         if (window.electronAPI?.invoke) {
-            window.electronAPI.invoke('get-current-llm-config')
-                .then((config: any) => {
+            window.electronAPI.invoke<{ provider: string; model: string; isOllama: boolean }>('get-current-llm-config')
+                .then((config) => {
                     if (config && config.model) {
                         const normalizedModel = config.isOllama ? `ollama-${config.model}` : config.model;
                         setCurrentModel(normalizedModel);
                     }
                 })
-                .catch((err: any) => console.error("Failed to fetch model config:", err));
+                .catch((err: unknown) => log.error("Failed to fetch model config:", err));
         }
 
         if (!window.electronAPI?.on) {
             return;
         }
 
-        return window.electronAPI.on('model-selected', (payload: { modelId?: string }) => {
+        return window.electronAPI.on<[ { modelId?: string } ]>('model-selected', (payload) => {
             if (payload?.modelId) {
                 setCurrentModel(payload.modelId);
             }
@@ -250,7 +236,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     const handleModelSelect = (modelId: string) => {
         setCurrentModel(modelId);
         window.electronAPI.invoke('set-model', modelId)
-            .catch((err: any) => console.error("Failed to set model:", err));
+            .catch((err: unknown) => log.error("Failed to set model:", err));
     };
 
     // Global State Sync
@@ -291,12 +277,6 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
         });
         return () => unsubscribe();
     }, []);
-
-    // Persist Settings
-    useEffect(() => {
-        localStorage.setItem('ghost_writer_undetectable', String(isUndetectable));
-        localStorage.setItem('ghost_writer_hideChatHidesWidget', String(hideChatHidesWidget));
-    }, [isUndetectable, hideChatHidesWidget]);
 
     // Auto-resize Window
     useLayoutEffect(() => {
@@ -415,7 +395,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     useEffect(() => {
         if (!window.electronAPI?.onSessionReset) return;
         const unsubscribe = window.electronAPI.onSessionReset(() => {
-            console.log('[GhostWriterInterface] Resetting session state...');
+            log.info('Resetting session state...');
             setMessages([]);
             setInputValue('');
             setAttachedContext([]);
@@ -423,6 +403,9 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
             setVoiceInput('');
             setIsProcessing(false);
             setTranscriptHistory([]);
+            window.electronAPI.invoke('clear-llm-session-context').catch((err: unknown) => {
+                log.warn('Failed to clear LLM session context:', err);
+            });
             // Optionally reset connection status if needed, but connection persists
 
             // Track new conversation/session if applicable?
@@ -451,9 +434,19 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
             setIsConnected(false);
             setIsConnected(false);
         }));
+        if (window.electronAPI.onMeetingAudioHealth) {
+            cleanups.push(window.electronAPI.onMeetingAudioHealth((health) => {
+                setAudioHealth(health);
+                setIsConnected(health.status === 'ready' || health.status === 'degraded' || health.status === 'reconnecting');
+            }));
+        }
 
         // Real-time Transcripts
         cleanups.push(window.electronAPI.onNativeAudioTranscript((transcript) => {
+            if (transcript.retracted && transcript.segmentId) {
+                setTranscriptHistory(prev => prev.filter((entry) => entry.id !== transcript.segmentId));
+                return;
+            }
             // When Answer button is active, capture USER transcripts for voice input
             // Use ref to avoid stale closure issue
             if (isRecordingRef.current && transcript.speaker === 'user') {
@@ -479,13 +472,20 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
             // Add FINAL transcripts to split-screen transcript history (left panel)
             if (transcript.final && transcript.text.trim()) {
-                const speaker = transcript.speaker === 'user' ? 'user' as const : 'interviewer' as const;
-                setTranscriptHistory(prev => [...prev, {
-                    id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
-                    speaker,
-                    text: transcript.text,
-                    timestamp: Date.now()
-                }]);
+                setTranscriptHistory(prev => {
+                    const nextEntry = {
+                        id: transcript.segmentId,
+                        speaker: transcript.speaker,
+                        text: transcript.text,
+                        timestamp: transcript.timestamp,
+                        speakerConfidence: transcript.speakerConfidence,
+                    };
+                    const existingIndex = prev.findIndex((entry) => entry.id === transcript.segmentId);
+                    if (existingIndex < 0) return [...prev, nextEntry];
+                    const next = [...prev];
+                    next[existingIndex] = nextEntry;
+                    return next;
+                });
             }
 
             // Ignore user mic transcripts when not recording
@@ -551,33 +551,26 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
 
         cleanups.push(window.electronAPI.onIntelligenceSuggestedAnswerToken((data) => {
+            if (!data.requestId || data.requestId !== activeAnswerRequestIdRef.current || !data.token) {
+                return;
+            }
+            const token = data.token;
             // Progressive update for 'what_to_answer' mode
             setMessages(prev => {
-                const lastMsg = prev[prev.length - 1];
-
-                // If we already have a streaming message for this intent, append
-                if (lastMsg && lastMsg.isStreaming && lastMsg.intent === 'what_to_answer') {
+                const existingIndex = prev.findIndex((message) => message.requestId === data.requestId);
+                if (existingIndex >= 0) {
                     const updated = [...prev];
-                    updated[prev.length - 1] = {
-                        ...lastMsg,
-                        text: lastMsg.text + data.token
+                    updated[existingIndex] = {
+                        ...updated[existingIndex],
+                        text: updated[existingIndex].text + token,
                     };
                     return updated;
                 }
-
-                // Otherwise, start a new one (First token)
-                let token = data.token;
-                let reasoning = '';
-                if (token.startsWith('__THOUGHT__')) {
-                    reasoning = token.replace('__THOUGHT__', '');
-                    token = '';
-                }
-
                 return [...prev, {
-                    id: Date.now().toString(),
+                    id: data.requestId,
+                    requestId: data.requestId,
                     role: 'system',
                     text: token,
-                    reasoning: reasoning,
                     intent: 'what_to_answer',
                     isStreaming: true,
                     model: currentModel
@@ -586,27 +579,54 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
         }));
 
         cleanups.push(window.electronAPI.onIntelligenceSuggestedAnswer((data) => {
+            if (!data.requestId || data.requestId !== activeAnswerRequestIdRef.current) {
+                return;
+            }
+            activeAnswerRequestIdRef.current = null;
             setIsProcessing(false);
             setMessages(prev => {
-                const lastMsg = prev[prev.length - 1];
-                const parsed = extractResponseSources(data.answer);
+                const existingIndex = prev.findIndex((message) => message.requestId === data.requestId);
+                if (data.status !== 'completed' || !data.answer) {
+                    const statusText = data.status === 'no-clear-question'
+                        ? 'No clear question from another participant yet. Wait for a confidently identified question, then press Ctrl+J again.'
+                        : data.status === 'cancelled'
+                            ? ''
+                            : `Answer unavailable: ${data.error || 'The selected model did not produce a usable answer.'}`;
+                    if (!statusText) {
+                        return existingIndex >= 0
+                            ? prev.filter((_, index) => index !== existingIndex)
+                            : prev;
+                    }
+                    const statusMessage: Message = {
+                        id: data.requestId,
+                        requestId: data.requestId,
+                        role: 'system',
+                        text: statusText,
+                        intent: 'what_to_answer',
+                        isStreaming: false,
+                    };
+                    if (existingIndex >= 0) {
+                        const updated = [...prev];
+                        updated[existingIndex] = statusMessage;
+                        return updated;
+                    }
+                    return [...prev, statusMessage];
+                }
 
-                // If we were streaming, finalize it
-                if (lastMsg && lastMsg.isStreaming && lastMsg.intent === 'what_to_answer') {
-                    // Start new array to avoid mutation
+                const parsed = extractResponseSources(data.answer);
+                if (existingIndex >= 0) {
                     const updated = [...prev];
-                    updated[prev.length - 1] = {
-                        ...lastMsg,
+                    updated[existingIndex] = {
+                        ...updated[existingIndex],
                         text: parsed.text,
                         sources: parsed.sources,
                         isStreaming: false
                     };
                     return updated;
                 }
-
-                // If we missed the stream (or not streaming), append fresh
                 return [...prev, {
-                    id: Date.now().toString(),
+                    id: data.requestId,
+                    requestId: data.requestId,
                     role: 'system',
                     text: parsed.text,
                     sources: parsed.sources,
@@ -799,11 +819,11 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
 
         // Screenshot taken - attach for later use (up to MAX_ATTACHED_IMAGES)
         cleanups.push(window.electronAPI.onScreenshotTaken(async (data) => {
-            console.log('[GhostWriterInterface] Screenshot taken event received:', data.path);
+            log.info('Screenshot taken event received:', data.path);
             setIsExpanded(true);
             setAttachedContext(prev => {
                 if (prev.length >= MAX_ATTACHED_IMAGES) {
-                    console.warn(`[GhostWriterInterface] Max ${MAX_ATTACHED_IMAGES} images reached, replacing oldest`);
+                    log.warn(`Max ${MAX_ATTACHED_IMAGES} images reached, replacing oldest`);
                     return [...prev.slice(1), data];
                 }
                 return [...prev, data];
@@ -843,6 +863,8 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
     };
 
     const handleWhatToSay = async () => {
+        const requestId = globalThis.crypto.randomUUID();
+        activeAnswerRequestIdRef.current = requestId;
         setIsExpanded(true);
         setIsProcessing(true);
         analytics.trackCommandExecuted('what_to_say');
@@ -866,17 +888,66 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
         }
 
         try {
-            // Pass all attached image paths for this action
             const imagePaths = currentAttachments.map(a => a.path);
-            await window.electronAPI.generateWhatToSay(undefined, imagePaths);
+            const result = await window.electronAPI.generateWhatToSay({
+                requestId,
+                imagePaths,
+                contextCutoffTimestamp: Date.now(),
+            });
+            // Completion normally arrives through the event listener. This covers
+            // a renderer reload or missed event without merging a stale request.
+            if (
+                activeAnswerRequestIdRef.current === requestId
+                && result.status !== 'streaming'
+                && result.status !== 'accepted'
+            ) {
+                activeAnswerRequestIdRef.current = null;
+                setIsProcessing(false);
+                if (result.status === 'completed' && result.answer) {
+                    const parsed = extractResponseSources(result.answer);
+                    setMessages(prev => {
+                        const existingIndex = prev.findIndex((message) => message.requestId === requestId);
+                        const completedMessage: Message = {
+                            id: requestId,
+                            requestId,
+                            role: 'system',
+                            text: parsed.text,
+                            sources: parsed.sources,
+                            intent: 'what_to_answer',
+                            isStreaming: false,
+                        };
+                        if (existingIndex < 0) return [...prev, completedMessage];
+                        const updated = [...prev];
+                        updated[existingIndex] = completedMessage;
+                        return updated;
+                    });
+                } else if (result.status !== 'cancelled') {
+                    setMessages(prev => [...prev, {
+                        id: requestId,
+                        requestId,
+                        role: 'system',
+                        text: result.status === 'no-clear-question'
+                            ? 'No clear question from another participant yet. Wait for a confidently identified question, then press Ctrl+J again.'
+                            : `Answer unavailable: ${result.error || 'The model did not return a usable answer.'}`,
+                        intent: 'what_to_answer',
+                    }]);
+                }
+            }
         } catch (err) {
-            setMessages(prev => [...prev, {
-                id: Date.now().toString(),
-                role: 'system',
-                text: `Error: ${err}`
-            }]);
+            if (activeAnswerRequestIdRef.current === requestId) {
+                activeAnswerRequestIdRef.current = null;
+                setMessages(prev => [...prev, {
+                    id: requestId,
+                    requestId,
+                    role: 'system',
+                    text: `Answer unavailable: ${err}`,
+                    intent: 'what_to_answer',
+                }]);
+            }
         } finally {
-            setIsProcessing(false);
+            if (activeAnswerRequestIdRef.current === requestId) {
+                setIsProcessing(false);
+            }
         }
     };
 
@@ -1077,7 +1148,7 @@ const GhostWriterInterface: React.FC<GhostWriterInterfaceProps> = ({ onEndMeetin
                 setMessages(prev => [...prev, {
                     id: Date.now().toString(),
                     role: 'system',
-                    text: '⚠️ No voice detected from your microphone. (Note: Interviewer transcription is handled separately via "What to answer?").'
+                    text: 'No voice detected from your microphone. Other participants are transcribed separately for "What to answer?".'
                 }]);
                 return;
             }
@@ -1173,7 +1244,7 @@ Provide only the answer, nothing else.`;
             try {
                 // Native audio is now managed by main process
                 // await window.electronAPI.invoke('native-audio-connect');
-            } catch (err) {
+            } catch {
                 // Already connected, that's fine
             }
         }
@@ -1246,12 +1317,7 @@ Provide only the answer, nothing else.`;
         }
     };
 
-    const clearChat = () => {
-        setMessages([]);
-        window.electronAPI.invoke('clear-llm-session-context').catch((err: any) => {
-            console.warn('Failed to clear LLM session context:', err);
-        });
-    };
+    // End of handleManualSubmit
 
 
 
@@ -1314,26 +1380,12 @@ Provide only the answer, nothing else.`;
                                                     <CopyCodeButton code={code} />
                                                 </div>
                                             </div>
-                                            <SyntaxHighlighter
+                                            <CodeBlock
+                                                code={code}
                                                 language={lang}
-                                                style={dracula}
-                                                customStyle={{
-                                                    margin: 0,
-                                                    borderRadius: 0,
-                                                    fontSize: '12px',
-                                                    background: 'transparent',
-                                                    padding: '12px',
-                                                    fontFamily: 'JetBrains Mono, Menlo, monospace',
-                                                    overflowX: 'auto',
-                                                    maxWidth: '100%',
-                                                    whiteSpace: 'pre'
-                                                }}
-                                                wrapLongLines={false}
-                                                showLineNumbers={true}
-                                                lineNumberStyle={{ minWidth: '2em', paddingRight: '1em', color: '#475569', textAlign: 'right' }}
-                                            >
-                                                {code}
-                                            </SyntaxHighlighter>
+                                                showLineNumbers
+                                                className="py-3"
+                                            />
                                         </div>
                                     );
                                 }
@@ -1345,18 +1397,18 @@ Provide only the answer, nothing else.`;
                                         remarkPlugins={[remarkGfm, remarkMath]}
                                         rehypePlugins={[rehypeKatex]}
                                         components={{
-                                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                                            strong: ({ node, ...props }: any) => <strong className="font-bold text-white" {...props} />,
-                                            em: ({ node, ...props }: any) => <em className="italic text-slate-300" {...props} />,
-                                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                                            ol: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
-                                            h1: ({ node, ...props }: any) => <h1 className="text-lg font-bold text-white mb-2 mt-3" {...props} />,
-                                            h2: ({ node, ...props }: any) => <h2 className="text-base font-bold text-white mb-2 mt-3" {...props} />,
-                                            h3: ({ node, ...props }: any) => <h3 className="text-sm font-bold text-white mb-1 mt-2" {...props} />,
-                                            code: ({ node, ...props }: any) => <code className="bg-slate-700/50 rounded px-1 py-0.5 text-xs font-mono text-purple-200" {...props} />,
-                                            blockquote: ({ node, ...props }: any) => <blockquote className="border-l-2 border-purple-500/50 pl-3 italic text-slate-400 my-2" {...props} />,
-                                            a: ({ node, ...props }: any) => <a className="text-blue-400 hover:text-blue-300 hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
+                                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-white" {...props} />,
+                                            em: ({ node: _node, ...props }) => <em className="italic text-slate-300" {...props} />,
+                                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                                            ol: ({ node: _node, ...props }) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
+                                            h1: ({ node: _node, ...props }) => <h1 className="text-lg font-bold text-white mb-2 mt-3" {...props} />,
+                                            h2: ({ node: _node, ...props }) => <h2 className="text-base font-bold text-white mb-2 mt-3" {...props} />,
+                                            h3: ({ node: _node, ...props }) => <h3 className="text-sm font-bold text-white mb-1 mt-2" {...props} />,
+                                            code: ({ node: _node, ...props }) => <code className="bg-slate-700/50 rounded px-1 py-0.5 text-xs font-mono text-purple-200" {...props} />,
+                                            blockquote: ({ node: _node, ...props }) => <blockquote className="border-l-2 border-purple-500/50 pl-3 italic text-slate-400 my-2" {...props} />,
+                                            a: ({ node: _node, ...props }) => <a className="text-blue-400 hover:text-blue-300 hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
                                         }}
                                     >
                                         {part}
@@ -1382,10 +1434,10 @@ Provide only the answer, nothing else.`;
                     </div>
                     <div className="text-slate-200 text-[13px] leading-relaxed markdown-content">
                         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                            strong: ({ node, ...props }: any) => <strong className="font-bold text-cyan-100" {...props} />,
-                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
-                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
+                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-cyan-100" {...props} />,
+                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
                         }}>
                             {msg.text}
                         </ReactMarkdown>
@@ -1406,10 +1458,10 @@ Provide only the answer, nothing else.`;
                     </div>
                     <div className="text-slate-200 text-[13px] leading-relaxed markdown-content">
                         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                            strong: ({ node, ...props }: any) => <strong className="font-bold text-indigo-100" {...props} />,
-                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
-                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
+                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-indigo-100" {...props} />,
+                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
                         }}>
                             {msg.text}
                         </ReactMarkdown>
@@ -1430,10 +1482,10 @@ Provide only the answer, nothing else.`;
                     </div>
                     <div className="text-slate-200 text-[13px] leading-relaxed markdown-content">
                         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                            strong: ({ node, ...props }: any) => <strong className="font-bold text-[#FFF9C4]" {...props} />,
-                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2" {...props} />,
-                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
+                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-[#FFF9C4]" {...props} />,
+                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2" {...props} />,
+                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
                         }}>
                             {msg.text}
                         </ReactMarkdown>
@@ -1485,26 +1537,12 @@ Provide only the answer, nothing else.`;
                                                 </div>
                                             </div>
 
-                                            <SyntaxHighlighter
+                                            <CodeBlock
+                                                code={code}
                                                 language={lang}
-                                                style={dracula}
-                                                customStyle={{
-                                                    margin: 0,
-                                                    borderRadius: 0,
-                                                    fontSize: '12px',
-                                                    background: 'transparent',
-                                                    padding: '12px',
-                                                    fontFamily: 'JetBrains Mono, Menlo, monospace',
-                                                    overflowX: 'auto',
-                                                    maxWidth: '100%',
-                                                    whiteSpace: 'pre'
-                                                }}
-                                                wrapLongLines={false}
-                                                showLineNumbers={true}
-                                                lineNumberStyle={{ minWidth: '2em', paddingRight: '1em', color: '#475569', textAlign: 'right' }}
-                                            >
-                                                {code}
-                                            </SyntaxHighlighter>
+                                                showLineNumbers
+                                                className="py-3"
+                                            />
                                         </div>
                                     );
                                 }
@@ -1516,12 +1554,12 @@ Provide only the answer, nothing else.`;
                                         remarkPlugins={[remarkGfm, remarkMath]}
                                         rehypePlugins={[rehypeKatex]}
                                         components={{
-                                            p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0" {...props} />,
-                                            strong: ({ node, ...props }: any) => <strong className="font-bold text-emerald-100" {...props} />,
-                                            em: ({ node, ...props }: any) => <em className="italic text-emerald-200/80" {...props} />,
-                                            ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                                            ol: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                                            li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
+                                            p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+                                            strong: ({ node: _node, ...props }) => <strong className="font-bold text-emerald-100" {...props} />,
+                                            em: ({ node: _node, ...props }) => <em className="italic text-emerald-200/80" {...props} />,
+                                            ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                                            ol: ({ node: _node, ...props }) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                                            li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
                                         }}
                                     >
                                         {part}
@@ -1545,14 +1583,14 @@ Provide only the answer, nothing else.`;
                     remarkPlugins={[remarkGfm, remarkMath]}
                     rehypePlugins={[rehypeKatex]}
                     components={{
-                        p: ({ node, ...props }: any) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
-                        strong: ({ node, ...props }: any) => <strong className="font-bold opacity-100" {...props} />,
-                        em: ({ node, ...props }: any) => <em className="italic opacity-90" {...props} />,
-                        ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
-                        ol: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
-                        li: ({ node, ...props }: any) => <li className="pl-1" {...props} />,
-                        code: ({ node, ...props }: any) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
-                        a: ({ node, ...props }: any) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
+                        p: ({ node: _node, ...props }) => <p className="mb-2 last:mb-0 whitespace-pre-wrap" {...props} />,
+                        strong: ({ node: _node, ...props }) => <strong className="font-bold opacity-100" {...props} />,
+                        em: ({ node: _node, ...props }) => <em className="italic opacity-90" {...props} />,
+                        ul: ({ node: _node, ...props }) => <ul className="list-disc ml-4 mb-2 space-y-1" {...props} />,
+                        ol: ({ node: _node, ...props }) => <ol className="list-decimal ml-4 mb-2 space-y-1" {...props} />,
+                        li: ({ node: _node, ...props }) => <li className="pl-1" {...props} />,
+                        code: ({ node: _node, ...props }) => <code className="bg-black/20 rounded px-1 py-0.5 text-xs font-mono" {...props} />,
+                        a: ({ node: _node, ...props }) => <a className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer" {...props} />,
                     }}
                 >
                     {msg.text}
@@ -1587,6 +1625,39 @@ Provide only the answer, nothing else.`;
                 onMinimize={() => window.electronAPI.minimizeCurrentWindow()}
                 onQuit={() => onEndMeeting ? onEndMeeting() : window.electronAPI.quitApp()}
             />
+
+            {isExpanded && audioHealth && (
+                <div className="flex w-[1000px] max-w-full items-center gap-3 rounded-xl border border-white/10 bg-black/40 px-3 py-1.5 text-[10px] text-slate-400 backdrop-blur-xl">
+                    <span className={audioHealth.microphoneStatus === 'ready' ? 'text-emerald-300' : 'text-orange-300'}>
+                        Mic {audioHealth.microphoneStatus} · {Math.round(audioHealth.microphoneLevel * 100)}%
+                    </span>
+                    <span>STT {audioHealth.sttStatus}</span>
+                    {audioHealth.mode === 'same-device-dual-stream' ? (
+                        <span className={audioHealth.systemAudioStatus === 'ready' ? 'text-emerald-300' : 'text-slate-400'}>
+                            Meeting audio {audioHealth.systemAudioStatus === 'starting' ? 'waiting' : audioHealth.systemAudioStatus}
+                        </span>
+                    ) : (
+                        <span>{audioHealth.diarizationMode === 'cloud' ? 'Cloud' : 'Local'} speaker ID {audioHealth.diarizationStatus}</span>
+                    )}
+                    {audioHealth.fallbackActive && (
+                        <span className="text-cyan-300">Fallback {audioHealth.fallbackSources.join(' + ')}</span>
+                    )}
+                    {audioHealth.mode === 'room-mic' && audioHealth.lastSpeakerConfidence !== null && (
+                        <span className={audioHealth.lastSpeakerConfidence >= 0.72 ? 'text-emerald-300' : 'text-orange-300'}>
+                            Speaker {Math.round(audioHealth.lastSpeakerConfidence * 100)}%
+                        </span>
+                    )}
+                    {audioHealth.uncertainSegments > 0 && (
+                        <span className="text-orange-300">{audioHealth.uncertainSegments} uncertain</span>
+                    )}
+                    {audioHealth.transcriptionDelayMs !== null && (
+                        <span>{(audioHealth.transcriptionDelayMs / 1000).toFixed(1)}s delay</span>
+                    )}
+                    {audioHealth.message && (
+                        <span className="ml-auto truncate text-orange-300" title={audioHealth.message}>{audioHealth.message}</span>
+                    )}
+                </div>
+            )}
 
             <AnimatePresence>
                 {isExpanded && (
@@ -1629,11 +1700,22 @@ Provide only the answer, nothing else.`;
                                         {transcriptHistory.map((entry) => (
                                             <div key={entry.id} className={`text-[12px] leading-relaxed px-2 py-1.5 rounded-lg ${entry.speaker === 'interviewer'
                                                 ? 'bg-purple-500/8 border-l-2 border-purple-400/40 text-slate-300'
-                                                : 'bg-blue-500/8 border-l-2 border-blue-400/40 text-blue-200'
+                                                : entry.speaker === 'user'
+                                                    ? 'bg-blue-500/8 border-l-2 border-blue-400/40 text-blue-200'
+                                                    : 'bg-orange-500/8 border-l-2 border-orange-400/40 text-orange-100'
                                                 }`}>
-                                                <span className={`text-[9px] font-bold uppercase tracking-wider block mb-0.5 ${entry.speaker === 'interviewer' ? 'text-purple-400/70' : 'text-blue-400/70'
+                                                <span className={`text-[9px] font-bold uppercase tracking-wider block mb-0.5 ${entry.speaker === 'interviewer' ? 'text-purple-400/70' : entry.speaker === 'user' ? 'text-blue-400/70' : 'text-orange-400/70'
                                                     }`}>
-                                                    {entry.speaker === 'interviewer' ? (isMeetingMode ? '🎙️ Person 1' : '🎙️ Interviewer 1') : '👤 You'}
+                                                    {entry.speaker === 'interviewer'
+                                                        ? (isMeetingMode ? 'Participant' : 'Interviewer')
+                                                        : entry.speaker === 'user'
+                                                            ? 'You'
+                                                            : 'Unknown speaker'}
+                                                    {entry.speakerConfidence !== null && entry.speakerConfidence !== undefined && (
+                                                        <span className="ml-1 normal-case font-normal opacity-70">
+                                                            {Math.round(entry.speakerConfidence * 100)}%
+                                                        </span>
+                                                    )}
                                                 </span>
                                                 {entry.text}
                                             </div>
@@ -1666,7 +1748,7 @@ Provide only the answer, nothing else.`;
                         `}>
                                                         {msg.role === 'interviewer' && (
                                                             <div className="flex items-center gap-1.5 mb-1 text-[10px] text-slate-600 font-medium uppercase tracking-wider">
-                                                                {isMeetingMode ? 'Person 1' : 'Interviewer 1'}
+                                                                {isMeetingMode ? 'Participant' : 'Interviewer 1'}
                                                                 {msg.isStreaming && <span className="w-1 h-1 bg-green-500 rounded-full animate-pulse" />}
                                                             </div>
                                                         )}
@@ -1902,7 +1984,7 @@ Provide only the answer, nothing else.`;
                                                 try {
                                                     await window.electronAPI.takeScreenshot();
                                                 } catch (err) {
-                                                    console.error('[GhostWriter] Screenshot failed:', err);
+                                                    log.error('[GhostWriter] Screenshot failed:', err);
                                                 }
                                             }}
                                             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-white/10 transition-all active:scale-90"
@@ -1928,6 +2010,8 @@ Provide only the answer, nothing else.`;
                                             onSelectModel={handleModelSelect}
                                         />
 
+                                        <SttProviderSelector />
+
                                         <div className="w-px h-3 bg-white/10 mx-1" />
 
                                         {/* Settings Gear */}
@@ -1943,7 +2027,6 @@ Provide only the answer, nothing else.`;
 
                                                     const contentRect = contentRef.current.getBoundingClientRect();
                                                     const buttonRect = e.currentTarget.getBoundingClientRect();
-                                                    const POPUP_WIDTH = 270;
                                                     const GAP = 8;
 
                                                     const x = window.screenX + buttonRect.left;
