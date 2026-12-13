@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { compareSemver, isVersionBelowMinimum, parseSemver } from '../../shared/versionUtils';
+import { APP_VERSION } from '../../src/lib/appVersion';
+import packageJson from '../../package.json';
+import launchConfig from '../../config/launch-config.json';
 
 describe('versionUtils', () => {
+  it('keeps APP_VERSION and launch-config aligned with package.json', () => {
+    expect(APP_VERSION).toBe(packageJson.version);
+    expect(launchConfig.version).toBe(packageJson.version);
+  });
+
   it('parses standard, prefixed, and prerelease semver strings', () => {
     expect(parseSemver('1.2.3')).toEqual({ major: 1, minor: 2, patch: 3, prerelease: [] });
     expect(parseSemver('v2.0.1-beta.4')).toEqual({

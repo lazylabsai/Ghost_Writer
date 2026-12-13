@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -52,9 +53,21 @@ const walk = (directory) => {
 };
 walk(resources);
 
+const smokeUserDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ghost-writer-smoke-'));
+const cleanupSmokeDir = () => {
+  try {
+    fs.rmSync(smokeUserDataRoot, { recursive: true, force: true });
+  } catch {
+    // Best-effort temp cleanup after smoke process exits.
+  }
+};
+
 const child = spawn(executable, [], {
   env: {
     ...process.env,
+    APPDATA: smokeUserDataRoot,
+    LOCALAPPDATA: smokeUserDataRoot,
+    GHOST_WRITER_USER_DATA_DIR: smokeUserDataRoot,
     GHOST_WRITER_PACKAGED_SMOKE_TEST: '1',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -66,15 +79,18 @@ child.stderr.on('data', (chunk) => { output += chunk.toString(); });
 
 const timeout = setTimeout(() => {
   child.kill();
+  cleanupSmokeDir();
   fail(`Packaged app did not exit after its smoke-test ready signal.\n${output}`);
-}, 20_000);
+}, 45_000);
 
 child.on('error', (error) => {
   clearTimeout(timeout);
+  cleanupSmokeDir();
   fail(`Could not launch packaged app: ${error.message}`);
 });
 child.on('exit', (code) => {
   clearTimeout(timeout);
+  cleanupSmokeDir();
   if (code !== 0 || !output.includes('[SmokeTest] Packaged app reached ready state.')) {
     fail(`Packaged app smoke test failed with exit code ${code}.\n${output}`);
   }

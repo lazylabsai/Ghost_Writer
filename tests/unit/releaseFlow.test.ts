@@ -34,6 +34,8 @@ describe('public website download and automated release flow', () => {
     expect(workflow).toContain('node scripts/collect_release_artifacts.js');
     expect(workflow).toContain('"latest.yml"');
     expect(workflow).toContain('Get-ChildItem artifacts -Filter "*.exe"');
+    expect(workflow).toContain('--latest');
+    expect(workflow).toContain('config/launch-config.json');
     expect(workflow.indexOf('node scripts/check_packaged_app.js')).toBeLessThan(
       workflow.indexOf('node scripts/collect_release_artifacts.js')
     );

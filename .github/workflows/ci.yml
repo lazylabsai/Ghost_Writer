@@ -37,9 +37,10 @@ jobs:
 
       - name: Native checks
         working-directory: electron/native
+        shell: cmd
         run: |
           cargo check --locked --target x86_64-pc-windows-msvc
-          npx @napi-rs/cli build --platform --release --target x86_64-pc-windows-msvc
+          ..\..\node_modules\.bin\napi.cmd build --platform --release --target x86_64-pc-windows-msvc
 
       - name: Lint, tests, and desktop build
         run: |

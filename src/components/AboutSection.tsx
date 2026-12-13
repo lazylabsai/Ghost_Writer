@@ -150,10 +150,10 @@ export const AboutSection: React.FC = () => {
                 <div className="flex items-center gap-2 mb-6">
                     <span className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-black text-[9px] font-black uppercase tracking-[0.2em] shadow-[0_0_20px_rgba(255,255,255,0.3)]">
                         <div className="w-1.5 h-1.5 rounded-full bg-black animate-pulse" />
-                        Desktop Beta
+                        Desktop
                     </span>
                     <span className="px-3 py-1 rounded-full bg-white/5 text-text-tertiary text-[9px] font-bold border border-white/5 uppercase tracking-widest">
-                        {`v${APP_VERSION} Windows Private Beta`}
+                        {`v${APP_VERSION} Windows Desktop`}
                     </span>
                 </div>
                 <p className="text-center text-text-secondary text-sm leading-relaxed max-w-md">
