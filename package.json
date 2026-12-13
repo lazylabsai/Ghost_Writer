@@ -15,6 +15,7 @@
     "electron:build": "tsc -p electron/tsconfig.production.json && cross-env NODE_ENV=production electron .",
     "app:dev": "node scripts/app_dev.js",
     "app:build": "npm run clean:release && npm run build:desktop && node scripts/package_release.js",
+    "build:store": "npm run build:desktop && node scripts/build_msix_store.js",
     "watch": "tsc -p electron/tsconfig.json --watch",
     "start": "npm run app:dev",
     "dist": "npm run app:build",
@@ -93,6 +94,7 @@
         "to": "assets/",
         "filter": [
           "**/*",
+          "!appx/**",
           "!whisper-bin/**",
           "!**/*.part",
           "!**/*.partial"
