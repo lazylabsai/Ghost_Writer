@@ -97,13 +97,18 @@ jobs:
 
       - name: Build native audio
         working-directory: electron/native
+        shell: cmd
         run: |
           cargo check --locked --target x86_64-pc-windows-msvc
-          npx @napi-rs/cli build --platform --release --target x86_64-pc-windows-msvc
+          ..\..\node_modules\.bin\napi.cmd build --platform --release --target x86_64-pc-windows-msvc
 
       - name: Stamp release version
         shell: pwsh
-        run: npm version "$env:RELEASE_VERSION" --no-git-tag-version --allow-same-version
+        run: |
+          npm version "$env:RELEASE_VERSION" --no-git-tag-version --allow-same-version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node -e "const fs = require('fs'); const p = 'config/launch-config.json'; const c = JSON.parse(fs.readFileSync(p, 'utf8')); c.version = process.env.RELEASE_VERSION; fs.writeFileSync(p, JSON.stringify(c, null, 2) + '\n');"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build desktop bundle and Windows installer
         shell: pwsh
@@ -137,7 +142,7 @@ jobs:
           $tag = $env:RELEASE_TAG
           $existing = gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0 -or -not $existing) {
-            gh release create $tag --target "${{ github.sha }}" --title "Ghost Writer $tag" --notes-file artifacts/release-notes.md
+            gh release create $tag --latest --target "${{ github.sha }}" --title "Ghost Writer $tag" --notes-file artifacts/release-notes.md
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
@@ -150,4 +155,6 @@ jobs:
           }
 
           gh release upload $tag @uploadFiles --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release edit $tag --latest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
