@@ -9,6 +9,9 @@
         content="Ghost Writer is a free, local-first Windows x64 desktop assistant for live meetings and interviews with one-click install and automatic updates."
     >
     <meta name="theme-color" content="#000000">
+    <link rel="icon" type="image/png" href="images/logo.png?v=1.2.1">
+    <link rel="alternate icon" href="images/favicon.ico?v=1.2.1">
+    <link rel="apple-touch-icon" href="images/logo.png?v=1.2.1">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -41,7 +44,10 @@
 
     <nav class="fixed w-full z-50 glass-nav transition-all duration-300 px-6 py-4">
         <div class="max-w-6xl mx-auto flex justify-between items-center gap-3">
-            <a href="#" class="text-xl sm:text-2xl font-bold tracking-tighter shrink-0">Ghost Writer</a>
+            <a href="#" class="flex items-center gap-2.5 text-xl sm:text-2xl font-bold tracking-tighter shrink-0 group">
+                <img src="images/logo.png?v=1.2.1" alt="Ghost Writer logo" class="w-8 h-8 rounded-lg border border-white/10 shadow-[0_0_15px_rgba(59,130,246,0.25)] transition-transform duration-300 group-hover:scale-105">
+                <span>Ghost Writer</span>
+            </a>
             <div class="hidden md:flex gap-8 items-center text-sm font-medium text-gray-400">
                 <a href="#setup" class="hover:text-brand-white transition-colors">Setup</a>
                 <a href="#guide" class="hover:text-brand-white transition-colors">Guide</a>
@@ -60,6 +66,9 @@
     <main class="relative z-10">
         <section class="min-h-screen flex items-center justify-center pt-28 px-4">
             <div class="max-w-4xl mx-auto text-center">
+                <div class="w-16 h-16 mx-auto mb-6 p-2 rounded-2xl bg-white/[0.04] border border-white/10 shadow-[0_0_45px_rgba(59,130,246,0.22)] flex items-center justify-center">
+                    <img src="images/logo.png?v=1.2.1" alt="Ghost Writer" class="w-full h-full object-contain rounded-xl">
+                </div>
                 <div class="inline-flex items-center gap-2 mb-8 px-4 py-1.5 rounded-full border border-gray-800 bg-brand-darkGray/80 backdrop-blur-sm text-sm text-gray-300">
                     <span class="w-2 h-2 rounded-full bg-brand-blue animate-pulse-fast"></span>
                     Free &amp; local-first for Windows x64 &mdash; automatic updates
@@ -514,7 +523,10 @@
             <div class="grid grid-cols-1 md:grid-cols-3 gap-12 mb-16">
                 <!-- Column 1: Brand -->
                 <div class="space-y-6">
-                    <div class="text-2xl font-bold tracking-tighter text-white">Ghost Writer</div>
+                    <div class="flex items-center gap-2.5 text-2xl font-bold tracking-tighter text-white">
+                        <img src="images/logo.png?v=1.2.1" alt="Ghost Writer logo" class="w-7 h-7 rounded-lg border border-white/10">
+                        <span>Ghost Writer</span>
+                    </div>
                     <p class="text-sm text-gray-500 leading-relaxed max-w-[240px]">
                     Free, local-first Windows assistant for consented meetings and interviews.
                     </p>
