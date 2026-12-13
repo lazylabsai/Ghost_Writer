@@ -3,7 +3,7 @@
   "productName": "Ghost Writer",
   "companyName": "LaZy Labs",
   "description": "High-fidelity meeting and interview assistance",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "launchMode": "beta-free",
   "monetizationEnabled": false,
   "telemetryDefaultEnabled": false,

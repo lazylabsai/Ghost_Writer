@@ -17,6 +17,13 @@ function copyIfMissing(sourcePath: string, targetPath: string): void {
 function normalizeUserDataPath(): void {
   try {
     app.setName(APP_NAME);
+    const overrideUserDataDir = process.env.GHOST_WRITER_USER_DATA_DIR?.trim();
+    if (overrideUserDataDir) {
+      fs.mkdirSync(overrideUserDataDir, { recursive: true });
+      app.setPath("userData", overrideUserDataDir);
+      return;
+    }
+
     const appDataPath = app.getPath("appData");
     const desiredUserDataPath = path.join(appDataPath, APP_NAME);
     const legacyUserDataPath = path.join(appDataPath, LEGACY_USER_DATA_NAME);
@@ -67,7 +74,10 @@ function normalizeUserDataPath(): void {
 
 normalizeUserDataPath();
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const gotSingleInstanceLock =
+  process.env.GHOST_WRITER_PACKAGED_SMOKE_TEST === '1'
+    ? true
+    : app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   logger.createChild('Main').info("Another instance is already running. Signals sent to focus it. Exiting.");
   app.quit();
@@ -2611,6 +2621,7 @@ async function initializeApp() {
 
   if (process.env.GHOST_WRITER_PACKAGED_SMOKE_TEST === '1') {
     setTimeout(() => {
+      process.stdout.write('[SmokeTest] Packaged app reached ready state.\n');
       logger.createChild('SmokeTest').info('Packaged app reached ready state.');
       app.exit(0);
     }, 3000);
