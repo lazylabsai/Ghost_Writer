@@ -236,6 +236,14 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
             `);
         },
     },
+    {
+        version: 6,
+        name: 'add-meeting-user-notes-and-template',
+        up(database) {
+            addColumn(database, 'meetings', 'user_notes', 'TEXT');
+            addColumn(database, 'meetings', 'summary_template', 'TEXT');
+        },
+    },
 ];
 
 export const LATEST_DATABASE_VERSION = DATABASE_MIGRATIONS.at(-1)?.version ?? 0;

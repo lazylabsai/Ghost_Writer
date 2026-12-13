@@ -6,6 +6,7 @@ import fs from 'fs';
 import { logger, ModuleLogger } from '../utils/logger';
 import { normalizeUserProfile } from '../utils/userIdentity';
 import type { AudioSource, SpeakerRole } from '../../shared/meetingTypes';
+import type { MeetingSummaryTemplateId } from '../../shared/meetingTemplates';
 import { migrateDatabase } from './migrations/DatabaseMigrator';
 const log = logger.createChild('DatabaseManager');
 
@@ -20,6 +21,8 @@ export interface Meeting {
         overview?: string;
         actionItems: string[];
         keyPoints: string[];
+        actionItemsTitle?: string;
+        keyPointsTitle?: string;
     };
     transcript?: Array<{
         segmentId?: string;
@@ -49,6 +52,8 @@ export interface Meeting {
     isProcessed?: boolean;
     screenshots?: string[];
     context_json?: string;
+    userNotes?: string;
+    summaryTemplate?: MeetingSummaryTemplateId;
 }
 
 export interface TokenUsage {
@@ -102,6 +107,8 @@ interface MeetingRow {
     source?: string | null;
     screenshots_json?: string | null;
     context_json?: string | null;
+    user_notes?: string | null;
+    summary_template?: string | null;
 }
 
 interface TranscriptRow {
@@ -284,8 +291,8 @@ export class DatabaseManager {
         }
 
         const insertMeeting = this.db.prepare(`
-            INSERT OR REPLACE INTO meetings (id, title, start_time, duration_ms, summary_json, created_at, calendar_event_id, source, is_processed, screenshots_json, context_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO meetings (id, title, start_time, duration_ms, summary_json, created_at, calendar_event_id, source, is_processed, screenshots_json, context_json, user_notes, summary_template)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         const insertTranscript = this.db.prepare(`
@@ -332,7 +339,9 @@ export class DatabaseManager {
                 meeting.source || 'manual',
                 meeting.isProcessed ? 1 : 0,
                 JSON.stringify(meeting.screenshots || []),
-                meeting.context_json || null
+                meeting.context_json || null,
+                meeting.userNotes || '',
+                meeting.summaryTemplate || null
             );
 
             // 2. Insert Transcript
@@ -406,6 +415,30 @@ export class DatabaseManager {
             return info.changes > 0;
         } catch (error) {
             log.error(`Failed to update title for meeting ${id}:`, error);
+            return false;
+        }
+    }
+
+    public updateMeetingUserNotes(id: string, userNotes: string): boolean {
+        if (!this.db) return false;
+        try {
+            const stmt = this.db.prepare('UPDATE meetings SET user_notes = ? WHERE id = ?');
+            const info = stmt.run(userNotes, id);
+            return info.changes > 0;
+        } catch (error) {
+            log.error(`Failed to update user notes for meeting ${id}:`, error);
+            return false;
+        }
+    }
+
+    public updateMeetingTemplate(id: string, templateId: MeetingSummaryTemplateId): boolean {
+        if (!this.db) return false;
+        try {
+            const stmt = this.db.prepare('UPDATE meetings SET summary_template = ? WHERE id = ?');
+            const info = stmt.run(templateId, id);
+            return info.changes > 0;
+        } catch (error) {
+            log.error(`Failed to update summary template for meeting ${id}:`, error);
             return false;
         }
     }
@@ -485,7 +518,9 @@ export class DatabaseManager {
                 transcript: [] as NonNullable<Meeting['transcript']>,
                 usage: [] as NonNullable<Meeting['usage']>,
                 screenshots: [] as string[],
-                context_json: row.context_json ?? undefined
+                context_json: row.context_json ?? undefined,
+                userNotes: row.user_notes ?? '',
+                summaryTemplate: (row.summary_template as MeetingSummaryTemplateId | null | undefined) ?? undefined
             };
         });
     }
@@ -566,7 +601,9 @@ export class DatabaseManager {
             transcript: transcript,
             usage: usage,
             screenshots: screenshotsArray,
-            context_json: meetingRow.context_json ?? undefined
+            context_json: meetingRow.context_json ?? undefined,
+            userNotes: meetingRow.user_notes ?? '',
+            summaryTemplate: (meetingRow.summary_template as MeetingSummaryTemplateId | null | undefined) ?? undefined
         };
     }
 

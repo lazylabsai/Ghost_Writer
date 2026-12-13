@@ -1,11 +1,34 @@
-import React, { useState } from 'react';
-import { Search, ArrowUp, Copy, Check, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import {
+    Search,
+    ArrowUp,
+    Copy,
+    Check,
+    RefreshCw,
+    FileText,
+    Download,
+    Hash,
+    ChevronDown,
+    ChevronUp,
+    StickyNote
+} from 'lucide-react';
 import { motion } from 'framer-motion';
 import MeetingChatOverlay from './MeetingChatOverlay';
 import EditableTextBlock from './EditableTextBlock';
 import GhostWriterLogo from './icon.ico';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import {
+    MEETING_SUMMARY_TEMPLATES,
+    MEETING_SUMMARY_TEMPLATE_ORDER,
+    normalizeSummaryTemplateId,
+    type MeetingSummaryTemplateId,
+} from '../../shared/meetingTemplates';
+import {
+    buildMeetingExportFilename,
+    formatMeetingAsMarkdown,
+    formatMeetingAsSlack,
+} from '../lib/meetingExport';
 import { createRendererLogger } from '../lib/logger';
 const log = createRendererLogger('MeetingDetails');
 
@@ -41,6 +64,8 @@ interface Meeting {
     }>;
     screenshots?: string[];
     context_json?: string;
+    userNotes?: string;
+    summaryTemplate?: MeetingSummaryTemplateId;
 }
 
 const ScreenshotPreview = ({ path }: { path: string }) => {
@@ -77,25 +102,126 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     const [activeTab, setActiveTab] = useState<'summary' | 'transcript' | 'usage' | 'screenshots' | 'context'>('summary');
     const [query, setQuery] = useState('');
     const [isCopied, setIsCopied] = useState(false);
+    const [exportFeedback, setExportFeedback] = useState<'md' | 'slack' | 'saved' | null>(null);
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [submittedQuery, setSubmittedQuery] = useState('');
     const [isRegenerating, setIsRegenerating] = useState(false);
+    const [scratchpadDraft, setScratchpadDraft] = useState(initialMeeting.userNotes || '');
+    const [isScratchpadExpanded, setIsScratchpadExpanded] = useState(Boolean(initialMeeting.userNotes?.trim()));
 
-    const handleRegenerate = async () => {
+    const resolvedSessionMode: 'interview' | 'meeting' = (() => {
+        if (!meeting.context_json) return 'meeting';
+        try {
+            const parsed = JSON.parse(meeting.context_json) as { isMeetingMode?: boolean };
+            return parsed.isMeetingMode === false ? 'interview' : 'meeting';
+        } catch {
+            return 'meeting';
+        }
+    })();
+
+    const [selectedTemplate, setSelectedTemplate] = useState<MeetingSummaryTemplateId>(
+        normalizeSummaryTemplateId(initialMeeting.summaryTemplate, resolvedSessionMode)
+    );
+
+    useEffect(() => {
+        setMeeting(initialMeeting);
+        setScratchpadDraft(initialMeeting.userNotes || '');
+        setIsScratchpadExpanded(Boolean(initialMeeting.userNotes?.trim()));
+        let mode: 'interview' | 'meeting' = 'meeting';
+        if (initialMeeting.context_json) {
+            try {
+                const parsed = JSON.parse(initialMeeting.context_json) as { isMeetingMode?: boolean };
+                if (parsed.isMeetingMode === false) mode = 'interview';
+            } catch {
+                mode = 'meeting';
+            }
+        }
+        setSelectedTemplate(normalizeSummaryTemplateId(initialMeeting.summaryTemplate, mode));
+    }, [initialMeeting]);
+
+    const handleRegenerate = async (overrideTemplate?: MeetingSummaryTemplateId) => {
         if (!meeting.id || isRegenerating) return;
-        
+
+        const targetTemplate = overrideTemplate || selectedTemplate;
         setIsRegenerating(true);
         try {
             if (window.electronAPI?.regenerateMeetingSummary) {
-                const updatedMeeting = await window.electronAPI.regenerateMeetingSummary(meeting.id);
+                const updatedMeeting = await window.electronAPI.regenerateMeetingSummary(meeting.id, {
+                    templateId: targetTemplate,
+                    userNotes: scratchpadDraft,
+                });
                 if (updatedMeeting) {
                     setMeeting(updatedMeeting);
+                    if (updatedMeeting.summaryTemplate) {
+                        setSelectedTemplate(normalizeSummaryTemplateId(updatedMeeting.summaryTemplate, resolvedSessionMode));
+                    }
                 }
             }
         } catch (err) {
             log.error('Failed to regenerate summary:', err);
         } finally {
             setIsRegenerating(false);
+        }
+    };
+
+    const handleCopyMarkdown = async () => {
+        try {
+            const markdown = formatMeetingAsMarkdown({
+                ...meeting,
+                userNotes: scratchpadDraft,
+                summaryTemplate: selectedTemplate,
+            });
+            await navigator.clipboard.writeText(markdown);
+            setExportFeedback('md');
+            setTimeout(() => setExportFeedback(null), 2000);
+        } catch (err) {
+            log.error('Failed to copy Markdown:', err);
+        }
+    };
+
+    const handleCopySlack = async () => {
+        try {
+            const slackText = formatMeetingAsSlack({
+                ...meeting,
+                userNotes: scratchpadDraft,
+                summaryTemplate: selectedTemplate,
+            });
+            await navigator.clipboard.writeText(slackText);
+            setExportFeedback('slack');
+            setTimeout(() => setExportFeedback(null), 2000);
+        } catch (err) {
+            log.error('Failed to copy Slack notes:', err);
+        }
+    };
+
+    const handleSaveMarkdownFile = async () => {
+        try {
+            const exportable = {
+                ...meeting,
+                userNotes: scratchpadDraft,
+                summaryTemplate: selectedTemplate,
+            };
+            const markdown = formatMeetingAsMarkdown(exportable);
+            const filename = buildMeetingExportFilename(meeting);
+            if (window.electronAPI?.exportMeetingMarkdown) {
+                const res = await window.electronAPI.exportMeetingMarkdown(filename, markdown);
+                if (res.success) {
+                    setExportFeedback('saved');
+                    setTimeout(() => setExportFeedback(null), 2000);
+                }
+            }
+        } catch (err) {
+            log.error('Failed to save Markdown file:', err);
+        }
+    };
+
+    const handleSaveScratchpad = async () => {
+        if (!meeting.id) return;
+        setMeeting((prev) => ({ ...prev, userNotes: scratchpadDraft }));
+        try {
+            await window.electronAPI?.updateMeetingUserNotes?.(meeting.id, scratchpadDraft);
+        } catch (err) {
+            log.error('Failed to save scratchpad notes:', err);
         }
     };
 
@@ -256,17 +382,60 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                             </div>
  
                             {/* Secondary Actions Group */}
-                            <div className="flex items-center gap-2 bg-white/[0.02] p-1 rounded-full border border-white/5 backdrop-blur-xl">
+                            <div className="flex flex-wrap items-center gap-1.5 bg-white/[0.02] p-1 rounded-full border border-white/5 backdrop-blur-xl">
                                 {activeTab === 'summary' && (
-                                    <button
-                                        onClick={handleRegenerate}
-                                        disabled={isRegenerating}
-                                        className={`flex items-center gap-2 px-4 py-2 text-[10px] font-mono font-black uppercase tracking-widest rounded-full transition-all ${isRegenerating ? 'text-accent-primary animate-pulse bg-accent-primary/5' : 'text-white/40 hover:text-white hover:bg-white/5'}`}
-                                        title="Regenerate Summary"
-                                    >
-                                        <RefreshCw size={12} className={isRegenerating ? 'animate-spin' : ''} />
-                                        <span>{isRegenerating ? 'Syncing...' : 'Regen'}</span>
-                                    </button>
+                                    <>
+                                        <select
+                                            value={selectedTemplate}
+                                            onChange={(e) => {
+                                                const nextTemplate = e.target.value as MeetingSummaryTemplateId;
+                                                setSelectedTemplate(nextTemplate);
+                                                handleRegenerate(nextTemplate);
+                                            }}
+                                            disabled={isRegenerating}
+                                            title="Switch note template and regenerate summary"
+                                            className="bg-transparent text-[10px] font-mono font-bold uppercase tracking-wider text-white/70 hover:text-white px-2.5 py-1.5 rounded-full outline-none cursor-pointer disabled:opacity-40"
+                                        >
+                                            {MEETING_SUMMARY_TEMPLATE_ORDER.map((id) => (
+                                                <option key={id} value={id} className="bg-[#12121a] text-white">
+                                                    {MEETING_SUMMARY_TEMPLATES[id].shortLabel}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <button
+                                            onClick={() => handleRegenerate()}
+                                            disabled={isRegenerating}
+                                            className={`flex items-center gap-1.5 px-3.5 py-2 text-[10px] font-mono font-black uppercase tracking-widest rounded-full transition-all ${isRegenerating ? 'text-accent-primary animate-pulse bg-accent-primary/5' : 'text-white/40 hover:text-white hover:bg-white/5'}`}
+                                            title="Regenerate Summary"
+                                        >
+                                            <RefreshCw size={12} className={isRegenerating ? 'animate-spin' : ''} />
+                                            <span>{isRegenerating ? 'Syncing...' : 'Regen'}</span>
+                                        </button>
+                                        <button
+                                            onClick={handleCopyMarkdown}
+                                            className="flex items-center gap-1.5 px-3 py-2 text-[10px] font-mono font-black uppercase tracking-widest text-white/40 hover:text-white hover:bg-white/5 rounded-full transition-all"
+                                            title="Copy formatted Markdown notes"
+                                        >
+                                            {exportFeedback === 'md' ? <Check size={12} className="text-emerald-500" /> : <FileText size={12} />}
+                                            <span className={exportFeedback === 'md' ? 'text-emerald-500' : ''}>{exportFeedback === 'md' ? 'MD Copied' : 'MD'}</span>
+                                        </button>
+                                        <button
+                                            onClick={handleCopySlack}
+                                            className="flex items-center gap-1.5 px-3 py-2 text-[10px] font-mono font-black uppercase tracking-widest text-white/40 hover:text-white hover:bg-white/5 rounded-full transition-all"
+                                            title="Copy Slack / Notion ready bullets"
+                                        >
+                                            {exportFeedback === 'slack' ? <Check size={12} className="text-emerald-500" /> : <Hash size={12} />}
+                                            <span className={exportFeedback === 'slack' ? 'text-emerald-500' : ''}>{exportFeedback === 'slack' ? 'Copied' : 'Slack'}</span>
+                                        </button>
+                                        <button
+                                            onClick={handleSaveMarkdownFile}
+                                            className="flex items-center gap-1.5 px-3 py-2 text-[10px] font-mono font-black uppercase tracking-widest text-white/40 hover:text-white hover:bg-white/5 rounded-full transition-all"
+                                            title="Download .md file"
+                                        >
+                                            {exportFeedback === 'saved' ? <Check size={12} className="text-emerald-500" /> : <Download size={12} />}
+                                            <span className={exportFeedback === 'saved' ? 'text-emerald-500' : ''}>{exportFeedback === 'saved' ? 'Saved' : '.md'}</span>
+                                        </button>
+                                    </>
                                 )}
                                 
                                 <button
@@ -413,6 +582,57 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                         </ul>
                                     </section>
                                 )}
+
+                                {/* Human Scratchpad Notes + Merge Section */}
+                                <section className="mt-8 pt-6 border-t border-border-subtle">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsScratchpadExpanded((prev) => !prev)}
+                                        className="w-full flex items-center justify-between text-left group"
+                                    >
+                                        <div className="flex items-center gap-2">
+                                            <StickyNote size={15} className="text-accent-primary" />
+                                            <span className="text-sm font-semibold text-text-primary">My Scratchpad Notes</span>
+                                            <span className="text-[11px] text-text-tertiary">
+                                                (Merged into summary on regenerate)
+                                            </span>
+                                        </div>
+                                        {isScratchpadExpanded ? (
+                                            <ChevronUp size={16} className="text-text-tertiary group-hover:text-text-primary transition-colors" />
+                                        ) : (
+                                            <ChevronDown size={16} className="text-text-tertiary group-hover:text-text-primary transition-colors" />
+                                        )}
+                                    </button>
+                                    {isScratchpadExpanded && (
+                                        <div className="mt-3 space-y-3">
+                                            <textarea
+                                                value={scratchpadDraft}
+                                                onChange={(e) => setScratchpadDraft(e.target.value)}
+                                                onBlur={handleSaveScratchpad}
+                                                rows={4}
+                                                placeholder="Add rough notes, decisions, owners, or exact numbers to merge with the transcript..."
+                                                className="w-full rounded-xl bg-white/[0.03] border border-white/10 px-4 py-3 text-sm text-text-primary placeholder:text-text-tertiary outline-none focus:border-accent-primary/40 resize-y"
+                                            />
+                                            <div className="flex items-center justify-end gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={handleSaveScratchpad}
+                                                    className="px-3.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-medium text-text-secondary transition-colors"
+                                                >
+                                                    Save Notes
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={isRegenerating}
+                                                    onClick={() => handleRegenerate()}
+                                                    className="px-4 py-1.5 rounded-lg bg-accent-primary/20 hover:bg-accent-primary/30 border border-accent-primary/30 text-xs font-semibold text-accent-primary transition-colors disabled:opacity-40"
+                                                >
+                                                    {isRegenerating ? 'Merging...' : 'Merge & Regenerate'}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </section>
                             </motion.div>
                         )}
 
