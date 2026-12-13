@@ -319,8 +319,16 @@ export class AppState {
     }
   }
 
+  private isWindowsStoreBuild(): boolean {
+    return Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore);
+  }
+
   private setupAutoUpdater(): void {
     if (process.env.GHOST_WRITER_PACKAGED_SMOKE_TEST === '1') {
+      return;
+    }
+    if (this.isWindowsStoreBuild()) {
+      log.info("[AutoUpdater] Windows Store MSIX build detected; skipping GitHub auto-updater (managed by Microsoft Store)");
       return;
     }
     autoUpdater.autoDownload = false
@@ -392,6 +400,10 @@ export class AppState {
 
 
   public async quitAndInstallUpdate(): Promise<void> {
+    if (this.isWindowsStoreBuild()) {
+      log.info('[AutoUpdater] quitAndInstallUpdate skipped for Windows Store build');
+      return;
+    }
     log.info('[AutoUpdater] quitAndInstall called - applying update...')
 
     // Windows: use standard quitAndInstall directly
@@ -406,10 +418,18 @@ export class AppState {
   }
 
   public async checkForUpdates(): Promise<void> {
+    if (this.isWindowsStoreBuild()) {
+      log.info('[AutoUpdater] checkForUpdates skipped for Windows Store build');
+      return;
+    }
     await autoUpdater.checkForUpdatesAndNotify()
   }
 
   public downloadUpdate(): void {
+    if (this.isWindowsStoreBuild()) {
+      log.info('[AutoUpdater] downloadUpdate skipped for Windows Store build');
+      return;
+    }
     autoUpdater.downloadUpdate()
   }
 

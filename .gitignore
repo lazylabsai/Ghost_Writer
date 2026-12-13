@@ -201,3 +201,6 @@ assets/whisper-bin/cublas64_12.dll
 assets/whisper-bin/cublasLt64_12.dll
 assets/whisper-bin/cudart64_12.dll
 assets/whisper-bin/nvblas64_12.dll
+
+# Private Microsoft Partner Center identity config
+config/ms-store.json
