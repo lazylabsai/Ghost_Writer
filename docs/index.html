@@ -102,20 +102,73 @@
         </section>
 
         <!-- PRODUCT DEMO SECTION -->
-        <section id="demo" class="py-24 px-4 border-t border-white/5 bg-black/20">
+        <section id="demo" class="scroll-mt-20 py-24 px-4 border-t border-white/5 bg-black/20">
             <div class="max-w-6xl mx-auto">
-                <div class="text-center mb-16">
+                <div class="text-center mb-10">
                     <h2 class="text-4xl font-bold mb-4">See it in action</h2>
-                    <p class="text-gray-400 text-lg">Real-time transcription with explicit privacy and accuracy limits.</p>
+                    <p class="text-gray-400 text-lg">Explore the desktop overlay, session hub, mode selector, privacy controls, and live coding copilot.</p>
                 </div>
-                
-                <div class="glass-card max-w-5xl mx-auto border-2 border-white/5 overflow-hidden shadow-2xl">
-                    <img src="images/mockup.png" alt="Ghost Writer Demo Mockup" class="w-full h-auto object-cover opacity-90 hover:opacity-100 transition-opacity duration-700">
-                    <div class="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent p-12 flex flex-col justify-end">
-                        <h3 class="text-2xl font-bold text-white mb-2">Optional local remote display</h3>
-                        <p class="text-gray-300 text-sm max-w-xl">
-                            Stream live notes and drafted answers to a paired browser on your local network with an expiring 6-digit PIN, or keep everything right inside the desktop window.
-                        </p>
+
+                <!-- Tour Tab Bar -->
+                <div id="demoGalleryTabs" class="flex flex-wrap justify-center gap-2 mb-6" role="tablist" aria-label="Product demo screens">
+                    <button type="button" onclick="setDemoSlide(0)" data-slide="0" role="tab" aria-selected="true" class="demo-tab px-4 py-2 rounded-full text-xs font-semibold transition-all bg-white text-black shadow-lg">
+                        Live Overlay
+                    </button>
+                    <button type="button" onclick="setDemoSlide(1)" data-slide="1" role="tab" aria-selected="false" class="demo-tab px-4 py-2 rounded-full text-xs font-semibold transition-all bg-white/5 text-gray-400 border border-white/10 hover:text-white hover:bg-white/10">
+                        Session Hub
+                    </button>
+                    <button type="button" onclick="setDemoSlide(2)" data-slide="2" role="tab" aria-selected="false" class="demo-tab px-4 py-2 rounded-full text-xs font-semibold transition-all bg-white/5 text-gray-400 border border-white/10 hover:text-white hover:bg-white/10">
+                        Mode Setup
+                    </button>
+                    <button type="button" onclick="setDemoSlide(3)" data-slide="3" role="tab" aria-selected="false" class="demo-tab px-4 py-2 rounded-full text-xs font-semibold transition-all bg-white/5 text-gray-400 border border-white/10 hover:text-white hover:bg-white/10">
+                        Privacy &amp; Audio
+                    </button>
+                    <button type="button" onclick="setDemoSlide(4)" data-slide="4" role="tab" aria-selected="false" class="demo-tab px-4 py-2 rounded-full text-xs font-semibold transition-all bg-white/5 text-gray-400 border border-white/10 hover:text-white hover:bg-white/10">
+                        Live Coding
+                    </button>
+                </div>
+
+                <!-- Full-bleed Tour Showcase -->
+                <div id="demoGallery" tabindex="0" class="max-w-5xl mx-auto rounded-2xl border border-white/10 bg-[#060608] overflow-hidden shadow-2xl focus:outline-none focus:ring-2 focus:ring-brand-blue/50">
+                    <div class="relative bg-[#060608] aspect-[1440/860] w-full overflow-hidden">
+                        <img
+                            id="demoSlideImage"
+                            src="images/mockup.png?v=1.2.1"
+                            alt="Ghost Writer live desktop overlay and paired mobile companion"
+                            class="w-full h-full object-contain transition-opacity duration-200"
+                        >
+                    </div>
+
+                    <!-- Below-image Caption & Controls -->
+                    <div class="px-6 py-5 border-t border-white/10 bg-[#09090d] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div class="text-left">
+                            <div class="flex items-center gap-3 mb-1">
+                                <span id="demoSlideCounter" class="text-[11px] font-bold uppercase tracking-widest text-brand-blue">1 / 5</span>
+                                <h3 id="demoSlideTitle" class="text-lg font-bold text-white">Live Overlay &amp; Mobile Companion</h3>
+                            </div>
+                            <p id="demoSlideDesc" class="text-gray-400 text-sm">
+                                Real-time system audio &amp; mic transcription, cross-meeting memory recall, scratchpad notes, and optional 6-digit PIN browser display.
+                            </p>
+                        </div>
+
+                        <div class="flex items-center gap-2 shrink-0">
+                            <button
+                                type="button"
+                                onclick="stepDemoSlide(-1)"
+                                aria-label="Previous demo screenshot"
+                                class="px-3.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 text-xs font-semibold transition-colors"
+                            >
+                                &larr; Prev
+                            </button>
+                            <button
+                                type="button"
+                                onclick="stepDemoSlide(1)"
+                                aria-label="Next demo screenshot"
+                                class="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-semibold transition-colors"
+                            >
+                                Next &rarr;
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -271,7 +324,7 @@
                 <div class="grid md:grid-cols-2 gap-16 items-center flex-col-reverse md:flex-row">
                     <div class="relative order-2 md:order-1">
                         <div class="glass-card p-2 rounded-2xl border border-white/10 shadow-2xl relative z-10 overflow-hidden transform hover:scale-[1.02] transition-transform duration-500">
-                            <img src="images/coding_mockup.png" alt="Live Coding Copilot in action" class="w-full h-auto rounded-xl">
+                            <img src="images/coding_mockup.png?v=1.2.1" alt="Live Coding Copilot in action" class="w-full h-auto rounded-xl">
                         </div>
                         <div class="absolute -bottom-10 -left-10 w-64 h-64 bg-brand-blue/20 blur-[100px] rounded-full"></div>
                     </div>
@@ -563,6 +616,92 @@
                 copyTimers.delete(btnId);
             }, 2000);
             copyTimers.set(btnId, timer);
+        }
+
+        const DEMO_SLIDES = [
+            {
+                src: 'images/mockup.png?v=1.2.1',
+                alt: 'Ghost Writer live desktop overlay and paired mobile companion',
+                title: 'Live Overlay & Mobile Companion',
+                desc: 'Real-time system audio & mic transcription, cross-meeting memory recall, scratchpad notes, and optional 6-digit PIN browser display.'
+            },
+            {
+                src: 'images/demo_launcher.png?v=1.2.1',
+                alt: 'Ghost Writer Session Hub showing searchable meeting and interview history',
+                title: 'Session Hub & Cross-Meeting History',
+                desc: 'Search across past meetings and interviews, filter by session type, switch Visible or Ghost mode, and jump back into structured recaps.'
+            },
+            {
+                src: 'images/demo_session_mode.png?v=1.2.1',
+                alt: 'Ghost Writer Select Session Mode modal with Resume, Agenda, and Audio setup',
+                title: 'Context-Grounded Mode & Audio Setup',
+                desc: 'Choose Interview Mode or Meeting Mode with automatic checks for your Resume, Job Description, Project Docs, and dual-stream or room audio.'
+            },
+            {
+                src: 'images/demo_settings.png?v=1.2.1',
+                alt: 'Ghost Writer Settings window showing Full Privacy Mode, Local Native STT, Local LLMs, and Mic level',
+                title: 'Full Privacy Mode, Local LLMs & Audio I/O',
+                desc: 'Run offline Local Native Speech-to-Text and local LLMs (llama.cpp, LM Studio, or any local HTTP endpoint) with live mic monitoring.'
+            },
+            {
+                src: 'images/coding_mockup.png?v=1.2.1',
+                alt: 'Ghost Writer Live Coding Copilot answering with brute-force and optimized code walkthroughs',
+                title: 'Live Coding & System Design Copilot',
+                desc: 'Press Ctrl+H to ground responses in your visible code editor, walking through brute-force and optimized complexities step by step.'
+            }
+        ];
+
+        let activeDemoIndex = 0;
+
+        function setDemoSlide(index) {
+            const total = DEMO_SLIDES.length;
+            activeDemoIndex = ((index % total) + total) % total;
+            const slide = DEMO_SLIDES[activeDemoIndex];
+
+            const img = document.getElementById('demoSlideImage');
+            const title = document.getElementById('demoSlideTitle');
+            const desc = document.getElementById('demoSlideDesc');
+            const counter = document.getElementById('demoSlideCounter');
+
+            if (img) {
+                img.style.opacity = '0.35';
+                img.src = slide.src;
+                img.alt = slide.alt;
+                requestAnimationFrame(() => {
+                    img.style.opacity = '1';
+                });
+            }
+            if (title) title.textContent = slide.title;
+            if (desc) desc.textContent = slide.desc;
+            if (counter) counter.textContent = `${activeDemoIndex + 1} / ${total}`;
+
+            const tabs = document.querySelectorAll('#demoGalleryTabs .demo-tab');
+            tabs.forEach((tab, tabIdx) => {
+                const isActive = tabIdx === activeDemoIndex;
+                tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+                if (isActive) {
+                    tab.className = 'demo-tab px-4 py-2 rounded-full text-xs font-semibold transition-all bg-white text-black shadow-lg';
+                } else {
+                    tab.className = 'demo-tab px-4 py-2 rounded-full text-xs font-semibold transition-all bg-white/5 text-gray-400 border border-white/10 hover:text-white hover:bg-white/10';
+                }
+            });
+        }
+
+        function stepDemoSlide(delta) {
+            setDemoSlide(activeDemoIndex + delta);
+        }
+
+        const demoGalleryEl = document.getElementById('demoGallery');
+        if (demoGalleryEl) {
+            demoGalleryEl.addEventListener('keydown', (event) => {
+                if (event.key === 'ArrowRight') {
+                    event.preventDefault();
+                    stepDemoSlide(1);
+                } else if (event.key === 'ArrowLeft') {
+                    event.preventDefault();
+                    stepDemoSlide(-1);
+                }
+            });
         }
     </script>
 </body>
