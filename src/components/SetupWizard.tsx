@@ -11,19 +11,28 @@ import {
     Cpu,
     Fingerprint,
     Network,
-    LogOut
+    LogOut,
+    KeyRound,
+    Mic,
+    MicOff,
+    ExternalLink,
+    Volume2,
+    AlertCircle
 } from 'lucide-react';
 import type { AuthState } from '../../shared/ipcTypes';
 import AuthForm from './AuthForm';
 import {
+    type AiBrainCredentialsSnapshot,
     SetupWizardFullPrivacyStatus,
     SetupWizardGpuStatus,
     SetupWizardLocalSttStatus,
     SetupWizardOllamaStatus,
     SetupWizardSystemInfo,
     canProceedFromDiagnosis,
+    getConfiguredAiBrainSummary,
     getLocalSttEngineLabel,
     getRecommendedLocalSttEngine,
+    hasConfiguredAiBrain,
     hasLocalOllamaModel,
     isLocalSttDownloading,
     isLocalSttOperational,
@@ -68,6 +77,21 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
     const [savingProfile, setSavingProfile] = useState(false);
     const [installingLocalStt, setInstallingLocalStt] = useState(false);
     const [installError, setInstallError] = useState('');
+    const [storedCreds, setStoredCreds] = useState<AiBrainCredentialsSnapshot | null>(null);
+    const [activeLlmConfig, setActiveLlmConfig] = useState<{ provider: string; model: string; isOllama: boolean } | null>(null);
+    const [aiProviderTab, setAiProviderTab] = useState<'gemini' | 'groq' | 'openai' | 'claude' | 'ollama'>('gemini');
+    const [apiKeyInput, setApiKeyInput] = useState('');
+    const [testingAiKey, setTestingAiKey] = useState(false);
+    const [aiTestStatus, setAiTestStatus] = useState<{ type: 'success' | 'error' | null; message: string }>({
+        type: null,
+        message: '',
+    });
+    const [isMicTesting, setIsMicTesting] = useState(false);
+    const [micLevel, setMicLevel] = useState(0);
+    const [micPeakDetected, setMicPeakDetected] = useState(false);
+    const [micDeviceLabel, setMicDeviceLabel] = useState('');
+    const [micError, setMicError] = useState('');
+    const micCleanupRef = React.useRef<(() => void) | null>(null);
     const [systemInfo, setSystemInfo] = useState<SetupWizardSystemInfo>({
         gpu: null,
         ollama: null,
@@ -78,7 +102,8 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
     const steps = [
         { id: 'welcome', title: 'Welcome', description: 'Private, local-first assistant.' },
         { id: 'account', title: 'Account', description: 'Sign in or create an account.' },
-        { id: 'calibration', title: 'Hardware & Speech', description: 'Check models and speech engine.' },
+        { id: 'ai_brain', title: 'AI Brain', description: 'Connect Gemini, Groq, or Ollama.' },
+        { id: 'calibration', title: 'Speech & Audio', description: 'Offline STT and mic check.' },
         { id: 'activation', title: 'Ready', description: 'Ready to start.' }
     ];
 
@@ -121,6 +146,181 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
         ]);
     };
 
+    const aiBrainConfigured = hasConfiguredAiBrain({
+        credentials: storedCreds,
+        ollama: systemInfo.ollama,
+        activeProvider: activeLlmConfig?.provider,
+    });
+    const aiBrainSummary = getConfiguredAiBrainSummary({
+        credentials: storedCreds,
+        ollama: systemInfo.ollama,
+        activeProvider: activeLlmConfig?.provider,
+        activeModel: activeLlmConfig?.model,
+    });
+
+    const refreshAiConfiguration = async () => {
+        try {
+            const [credsResult, llmResult, ollamaResult] = await Promise.allSettled([
+                window.electronAPI.getStoredCredentials(),
+                window.electronAPI.getCurrentLlmConfig(),
+                withTimeout(window.electronAPI.checkOllamaStatus(), fallbackOllamaStatus, 4000),
+            ]);
+
+            if (credsResult.status === 'fulfilled') {
+                setStoredCreds(credsResult.value);
+            }
+            if (llmResult.status === 'fulfilled') {
+                setActiveLlmConfig(llmResult.value);
+            }
+            if (ollamaResult.status === 'fulfilled') {
+                setSystemInfo((prev) => ({ ...prev, ollama: ollamaResult.value }));
+            }
+        } catch (err) {
+            log.warn('Failed to refresh AI configuration in onboarding:', err);
+        }
+    };
+
+    const stopMicrophoneTest = React.useCallback(() => {
+        if (micCleanupRef.current) {
+            micCleanupRef.current();
+            micCleanupRef.current = null;
+        }
+        setIsMicTesting(false);
+        setMicLevel(0);
+    }, []);
+
+    const startMicrophoneTest = async () => {
+        stopMicrophoneTest();
+        setMicError('');
+        setMicPeakDetected(false);
+
+        if (!navigator.mediaDevices?.getUserMedia) {
+            setMicError('Microphone capture API is unavailable in this window.');
+            return;
+        }
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+            const audioContext = new AudioCtx();
+            const analyser = audioContext.createAnalyser();
+            analyser.fftSize = 256;
+            const source = audioContext.createMediaStreamSource(stream);
+            source.connect(analyser);
+
+            const track = stream.getAudioTracks()[0];
+            if (track?.label) {
+                setMicDeviceLabel(track.label);
+            }
+
+            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+            let rafId = 0;
+            let closed = false;
+
+            const cleanup = () => {
+                if (closed) return;
+                closed = true;
+                cancelAnimationFrame(rafId);
+                clearTimeout(autoStopTimer);
+                source.disconnect();
+                stream.getTracks().forEach((t) => t.stop());
+                audioContext.close().catch(() => undefined);
+            };
+
+            const autoStopTimer = setTimeout(() => {
+                stopMicrophoneTest();
+            }, 8000);
+
+            micCleanupRef.current = cleanup;
+            setIsMicTesting(true);
+
+            const sample = () => {
+                if (closed) return;
+                analyser.getByteTimeDomainData(dataArray);
+                let maxAmplitude = 0;
+                for (let i = 0; i < dataArray.length; i++) {
+                    const normalized = Math.abs(dataArray[i] - 128) / 128;
+                    if (normalized > maxAmplitude) maxAmplitude = normalized;
+                }
+                const pct = Math.min(100, Math.round(maxAmplitude * 260));
+                setMicLevel(pct);
+                if (pct >= 12) {
+                    setMicPeakDetected(true);
+                }
+                rafId = requestAnimationFrame(sample);
+            };
+            rafId = requestAnimationFrame(sample);
+        } catch (err) {
+            const message = err instanceof Error ? err.message : 'Microphone permission denied or unavailable.';
+            setMicError(message);
+            stopMicrophoneTest();
+        }
+    };
+
+    const handleTestAndSaveApiKey = async () => {
+        const trimmed = apiKeyInput.trim();
+        if (!trimmed || aiProviderTab === 'ollama') {
+            setAiTestStatus({ type: 'error', message: 'Paste an API key first.' });
+            return;
+        }
+
+        setTestingAiKey(true);
+        setAiTestStatus({ type: null, message: '' });
+
+        try {
+            const testResult = await window.electronAPI.testLlmConnection(aiProviderTab, trimmed);
+            if (!testResult?.success) {
+                setAiTestStatus({
+                    type: 'error',
+                    message: testResult?.error || 'Key verification failed. Check the key and try again.',
+                });
+                return;
+            }
+
+            if (aiProviderTab === 'gemini') {
+                await window.electronAPI.setGeminiApiKey(trimmed);
+                await window.electronAPI.switchToGemini(trimmed);
+            } else if (aiProviderTab === 'groq') {
+                await window.electronAPI.setGroqApiKey(trimmed);
+            } else if (aiProviderTab === 'openai') {
+                await window.electronAPI.setOpenaiApiKey(trimmed);
+            } else if (aiProviderTab === 'claude') {
+                await window.electronAPI.setClaudeApiKey(trimmed);
+            }
+
+            setApiKeyInput('');
+            await refreshAiConfiguration();
+            setAiTestStatus({
+                type: 'success',
+                message: `${aiProviderTab.toUpperCase()} verified and activated.`,
+            });
+        } catch (err) {
+            const message = err instanceof Error ? err.message : 'Failed to test or save API key.';
+            setAiTestStatus({ type: 'error', message });
+        } finally {
+            setTestingAiKey(false);
+        }
+    };
+
+    const handleUseLocalOllama = async (modelName?: string) => {
+        setTestingAiKey(true);
+        setAiTestStatus({ type: null, message: '' });
+        try {
+            const result = await window.electronAPI.switchToOllama(modelName);
+            if (!result?.success) {
+                setAiTestStatus({ type: 'error', message: result?.error || 'Failed to activate Ollama.' });
+                return;
+            }
+            await refreshAiConfiguration();
+            setAiTestStatus({ type: 'success', message: 'Local Ollama activated for offline answers.' });
+        } catch (err) {
+            const message = err instanceof Error ? err.message : 'Failed to connect to Ollama.';
+            setAiTestStatus({ type: 'error', message });
+        } finally {
+            setTestingAiKey(false);
+        }
+    };
+
     const performDiagnosis = async () => {
         const [gpuResult, ollamaResult, localSttResult, fullPrivacyResult] = await Promise.allSettled([
             withTimeout(window.electronAPI.getGpuInfo(), fallbackGpuStatus),
@@ -141,11 +341,19 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
         Promise.all([
             window.electronAPI.getTelemetrySettings(),
             window.electronAPI.getUserProfile(),
-            window.electronAPI.getAuthState?.() ?? Promise.resolve(null)
-        ]).then(([settings, savedProfile, loadedAuth]) => {
+            window.electronAPI.getAuthState?.() ?? Promise.resolve(null),
+            window.electronAPI.getStoredCredentials?.() ?? Promise.resolve(null),
+            window.electronAPI.getCurrentLlmConfig?.() ?? Promise.resolve(null),
+        ]).then(([settings, savedProfile, loadedAuth, loadedCreds, loadedLlm]) => {
             setTelemetryEnabled(!!settings.enabled);
             if (loadedAuth) {
                 setAuthState(loadedAuth);
+            }
+            if (loadedCreds) {
+                setStoredCreds(loadedCreds);
+            }
+            if (loadedLlm) {
+                setActiveLlmConfig(loadedLlm);
             }
             if (savedProfile || loadedAuth) {
                 setProfile({
@@ -158,12 +366,23 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
                 });
             }
         }).catch(err => log.error('Failed to initialize setup wizard state:', err));
-    }, []);
+
+        return () => {
+            stopMicrophoneTest();
+        };
+    }, [stopMicrophoneTest]);
 
     useEffect(() => {
+        if (currentStep === 2) {
+            refreshAiConfiguration();
+        }
+        if (currentStep !== 3) {
+            stopMicrophoneTest();
+        }
+
         let pollInterval: NodeJS.Timeout | undefined;
         let cancelled = false;
-        if (currentStep === 2) {
+        if (currentStep === 3) {
             performDiagnosis().then(() => {
                 if (cancelled) return;
                 pollInterval = setInterval(async () => {
@@ -194,7 +413,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
             cancelled = true;
             if (pollInterval) clearInterval(pollInterval);
         };
-    }, [currentStep]);
+    }, [currentStep, stopMicrophoneTest]);
 
     const isAccountReady = Boolean(!authState?.required || authState?.authenticated);
 
@@ -558,13 +777,177 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
                                 )}
 
                                 {currentStep === 2 && (
-                                    <div className="h-full flex flex-col justify-center space-y-8">
-                                        <div className="text-center space-y-3">
-                                            <h2 className="text-4xl font-heading font-light text-white tracking-tight">Hardware &amp; Speech</h2>
-                                            <p className="text-white/40 leading-relaxed font-light max-w-md mx-auto">Detecting local Ollama models and configuring fast offline speech-to-text.</p>
+                                    <div className="space-y-6 max-w-md mx-auto">
+                                        <div className="text-center space-y-2">
+                                            <h2 className="text-3xl font-heading font-light text-white tracking-tight">
+                                                Connect AI Brain
+                                            </h2>
+                                            <p className="text-xs text-white/45 leading-relaxed">
+                                                Choose a free cloud tier (Gemini or Groq) or run 100% locally with Ollama so <code className="text-white/70">Ctrl+J</code> works right away.
+                                            </p>
                                         </div>
 
-                                        <div className="flex flex-col items-center gap-8 py-4">
+                                        {aiBrainConfigured && (
+                                            <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 flex items-center justify-between gap-3">
+                                                <div className="flex items-center gap-2 text-emerald-300 text-xs font-semibold">
+                                                    <Check size={14} />
+                                                    <span>AI Connected: {aiBrainSummary || 'Ready'}</span>
+                                                </div>
+                                                <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-300/70">
+                                                    Active
+                                                </span>
+                                            </div>
+                                        )}
+
+                                        <div className="grid grid-cols-5 gap-1.5 p-1 rounded-2xl bg-white/[0.03] border border-white/5">
+                                            {([
+                                                { id: 'gemini', label: 'Gemini' },
+                                                { id: 'groq', label: 'Groq' },
+                                                { id: 'openai', label: 'OpenAI' },
+                                                { id: 'claude', label: 'Claude' },
+                                                { id: 'ollama', label: 'Ollama' },
+                                            ] as const).map((tab) => (
+                                                <button
+                                                    key={tab.id}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setAiProviderTab(tab.id);
+                                                        setAiTestStatus({ type: null, message: '' });
+                                                        setApiKeyInput('');
+                                                    }}
+                                                    className={`py-2 rounded-xl text-[10px] font-mono uppercase tracking-wider transition-all ${
+                                                        aiProviderTab === tab.id
+                                                            ? 'bg-accent-primary text-[#020205] font-bold'
+                                                            : 'text-white/50 hover:text-white hover:bg-white/5'
+                                                    }`}
+                                                >
+                                                    {tab.label}
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        {aiProviderTab === 'ollama' ? (
+                                            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">
+                                                <div className="flex items-center justify-between">
+                                                    <div className="text-xs font-medium text-white">Local Ollama Runtime</div>
+                                                    <span className={`text-[10px] font-mono ${systemInfo.ollama?.running ? 'text-emerald-400' : 'text-amber-300'}`}>
+                                                        {systemInfo.ollama?.running ? 'Running' : 'Not detected'}
+                                                    </span>
+                                                </div>
+                                                {hasLocalOllamaModel(systemInfo.ollama) ? (
+                                                    <div className="space-y-3">
+                                                        <p className="text-[11px] text-white/50">
+                                                            Detected {systemInfo.ollama?.models?.length} local model(s). Activate for 100% offline answers:
+                                                        </p>
+                                                        <button
+                                                            type="button"
+                                                            disabled={testingAiKey}
+                                                            onClick={() => handleUseLocalOllama(systemInfo.ollama?.models?.[0]?.name)}
+                                                            className="w-full py-2.5 rounded-xl bg-accent-primary/20 hover:bg-accent-primary/30 border border-accent-primary/30 text-xs font-semibold text-accent-primary transition-colors disabled:opacity-40"
+                                                        >
+                                                            {testingAiKey ? 'Connecting...' : `Use Local Ollama (${systemInfo.ollama?.models?.[0]?.name || 'Default'})`}
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-3">
+                                                        <p className="text-[11px] text-white/45 leading-relaxed">
+                                                            Install Ollama to run local models offline, or switch to the Gemini / Groq tab for a free 30-second cloud setup.
+                                                        </p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => window.electronAPI.openExternal('https://ollama.com/download')}
+                                                            className="inline-flex items-center gap-1.5 text-xs text-accent-primary hover:underline"
+                                                        >
+                                                            <span>Download Ollama</span>
+                                                            <ExternalLink size={12} />
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 space-y-4">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-xs font-medium text-white">
+                                                        {aiProviderTab === 'gemini'
+                                                            ? 'Google Gemini (Free Tier Recommended)'
+                                                            : aiProviderTab === 'groq'
+                                                                ? 'Groq (Fast Free Tier)'
+                                                                : aiProviderTab === 'openai'
+                                                                    ? 'OpenAI API Key'
+                                                                    : 'Anthropic Claude API Key'}
+                                                    </span>
+                                                    {(aiProviderTab === 'gemini' || aiProviderTab === 'groq') && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                window.electronAPI.openExternal(
+                                                                    aiProviderTab === 'gemini'
+                                                                        ? 'https://aistudio.google.com/app/apikey'
+                                                                        : 'https://console.groq.com/keys'
+                                                                )
+                                                            }
+                                                            className="inline-flex items-center gap-1 text-[11px] text-accent-primary hover:underline shrink-0"
+                                                        >
+                                                            <span>Get free key</span>
+                                                            <ExternalLink size={11} />
+                                                        </button>
+                                                    )}
+                                                </div>
+
+                                                <div className="relative">
+                                                    <KeyRound size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/30" />
+                                                    <input
+                                                        type="password"
+                                                        value={apiKeyInput}
+                                                        onChange={(e) => {
+                                                            setApiKeyInput(e.target.value);
+                                                            if (aiTestStatus.type) setAiTestStatus({ type: null, message: '' });
+                                                        }}
+                                                        placeholder={`Paste your ${aiProviderTab} API key...`}
+                                                        className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-xs text-white placeholder:text-white/30 outline-none focus:border-accent-primary/40"
+                                                    />
+                                                </div>
+
+                                                <button
+                                                    type="button"
+                                                    disabled={testingAiKey || !apiKeyInput.trim()}
+                                                    onClick={handleTestAndSaveApiKey}
+                                                    className="w-full py-2.5 rounded-xl bg-accent-primary/15 hover:bg-accent-primary/25 border border-accent-primary/25 text-[11px] font-mono uppercase tracking-widest text-accent-primary transition-colors disabled:opacity-35"
+                                                >
+                                                    {testingAiKey ? 'Testing Connection...' : 'Test & Save Key'}
+                                                </button>
+                                            </div>
+                                        )}
+
+                                        {aiTestStatus.message && (
+                                            <div
+                                                className={`rounded-xl px-4 py-2.5 text-xs border flex items-center gap-2 ${
+                                                    aiTestStatus.type === 'success'
+                                                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                                                        : 'bg-red-500/10 border-red-500/25 text-red-300'
+                                                }`}
+                                            >
+                                                {aiTestStatus.type === 'success' ? <Check size={14} /> : <AlertCircle size={14} />}
+                                                <span>{aiTestStatus.message}</span>
+                                            </div>
+                                        )}
+
+                                        {!aiBrainConfigured && (
+                                            <p className="text-[11px] text-white/35 text-center">
+                                                No key handy right now? You can click Continue and add a key later in Settings.
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
+
+                                {currentStep === 3 && (
+                                    <div className="h-full flex flex-col justify-center space-y-6">
+                                        <div className="text-center space-y-2">
+                                            <h2 className="text-3xl font-heading font-light text-white tracking-tight">Speech &amp; Audio</h2>
+                                            <p className="text-xs text-white/45 leading-relaxed max-w-md mx-auto">Install fast offline speech-to-text and run a quick 5-second microphone check before your first call.</p>
+                                        </div>
+
+                                        <div className="flex flex-col items-center gap-5 py-2">
                                             <div className="relative">
                                                 {/* Central Animated Pulse */}
                                                 <div className="absolute inset-0 bg-accent-primary/10 rounded-full blur-2xl animate-pulse" />
@@ -670,6 +1053,43 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
                                                                 <p className="text-[10px] text-red-300 leading-relaxed">{installError}</p>
                                                             )}
                                                         </div>
+
+                                                        <div className="rounded-xl border border-white/5 bg-black/20 p-3 text-left space-y-2">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="text-[9px] font-mono uppercase tracking-widest text-white/30 flex items-center gap-1.5">
+                                                                    <Volume2 size={11} className="text-accent-primary" /> Quick Microphone Check
+                                                                </span>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={isMicTesting ? stopMicrophoneTest : startMicrophoneTest}
+                                                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono uppercase tracking-wider flex items-center gap-1 transition-colors ${
+                                                                        isMicTesting
+                                                                            ? 'bg-red-500/15 text-red-300 border border-red-500/25'
+                                                                            : 'bg-white/10 text-white hover:bg-white/15'
+                                                                    }`}
+                                                                >
+                                                                    {isMicTesting ? <MicOff size={10} /> : <Mic size={10} />}
+                                                                    <span>{isMicTesting ? 'Stop' : 'Test Mic'}</span>
+                                                                </button>
+                                                            </div>
+                                                            <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                                                                <div
+                                                                    className={`h-full transition-all duration-75 ${micPeakDetected ? 'bg-emerald-400' : 'bg-accent-primary'}`}
+                                                                    style={{ width: `${micLevel}%` }}
+                                                                />
+                                                            </div>
+                                                            <p className="text-[10px] text-white/45 leading-relaxed">
+                                                                {micError
+                                                                    ? micError
+                                                                    : micPeakDetected
+                                                                        ? `Signal detected${micDeviceLabel ? ` on ${micDeviceLabel}` : ''}.`
+                                                                        : isMicTesting
+                                                                            ? 'Speak normally for a few seconds to test input levels...'
+                                                                            : micDeviceLabel
+                                                                                ? `Tested device: ${micDeviceLabel}`
+                                                                                : 'Verify your headset or laptop microphone before a live session.'}
+                                                            </p>
+                                                        </div>
                                                     </motion.div>
                                                 )}
                                             </div>
@@ -677,7 +1097,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
                                     </div>
                                 )}
 
-                                {currentStep === 3 && (
+                                {currentStep === 4 && (
                                     <div className="flex flex-col items-center text-center space-y-8 h-full justify-center py-6">
                                         <div className="relative">
                                             <div className="absolute inset-0 bg-accent-primary blur-[80px] opacity-20" />
@@ -699,8 +1119,19 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
                                         <div className="space-y-4">
                                             <h2 className="text-4xl font-heading font-light text-white tracking-tight">All Set</h2>
                                             <p className="text-white/40 leading-relaxed font-light max-w-sm mx-auto leading-relaxed">
-                                                Ghost Writer is ready. Start a meeting anytime or add your Resume, JD, or API keys in Settings.
+                                                Ghost Writer is ready. Start a meeting anytime or add your Resume, JD, or custom prompts in Settings.
                                             </p>
+                                            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                                <span className={`px-3 py-1 rounded-full text-[10px] font-mono border ${isAccountReady ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-white/10 bg-white/5 text-white/40'}`}>
+                                                    Account: {isAccountReady ? 'Signed In' : 'Pending'}
+                                                </span>
+                                                <span className={`px-3 py-1 rounded-full text-[10px] font-mono border ${aiBrainConfigured ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'}`}>
+                                                    AI: {aiBrainConfigured ? 'Connected' : 'Configure in Settings'}
+                                                </span>
+                                                <span className={`px-3 py-1 rounded-full text-[10px] font-mono border ${recommendedLocalSttReady ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-white/10 bg-white/5 text-white/50'}`}>
+                                                    Speech: {recommendedLocalSttReady ? 'Local STT Ready' : 'Cloud / Optional'}
+                                                </span>
+                                            </div>
                                         </div>
 
                                         <div className="grid grid-cols-2 gap-8 w-full max-w-md pt-6">
@@ -744,8 +1175,9 @@ const SetupWizard: React.FC<SetupWizardProps> = ({
                                 disabled={
                                     savingProfile
                                     || installingLocalStt
+                                    || testingAiKey
                                     || (currentStep === 1 && !isAccountReady)
-                                    || (currentStep === 2 && !canProceedFromDiagnosis(systemInfo))
+                                    || (currentStep === 3 && !canProceedFromDiagnosis(systemInfo))
                                 }
                                 className="group relative flex items-center justify-center gap-4 bg-accent-primary text-[#020205] px-12 h-16 rounded-2xl font-mono font-bold text-[10px] uppercase tracking-[0.3em] overflow-hidden transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-20 disabled:grayscale disabled:scale-100"
                             >

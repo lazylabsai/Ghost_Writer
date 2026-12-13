@@ -131,6 +131,60 @@ export function isLocalSttDownloading(systemInfo: SetupWizardSystemInfo): boolea
     );
 }
 
+export interface AiBrainCredentialsSnapshot {
+    hasGeminiKey?: boolean;
+    hasGroqKey?: boolean;
+    hasOpenaiKey?: boolean;
+    hasClaudeKey?: boolean;
+    hasNvidiaKey?: boolean;
+    hasDeepseekKey?: boolean;
+    hasOpenrouterKey?: boolean;
+}
+
+export function hasConfiguredAiBrain(params: {
+    credentials?: AiBrainCredentialsSnapshot | null;
+    ollama?: SetupWizardOllamaStatus | null;
+    activeProvider?: string | null;
+}): boolean {
+    const creds = params.credentials;
+    if (
+        creds?.hasGeminiKey ||
+        creds?.hasGroqKey ||
+        creds?.hasOpenaiKey ||
+        creds?.hasClaudeKey ||
+        creds?.hasNvidiaKey ||
+        creds?.hasDeepseekKey ||
+        creds?.hasOpenrouterKey
+    ) {
+        return true;
+    }
+
+    if (params.ollama?.running && hasLocalOllamaModel(params.ollama)) {
+        return true;
+    }
+
+    return Boolean(params.activeProvider && params.activeProvider !== 'none');
+}
+
+export function getConfiguredAiBrainSummary(params: {
+    credentials?: AiBrainCredentialsSnapshot | null;
+    ollama?: SetupWizardOllamaStatus | null;
+    activeProvider?: string | null;
+    activeModel?: string | null;
+}): string | null {
+    if (params.activeProvider && params.activeProvider !== 'none' && params.activeModel) {
+        return `${params.activeProvider} (${params.activeModel})`;
+    }
+    const creds = params.credentials;
+    if (creds?.hasGeminiKey) return 'Gemini API connected';
+    if (creds?.hasGroqKey) return 'Groq API connected';
+    if (creds?.hasOpenaiKey) return 'OpenAI API connected';
+    if (creds?.hasClaudeKey) return 'Claude API connected';
+    if (creds?.hasOpenrouterKey) return 'OpenRouter connected';
+    if (params.ollama?.running && hasLocalOllamaModel(params.ollama)) return 'Local Ollama ready';
+    return null;
+}
+
 export function canProceedFromDiagnosis(systemInfo: SetupWizardSystemInfo): boolean {
     if (!hasCompletedDiagnosis(systemInfo)) {
         return false;
