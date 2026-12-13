@@ -1,6 +1,6 @@
 # Privacy
 
-Ghost Writer is a Windows x64 private beta with local storage and optional cloud providers. It is not a promise that all processing is local.
+Ghost Writer is a free, local-first Windows x64 desktop assistant with local storage and optional cloud providers. It is not a promise that all processing is local.
 
 ## Data kept on the PC
 
@@ -17,6 +17,7 @@ If OS-backed secure storage is unavailable, the app refuses to save secrets or t
 
 ## Data that can leave the PC
 
+- **Account & Access Control (Supabase):** Signing in requires a verified email address and syncs basic account metadata (email, optional display/full name, app version, OS platform, hashed device identifier, entitlement status, and login timestamps) so updates and access controls work across sessions. Your audio, transcripts, resumes, job descriptions, project documents, and enrolled voice embeddings are **never** uploaded to Ghost Writer's account database.
 - In cloud room mode, microphone audio is sent to Deepgram for transcription and diarization.
 - Other configured cloud STT providers receive the audio submitted to them.
 - A configured cloud answer model receives the current question, relevant transcript history, recent generated-answer context, attached grounding documents, and an optional screenshot/OCR result needed for the request.
