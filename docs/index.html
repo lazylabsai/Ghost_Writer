@@ -38,9 +38,11 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body class="bg-brand-black text-brand-white font-sans antialiased overflow-x-hidden relative selection:bg-brand-blue selection:text-brand-white">
-    <div class="ambient-glow" style="top: -10%; left: -10%;"></div>
-    <div class="ambient-glow blue" style="top: 20%; right: -15%;"></div>
-    <div class="ambient-glow" style="bottom: -20%; left: 25%;"></div>
+    <div class="fixed inset-0 overflow-hidden pointer-events-none z-0" aria-hidden="true">
+        <div class="ambient-glow" style="top: -10%; left: -10%;"></div>
+        <div class="ambient-glow blue" style="top: 20%; right: -15%;"></div>
+        <div class="ambient-glow" style="bottom: -15%; left: 25%;"></div>
+    </div>
 
     <nav class="fixed w-full z-50 glass-nav transition-all duration-300 px-6 py-4">
         <div class="max-w-6xl mx-auto flex justify-between items-center gap-3">
@@ -285,9 +287,17 @@
                                     Automatically downloads the latest <code class="text-gray-200">Ghost.Writer.Setup.exe</code>, verifies its SHA-256 checksum, and launches setup. Local STT/diarization models remain optional downloads in Settings.
                                 </p>
                             </div>
-                            <div class="bg-black/40 p-3 rounded-lg flex items-center justify-between gap-3 border border-white/5 min-w-0">
-                                <code class="text-[11px] font-mono text-gray-300 overflow-x-auto whitespace-nowrap min-w-0">powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1 | iex"</code>
-                                <button onclick="copyCmd('win')" id="copyBtnWin" class="shrink-0 bg-brand-blue/10 hover:bg-brand-blue/20 text-brand-blue px-3 py-1 rounded text-[10px] font-black uppercase tracking-widest transition-all">Copy</button>
+                            <div class="rounded-xl overflow-hidden border border-white/10 bg-[#050507]">
+                                <div class="bg-white/[0.03] border-b border-white/10 px-3.5 py-2 flex items-center justify-between gap-3">
+                                    <div class="flex items-center gap-2 text-[11px] font-medium text-gray-400">
+                                        <span class="font-mono text-brand-purple font-bold">&gt;_</span>
+                                        <span>Windows PowerShell</span>
+                                    </div>
+                                    <button onclick="copyCmd('win')" id="copyBtnWin" class="shrink-0 bg-brand-blue/15 hover:bg-brand-blue/25 border border-brand-blue/30 text-brand-blue px-3 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider transition-all">Copy Command</button>
+                                </div>
+                                <div class="px-4 py-3.5 font-mono text-[11.5px] leading-relaxed text-gray-200 select-all">
+                                    <span class="text-brand-blue select-none mr-2">PS&gt;</span><code class="break-all sm:break-words text-gray-200">powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1 | iex"</code>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -612,19 +622,19 @@
             if (!btn) return;
 
             if (!btn.dataset.originalText) {
-                btn.dataset.originalText = btn.textContent || 'Copy';
+                btn.dataset.originalText = btn.textContent || 'Copy Command';
             }
 
             if (copyTimers.has(btnId)) {
                 clearTimeout(copyTimers.get(btnId));
             }
 
-            btn.textContent = 'Copied';
-            btn.classList.add('bg-green-500/20', 'text-green-400');
+            btn.textContent = 'Copied!';
+            btn.classList.add('bg-green-500/20', 'text-green-400', 'border-green-500/30');
 
             const timer = setTimeout(() => {
                 btn.textContent = btn.dataset.originalText;
-                btn.classList.remove('bg-green-500/20', 'text-green-400');
+                btn.classList.remove('bg-green-500/20', 'text-green-400', 'border-green-500/30');
                 copyTimers.delete(btnId);
             }, 2000);
             copyTimers.set(btnId, timer);

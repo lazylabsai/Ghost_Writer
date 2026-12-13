@@ -44,8 +44,10 @@
     class="bg-brand-black text-brand-white font-sans antialiased overflow-x-hidden relative selection:bg-brand-blue selection:text-brand-white">
 
     <!-- Ambient Glowing Background -->
-    <div class="ambient-glow" style="top: -10%; left: -10%;"></div>
-    <div class="ambient-glow blue" style="top: 50%; right: -15%;"></div>
+    <div class="fixed inset-0 overflow-hidden pointer-events-none z-0" aria-hidden="true">
+        <div class="ambient-glow" style="top: -10%; left: -10%;"></div>
+        <div class="ambient-glow blue" style="top: 50%; right: -15%;"></div>
+    </div>
 
     <!-- Navigation -->
     <nav class="fixed w-full z-50 glass-nav transition-all duration-300 px-6 py-4 animate-in">
