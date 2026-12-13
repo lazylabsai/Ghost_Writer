@@ -290,6 +290,7 @@ export class AppState {
       if (sqliteDb) {
         this.ragManager = new RAGManager({ db: sqliteDb });
         this.ragManager.setLLMHelper(this.processingHelper.getLLMHelper());
+        this.intelligenceManager.setRAGManager(this.ragManager);
         log.info('[AppState] RAGManager initialized');
         setTimeout(() => {
           this.ragManager?.processUnindexedRecentMeetings(100)

@@ -110,6 +110,8 @@ export interface ElectronAPI {
   setAirGapMode: (enabled: boolean) => Promise<{ success: boolean; error?: string; status?: FullPrivacyStatus }>
   getAirGapMode: () => Promise<boolean>
   getFullPrivacyStatus: () => Promise<FullPrivacyStatus>
+  getLiveCrossMeetingMemory: () => Promise<boolean>
+  setLiveCrossMeetingMemory: (enabled: boolean) => Promise<{ success: boolean; enabled?: boolean; error?: string }>
 
   // STT Provider Management
   setSttProvider: (provider: 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'local-native') => Promise<IpcActionResult>
@@ -545,6 +547,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getAirGapMode: () => ipcRenderer.invoke("get-air-gap-mode"),
   setAirGapMode: (enabled: boolean) => ipcRenderer.invoke("set-air-gap-mode", enabled),
   getFullPrivacyStatus: () => ipcRenderer.invoke("get-full-privacy-status"),
+  getLiveCrossMeetingMemory: () => ipcRenderer.invoke("get-live-cross-meeting-memory"),
+  setLiveCrossMeetingMemory: (enabled: boolean) => ipcRenderer.invoke("set-live-cross-meeting-memory", enabled),
 
   // Local Native STT setup
   listLocalSttModels: () => ipcRenderer.invoke("list-local-stt-models"),

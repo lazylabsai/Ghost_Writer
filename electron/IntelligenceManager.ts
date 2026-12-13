@@ -62,6 +62,7 @@ import type { SummarySessionMode, SessionMode } from './llm';
 import { DatabaseManager, Meeting } from './db/DatabaseManager';
 import { ContextDocumentManager } from './services/ContextDocumentManager';
 import { CredentialsManager } from './services/CredentialsManager';
+import type { RAGManager } from './rag/RAGManager';
 const crypto = require('crypto');
 import { app } from 'electron';
 const log = logger.createChild('IntelligenceManager');
@@ -243,6 +244,7 @@ export class IntelligenceManager extends EventEmitter {
     private activeAnswerRequestId: string | null = null;
     private answerCancellationToken: AbortController | null = null;
     private readonly completedAnswerRequests = new Map<string, AnswerStreamEvent>();
+    private ragManager: RAGManager | null = null;
 
 
 
@@ -280,6 +282,23 @@ export class IntelligenceManager extends EventEmitter {
         this.followUpLLM = new FollowUpLLM(this.llmHelper);
         this.recapLLM = new RecapLLM(this.llmHelper);
         this.followUpQuestionsLLM = new FollowUpQuestionsLLM(this.llmHelper);
+        this.wireMeetingMemoryProvider();
+    }
+
+    public setRAGManager(ragManager: RAGManager | null): void {
+        this.ragManager = ragManager;
+        this.wireMeetingMemoryProvider();
+    }
+
+    private wireMeetingMemoryProvider(): void {
+        if (!this.ragManager) {
+            this.meetingCopilot.setPastMeetingMemoryProvider(null);
+            return;
+        }
+        const rag = this.ragManager;
+        this.meetingCopilot.setPastMeetingMemoryProvider((query, excludeMeetingId) =>
+            rag.retrieveLiveMeetingMemory(query, { excludeMeetingId })
+        );
     }
 
     public setModel(modelName: string): void {
@@ -737,6 +756,7 @@ export class IntelligenceManager extends EventEmitter {
                 intentResult,
                 imagePaths: targetImagePaths,
                 signal: cancellationToken.signal,
+                activeMeetingId: this.currentMeetingSessionId || undefined,
             });
 
             let fullAnswer = '';
@@ -1022,7 +1042,13 @@ export class IntelligenceManager extends EventEmitter {
         try {
             const sessionMode = resolveActiveSessionMode();
             const context = this.getFormattedContext(120);
-            const answer = await this.sessionAnswerOrchestrator.generateManualAnswer(sessionMode, question, context);
+            const answer = await this.sessionAnswerOrchestrator.generateManualAnswer(
+                sessionMode,
+                question,
+                context,
+                undefined,
+                this.currentMeetingSessionId || undefined
+            );
 
             if (answer) {
                 // Store in context

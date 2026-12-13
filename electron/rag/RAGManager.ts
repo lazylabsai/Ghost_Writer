@@ -134,11 +134,12 @@ export class RAGManager {
         // Build prompt with intent hint
         const prompt = buildRAGPrompt(query, context.formattedContext, 'meeting', context.intent);
 
-        // Stream response
-        const stream = this.llmHelper.streamChatWithGemini({
+        // Stream response (provider-agnostic)
+        const stream = this.llmHelper.streamChat({
             message: query,
             context: context.formattedContext,
             systemPrompt: prompt,
+            signal: abortSignal,
         });
 
         for await (const chunk of stream) {
@@ -169,11 +170,12 @@ export class RAGManager {
         // Build prompt with intent hint
         const prompt = buildRAGPrompt(query, context.formattedContext, 'global', context.intent);
 
-        // Stream response
-        const stream = this.llmHelper.streamChatWithGemini({
+        // Stream response (provider-agnostic)
+        const stream = this.llmHelper.streamChat({
             message: query,
             context: context.formattedContext,
             systemPrompt: prompt,
+            signal: abortSignal,
         });
 
         for await (const chunk of stream) {
@@ -196,6 +198,99 @@ export class RAGManager {
             yield* this.queryMeeting(currentMeetingId, query, abortSignal);
         } else {
             yield* this.queryGlobal(query, abortSignal);
+        }
+    }
+
+    /**
+     * Retrieve lightweight cross-meeting memory snippets for live calls within a strict latency budget.
+     */
+    async retrieveLiveMeetingMemory(
+        query: string,
+        options: {
+            excludeMeetingId?: string;
+            maxTokens?: number;
+            topK?: number;
+            timeoutMs?: number;
+        } = {}
+    ): Promise<{ formattedContext: string; meetingTitles: string[]; chunkCount: number }> {
+        const emptyResult: { formattedContext: string; meetingTitles: string[]; chunkCount: number } = {
+            formattedContext: '',
+            meetingTitles: [],
+            chunkCount: 0,
+        };
+        const trimmedQuery = query.trim();
+        if (!this.embeddingPipeline.isReady() || trimmedQuery.length < 6) {
+            return emptyResult;
+        }
+
+        const timeoutMs = options.timeoutMs ?? 450;
+        const metadataCache = new Map<string, { title: string; dateLabel: string }>();
+
+        const lookupMeetingMeta = (meetingId: string): { title: string; dateLabel: string } => {
+            const cached = metadataCache.get(meetingId);
+            if (cached) return cached;
+
+            let title = 'Previous Meeting';
+            let dateLabel = '';
+            try {
+                const row = this.db
+                    .prepare('SELECT id, title, created_at FROM meetings WHERE id = ?')
+                    .get(meetingId) as { id: string; title?: string | null; created_at?: string | null } | undefined;
+                if (row?.title?.trim()) {
+                    title = row.title.trim();
+                }
+                if (row?.created_at) {
+                    const parsedDate = new Date(row.created_at);
+                    if (!Number.isNaN(parsedDate.getTime())) {
+                        dateLabel = parsedDate.toISOString().slice(0, 10);
+                    }
+                }
+            } catch (error) {
+                log.warn('Failed to look up meeting metadata for live memory header:', error);
+            }
+
+            const resolved = { title, dateLabel };
+            metadataCache.set(meetingId, resolved);
+            return resolved;
+        };
+
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const retrievalPromise = this.retriever.retrieveGlobal(trimmedQuery, {
+                excludeMeetingId: options.excludeMeetingId,
+                maxTokens: options.maxTokens ?? 700,
+                topK: options.topK ?? 4,
+                minSimilarity: 0.35,
+                formatMeetingHeader: (meetingId) => {
+                    const meta = lookupMeetingMeta(meetingId);
+                    return meta.dateLabel
+                        ? `[Past Meeting: "${meta.title}" (${meta.dateLabel})]`
+                        : `[Past Meeting: "${meta.title}"]`;
+                },
+            });
+
+            const timeoutPromise = new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), timeoutMs);
+            });
+
+            const context = await Promise.race([retrievalPromise, timeoutPromise]);
+            if (!context || context.chunks.length === 0 || !context.formattedContext.trim()) {
+                return emptyResult;
+            }
+
+            const meetingTitles = [...new Set(context.meetingIds.map((id) => lookupMeetingMeta(id).title))];
+            return {
+                formattedContext: context.formattedContext,
+                meetingTitles,
+                chunkCount: context.chunks.length,
+            };
+        } catch (error) {
+            log.warn('Live cross-meeting memory retrieval failed gracefully:', error);
+            return emptyResult;
+        } finally {
+            if (timer) {
+                clearTimeout(timer);
+            }
         }
     }
 
