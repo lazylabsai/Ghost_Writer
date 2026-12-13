@@ -10,6 +10,10 @@ describe('public website download and automated release flow', () => {
     const html = readRepoFile('docs', 'index.html');
     expect(html).toContain('https://github.com/lazylabsai/Ghost_Writer/releases/latest/download/Ghost.Writer.Setup.exe');
     expect(html).toContain('https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1');
+    expect(html).toContain('local LLMs');
+    expect(html).not.toContain('href="https://github.com/lazylabsai/Ghost_Writer/releases"');
+    expect(html).not.toContain('All Releases');
+    expect(html.toLowerCase()).not.toContain('ollama');
     expect(html.toLowerCase()).not.toContain('no account required');
     expect(html.toLowerCase()).not.toContain('4-digit pin');
   });
