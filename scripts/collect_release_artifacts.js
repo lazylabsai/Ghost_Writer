@@ -122,15 +122,18 @@ function writeChecksums(copiedFiles) {
 
 function writeReleaseNotes(assets) {
     const notes = [
-        `# Ghost Writer ${packageJson.version}`,
+        `# Ghost Writer v${packageJson.version}`,
         "",
-        "## Positioning",
-        "Ghost Writer v1.0.0 ships as a desktop beta for individual users.",
+        "## Overview",
+        `Ghost Writer v${packageJson.version} ships as a Windows x64 desktop release.`,
         "",
         "## Supported platforms",
         ...launchConfig.release.supportedPlatforms.map((platform) => `- ${platform.label}`),
         "",
-        "## Primary install commands",
+        "## Direct download",
+        `- Windows x64 Installer: ${getLatestDownloadUrl(launchConfig.release.windowsInstallerName)}`,
+        "",
+        "## One-line PowerShell installer",
         `- Windows: \`powershell -NoProfile -ExecutionPolicy Bypass -Command "irm ${getRawScriptUrl(launchConfig.release.installScriptWindows)} | iex"\``,
         "",
         "## Included artifacts",
@@ -162,6 +165,7 @@ function writeReleaseManifest(assets) {
         assets,
         install: {
             windows: {
+                installerUrl: getLatestDownloadUrl(launchConfig.release.windowsInstallerName),
                 scriptUrl: getRawScriptUrl(launchConfig.release.installScriptWindows),
                 command: `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm ${getRawScriptUrl(launchConfig.release.installScriptWindows)} | iex"`
             }
@@ -188,15 +192,35 @@ function main() {
     ensureCleanDirectory(artifactsDir);
 
     const copiedFiles = [];
+    const seenNames = new Set();
+    const recordCopiedFile = (name, targetPath) => {
+        if (seenNames.has(name)) {
+            return;
+        }
+        seenNames.add(name);
+        copiedFiles.push({
+            name,
+            checksum: sha256(targetPath)
+        });
+    };
+
     for (const entry of fs.readdirSync(releaseDir, { withFileTypes: true })) {
         if (entry.isFile() && COPYABLE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
             const sourcePath = path.join(releaseDir, entry.name);
             const targetPath = path.join(artifactsDir, entry.name);
             fs.copyFileSync(sourcePath, targetPath);
-            copiedFiles.push({
-                name: entry.name,
-                checksum: sha256(targetPath)
-            });
+            recordCopiedFile(entry.name, targetPath);
+
+            // Also publish a stable unversioned Windows installer name so website/download links never go stale.
+            const stableName = launchConfig.release.windowsInstallerName;
+            if (
+                /^Ghost\.Writer\.Setup\..+\.exe$/i.test(entry.name) &&
+                entry.name.toLowerCase() !== stableName.toLowerCase()
+            ) {
+                const stableTargetPath = path.join(artifactsDir, stableName);
+                fs.copyFileSync(sourcePath, stableTargetPath);
+                recordCopiedFile(stableName, stableTargetPath);
+            }
             continue;
         }
 

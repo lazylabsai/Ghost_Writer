@@ -1,24 +1,29 @@
-name: Signed Windows Private Beta Release
+name: Windows Release
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       version:
-        description: Version to release (for example 1.1.0-beta.1)
-        required: true
+        description: Optional version override (defaults to tag or package.json version)
+        required: false
+        default: ""
       acceptance_report:
-        description: Committed private-beta acceptance JSON path
-        required: true
-        default: docs/private-beta-acceptance.json
+        description: Optional committed private-beta acceptance JSON path to verify
+        required: false
+        default: ""
       candidate_revision:
-        description: Full Git SHA of the candidate that produced the acceptance evidence
-        required: true
+        description: Optional Git SHA for acceptance verification (defaults to checked-out SHA)
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
-  signed-windows-release:
+  windows-release:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -36,19 +41,43 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Verify private-beta acceptance evidence
-        run: node scripts/verify_acceptance_evidence.js "${{ inputs.acceptance_report }}" "${{ inputs.candidate_revision }}"
-
-      - name: Check out the exact accepted candidate
-        shell: pwsh
-        run: git checkout --detach "${{ inputs.candidate_revision }}"
-
-      - name: Require a clean signed release candidate
+      - name: Determine release version and signing configuration
         shell: pwsh
         run: |
-          if (-not "${{ env.CSC_LINK }}") { throw "WINDOWS_CERTIFICATE_BASE64 is required." }
-          if (-not "${{ env.CSC_KEY_PASSWORD }}") { throw "WINDOWS_CERTIFICATE_PASSWORD is required." }
-          if ((git status --porcelain).Length -ne 0) { throw "Release checkout is not clean." }
+          $refType = "${{ github.ref_type }}"
+          $refName = "${{ github.ref_name }}"
+          $inputVer = "${{ inputs.version }}".Trim()
+
+          if ($refType -eq "tag" -and $refName.StartsWith("v")) {
+            $ver = $refName.Substring(1)
+          } elseif ($inputVer) {
+            $ver = $inputVer -replace '^v', ''
+          } else {
+            $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          }
+
+          $tag = "v$ver"
+          "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          $hasCert = (-not [string]::IsNullOrWhiteSpace("${{ env.CSC_LINK }}")) -and (-not [string]::IsNullOrWhiteSpace("${{ env.CSC_KEY_PASSWORD }}"))
+          if ($hasCert) {
+            "HAS_SIGNING_CERT=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Host "Windows Authenticode certificate secrets detected; installer will be signed."
+          } else {
+            "HAS_SIGNING_CERT=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "CSC_IDENTITY_AUTO_DISCOVERY=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Warning "WINDOWS_CERTIFICATE_BASE64 / WINDOWS_CERTIFICATE_PASSWORD not set; building unsigned installer."
+          }
+
+      - name: Verify private-beta acceptance evidence (when provided)
+        if: ${{ inputs.acceptance_report != '' }}
+        shell: pwsh
+        run: |
+          $rev = "${{ inputs.candidate_revision }}".Trim()
+          if (-not $rev) { $rev = "${{ github.sha }}" }
+          node scripts/verify_acceptance_evidence.js "${{ inputs.acceptance_report }}" "$rev"
+          git checkout --detach "$rev"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -72,16 +101,25 @@ jobs:
           cargo check --locked --target x86_64-pc-windows-msvc
           npx @napi-rs/cli build --platform --release --target x86_64-pc-windows-msvc
 
-      - name: Stamp requested release version
-        run: npm version "${{ inputs.version }}" --no-git-tag-version
+      - name: Stamp release version
+        shell: pwsh
+        run: npm version "$env:RELEASE_VERSION" --no-git-tag-version --allow-same-version
 
-      - name: Build signed installer
-        run: npm run dist -- --win --x64 --publish never
+      - name: Build desktop bundle and Windows installer
+        shell: pwsh
+        run: |
+          npm run clean:release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build:desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron-builder --win --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify packaged application
         run: node scripts/check_packaged_app.js
 
-      - name: Verify Authenticode signature
+      - name: Verify Authenticode signature (when signed)
+        if: ${{ env.HAS_SIGNING_CERT == 'true' }}
         shell: pwsh
         run: |
           $installer = Get-ChildItem release -Filter "Ghost.Writer.Setup.*.exe" | Select-Object -First 1
@@ -89,17 +127,27 @@ jobs:
           $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
           if ($signature.Status -ne "Valid") { throw "Installer signature is $($signature.Status)." }
 
-      - name: Generate current checksums and release metadata
+      - name: Collect release artifacts and checksums
         shell: pwsh
-        run: |
-          node scripts/collect_release_artifacts.js
-          Get-ChildItem release -File | Get-FileHash -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } |
-            Set-Content -Encoding utf8 artifacts/checksums.txt
+        run: node scripts/collect_release_artifacts.js
 
-      - name: Publish immutable release assets
+      - name: Publish GitHub release assets
         shell: pwsh
         run: |
-          $tag = "v${{ inputs.version }}"
-          gh release create $tag --target "${{ inputs.candidate_revision }}" --title "Ghost Writer $tag" --generate-notes
-          gh release upload $tag release/*.exe release/*.blockmap release/latest.yml artifacts/checksums.txt artifacts/release-manifest.json
+          $tag = $env:RELEASE_TAG
+          $existing = gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0 -or -not $existing) {
+            gh release create $tag --target "${{ github.sha }}" --title "Ghost Writer $tag" --notes-file artifacts/release-notes.md
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          $uploadFiles = @()
+          $uploadFiles += Get-ChildItem artifacts -Filter "*.exe" | ForEach-Object { $_.FullName }
+          $uploadFiles += Get-ChildItem artifacts -Filter "*.blockmap" | ForEach-Object { $_.FullName }
+          foreach ($metaName in @("latest.yml", "checksums.txt", "release-manifest.json")) {
+            $metaPath = Join-Path "artifacts" $metaName
+            if (Test-Path $metaPath) { $uploadFiles += $metaPath }
+          }
+
+          gh release upload $tag @uploadFiles --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

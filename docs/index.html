@@ -6,7 +6,7 @@
     <title>Ghost Writer | Free Local-First Meeting &amp; Interview Copilot</title>
     <meta
         name="description"
-        content="Ghost Writer is a free, local-first Windows desktop assistant for live meetings and interviews. No account required."
+        content="Ghost Writer is a free, local-first Windows x64 desktop assistant for live meetings and interviews with one-click install and automatic updates."
     >
     <meta name="theme-color" content="#000000">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -35,7 +35,7 @@
             <div class="max-w-4xl mx-auto text-center">
                 <div class="inline-flex items-center gap-2 mb-8 px-4 py-1.5 rounded-full border border-gray-800 bg-brand-darkGray/80 backdrop-blur-sm text-sm text-gray-300">
                     <span class="w-2 h-2 rounded-full bg-brand-blue animate-pulse-fast"></span>
-                    Free &amp; local-first for Windows x64 — no account required
+                    Free &amp; local-first for Windows x64 &mdash; automatic updates
                 </div>
 
                 <h1 class="text-5xl md:text-7xl font-bold tracking-tight mb-8 leading-[1.1]">
@@ -47,12 +47,19 @@
                     Run offline speech-to-text and local Ollama AI on your PC, or bring your own cloud API keys. Audio and transcripts stay on your machine unless you choose a cloud provider.
                 </p>
 
-                <div class="flex flex-col sm:flex-row gap-4 justify-center mb-16">
+                <div class="flex flex-col sm:flex-row gap-4 justify-center mb-5">
                     <a
-                        href="#setup"
+                        href="https://github.com/lazylabsai/Ghost_Writer/releases/latest/download/Ghost.Writer.Setup.exe"
                         class="group relative px-8 py-4 bg-brand-white text-brand-black font-semibold rounded-xl overflow-hidden transition-all active:scale-95 flex items-center justify-center gap-3 hover:shadow-[0_0_30px_rgba(255,255,255,0.2)]"
                     >
-                        Get Started
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                        Download for Windows (.exe)
+                    </a>
+                    <a
+                        href="#setup"
+                        class="group relative px-8 py-4 glass-card text-brand-white font-semibold rounded-xl overflow-hidden transition-all active:scale-95 flex items-center justify-center gap-3 hover:bg-white/10"
+                    >
+                        PowerShell Install
                     </a>
                     <a
                         href="#demo"
@@ -61,6 +68,10 @@
                         Watch Demo
                     </a>
                 </div>
+                <p class="text-xs text-gray-500 mb-14">
+                    Windows 10/11 (x64) &middot; Auto-updates included &middot; Free account sign-in &middot;
+                    <a href="https://github.com/lazylabsai/Ghost_Writer/releases" target="_blank" rel="noopener noreferrer" class="text-brand-blue hover:underline">All Releases</a>
+                </p>
             </div>
         </section>
 
@@ -93,7 +104,7 @@
                             <span class="text-brand-blue">Private by default.</span>
                         </h2>
                         <p class="text-gray-400 text-lg mb-8 leading-relaxed font-light">
-                            No account required. Audio and transcripts stay on your PC unless you configure a cloud provider, and telemetry is OFF by default. Remote companion viewing is disabled until you turn it on.
+                            Free account sign-in activates your workspace. Audio and transcripts stay on your PC unless you configure a cloud provider, and telemetry is OFF by default. Remote companion viewing stays disabled until you turn it on.
                         </p>
                         <ul class="space-y-4 text-sm text-gray-400">
                             <li class="flex items-center gap-3">
@@ -117,7 +128,7 @@
                                     <svg class="w-8 h-8 text-brand-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
                                 </div>
                                 <h4 class="text-white text-xl font-bold mb-2">Locked Session</h4>
-                                <p class="text-gray-500 text-xs">Enter 4-digit PIN to view answers</p>
+                                <p class="text-gray-500 text-xs">Enter 6-digit PIN to view answers</p>
                             </div>
                         </div>
                         <div class="absolute -top-10 -right-10 w-48 h-48 bg-brand-blue/20 blur-[80px] rounded-full"></div>
@@ -137,34 +148,61 @@
                 <div class="grid md:grid-cols-3 gap-8">
                     <div class="relative">
                         <div class="text-[80px] font-bold text-white/5 absolute -top-12 -left-4">01</div>
-                        <h3 class="text-xl font-bold mb-4 text-brand-blue">Install</h3>
-                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Run the one-command installer below to deploy Ghost Writer to your local user directory.</p>
+                        <h3 class="text-xl font-bold mb-4 text-brand-blue">Download &amp; Install</h3>
+                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Download <code class="text-gray-200">Ghost.Writer.Setup.exe</code> directly or run the PowerShell command below. No Node.js, Git, or build tools needed.</p>
                     </div>
                     <div class="relative">
                         <div class="text-[80px] font-bold text-white/5 absolute -top-12 -left-4">02</div>
-                        <h3 class="text-xl font-bold mb-4 text-brand-purple">Configure</h3>
-                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Launch the app, enter your API keys (Gemini, Claude, or local Ollama), and upload your context documents.</p>
+                        <h3 class="text-xl font-bold mb-4 text-brand-purple">Sign In &amp; Configure</h3>
+                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Sign in or create your free account, install offline Local Native STT (or add Gemini/Claude/Ollama keys), and optionally upload context documents.</p>
                     </div>
                     <div class="relative">
                         <div class="text-[80px] font-bold text-white/5 absolute -top-12 -left-4">03</div>
-                        <h3 class="text-xl font-bold mb-4 text-green-400">Sync</h3>
-                    <p class="text-sm text-gray-400 leading-relaxed mb-6">Open the local URL and enter the generated six-digit PIN. Disable the server when the session ends.</p>
+                        <h3 class="text-xl font-bold mb-4 text-green-400">Launch &amp; Auto-Update</h3>
+                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Use <code class="text-gray-200">Ctrl+B</code> and <code class="text-gray-200">Ctrl+J</code> during calls or enable the optional 6-digit PIN browser viewer. New releases update automatically in-app.</p>
                     </div>
                 </div>
 
                 <div id="install" class="mt-20">
                     <div class="grid md:grid-cols-2 gap-6">
-                        <div class="glass-card p-6">
-                            <p class="text-[10px] text-brand-blue uppercase tracking-[0.3em] mb-3 font-black opacity-80">Windows x64</p>
+                        <div class="glass-card p-6 flex flex-col justify-between gap-4">
+                            <div>
+                                <p class="text-[10px] text-brand-blue uppercase tracking-[0.3em] mb-3 font-black opacity-80">Recommended &middot; Direct Download</p>
+                                <h4 class="text-lg font-semibold text-white mb-2">Windows x64 Installer (.exe)</h4>
+                                <p class="text-xs text-gray-400 leading-relaxed mb-4">
+                                    Always points to the newest GitHub Release with SHA-256 verification and automatic in-app updates. If Windows SmartScreen warns on early unsigned builds, choose <b>More info &rarr; Run anyway</b>.
+                                </p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-3">
+                                <a
+                                    href="https://github.com/lazylabsai/Ghost_Writer/releases/latest/download/Ghost.Writer.Setup.exe"
+                                    class="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-brand-white text-brand-black text-xs font-bold hover:opacity-90 transition-opacity"
+                                >
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                    Download Ghost.Writer.Setup.exe
+                                </a>
+                                <a
+                                    href="https://github.com/lazylabsai/Ghost_Writer/releases"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="text-xs text-gray-400 hover:text-white transition-colors"
+                                >
+                                    Checksums &amp; Release Notes &rarr;
+                                </a>
+                            </div>
+                        </div>
+
+                        <div class="glass-card p-6 flex flex-col justify-between gap-4">
+                            <div>
+                                <p class="text-[10px] text-brand-purple uppercase tracking-[0.3em] mb-3 font-black opacity-80">PowerShell One-Liner (Windows x64)</p>
+                                <p class="text-xs text-gray-400 leading-relaxed mb-4">
+                                    Automatically downloads the latest <code class="text-gray-200">Ghost.Writer.Setup.exe</code>, verifies its SHA-256 checksum, and launches setup. Local STT/diarization models remain optional downloads in Settings.
+                                </p>
+                            </div>
                             <div class="bg-black/40 p-3 rounded-lg flex items-center justify-between gap-4 border border-white/5">
                                 <code class="text-[11px] font-mono text-gray-300 overflow-hidden text-ellipsis whitespace-nowrap">powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1 | iex"</code>
                                 <button onclick="copyCmd('win')" id="copyBtnWin" class="shrink-0 bg-brand-blue/10 hover:bg-brand-blue/20 text-brand-blue px-3 py-1 rounded text-[10px] font-black uppercase tracking-widest transition-all">Copy</button>
                             </div>
-                        </div>
-
-                        <div class="glass-card p-6">
-                            <p class="text-[10px] text-brand-purple uppercase tracking-[0.3em] mb-3 font-black opacity-80">Optional local models</p>
-                            <p class="text-sm text-gray-400">Local STT and speaker-diarization models are checksummed downloads managed from Settings and are not bundled in the installer.</p>
                         </div>
                     </div>
                 </div>
@@ -368,9 +406,9 @@
                         </p>
                     </div>
                     <div class="glass-card p-6">
-                        <h3 class="text-lg font-semibold mb-2">How does the one-command install work?</h3>
+                        <h3 class="text-lg font-semibold mb-2">How do installation and auto-updates work?</h3>
                         <p class="text-sm text-gray-400 leading-relaxed">
-                        Source builds require the documented Windows toolchain. Promoted beta installers are Authenticode-signed; local development builds are not.
+                        Click the Windows installer button (or run the PowerShell command, which downloads and verifies <code class="text-gray-200">Ghost.Writer.Setup.exe</code> via SHA-256). No Node.js, Git, or developer tools are needed, and new releases update automatically inside the app.
                         </p>
                     </div>
                     <div class="glass-card p-6">
@@ -404,7 +442,7 @@
                     Free, local-first Windows assistant for consented meetings and interviews.
                     </p>
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-white/5 bg-white/5 text-[10px] font-bold text-gray-400 uppercase tracking-widest">
-                        v1.0.0 Free Release
+                        Windows x64 &middot; Auto-Updating
                     </div>
                 </div>
 
