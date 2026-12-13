@@ -1,8 +1,19 @@
 # Ghost Writer
 
-Ghost Writer is a Windows x64 private-beta desktop assistant for live meeting transcription and user-triggered answer drafting.
+Ghost Writer is a free, local-first Windows x64 desktop assistant for live meetings, interviews, transcription, and user-triggered answer drafting.
 
-## Private-beta scope
+## Download & Website
+
+- **Website:** [lazylabsai.github.io/Ghost_Writer](https://lazylabsai.github.io/Ghost_Writer/)
+- **Direct Windows Installer (`.exe`):** [Download Ghost.Writer.Setup.exe](https://github.com/lazylabsai/Ghost_Writer/releases/latest/download/Ghost.Writer.Setup.exe)
+- **All Releases & Checksums:** [GitHub Releases](https://github.com/lazylabsai/Ghost_Writer/releases)
+- **PowerShell One-Liner (SHA-256 verified):**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1 | iex"
+```
+
+## Overview & Capture Modes
 
 The beta supports two capture modes:
 
@@ -61,7 +72,9 @@ Hardware and real-meeting checks cannot be replaced by the skipped CI audio test
 
 ## Privacy and limitations
 
-Cloud STT sends microphone audio to the selected transcription provider. Cloud answer models receive the prompt context needed for the request. Local modes avoid those provider calls, but optional telemetry remains a separate opt-in setting. The remote viewer is disabled by default and, when enabled, is available only through a rate-limited local-network pairing flow with expiring tokens.
+Free account sign-in (via email verification code) activates your workspace and keeps release/access state synced, while automatic in-app updates pull signed or checksum-verified releases directly from GitHub Releases.
+
+Cloud STT sends microphone audio to the selected transcription provider. Cloud answer models receive the prompt context needed for the request. Local modes avoid those provider calls, and optional telemetry remains an opt-in setting (OFF by default). The mobile companion viewer is disabled by default and, when enabled, pairs over your local network using a generated 6-digit PIN, rate-limited verification, and expiring session tokens.
 
 Ghost Writer does not promise perfect speaker separation, zero transcription errors, invisibility, or a guaranteed answer. Users are responsible for obtaining consent and complying with workplace, interview, recording, and privacy rules.
 
@@ -69,7 +82,7 @@ See [Privacy](docs/PRIVACY.md), [Architecture](docs/ARCHITECTURE.md), [Troublesh
 
 ## Release status
 
-Do not promote an unsigned or stale artifact. A beta release requires a clean revision, a signed Windows installer, current checksums, zero critical/high production dependency findings, and committed acceptance evidence covering at least five successful real meetings.
+Pushing a `v*` tag triggers the automated [Windows Release workflow](.github/workflows/release.yml), which runs lint, test gates, native Rust addon compilation, NSIS packaging (`Ghost.Writer.Setup.<version>.exe` + `Ghost.Writer.Setup.exe`), `latest.yml`, and `checksums.txt` generation. Authenticode code signing runs automatically when `WINDOWS_CERTIFICATE_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD` repository secrets are configured; early unsigned builds may display a Windows SmartScreen prompt.
 
 Issues: [GitHub Issues](https://github.com/lazylabsai/Ghost_Writer/issues)
 
