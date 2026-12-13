@@ -6,7 +6,7 @@
     <title>Ghost Writer | Free Local-First Meeting &amp; Interview Copilot</title>
     <meta
         name="description"
-        content="Ghost Writer is a free, local-first Windows x64 desktop assistant for live meetings and interviews with one-click install and automatic updates."
+        content="Ghost Writer is a free, local-first Windows x64 desktop assistant for live meetings and interviews with one-click install and private on-device AI."
     >
     <meta name="theme-color" content="#000000">
     <link rel="icon" type="image/png" href="images/logo.png?v=1.2.1">
@@ -73,7 +73,7 @@
                 </div>
                 <div class="inline-flex items-center gap-2 mb-8 px-4 py-1.5 rounded-full border border-gray-800 bg-brand-darkGray/80 backdrop-blur-sm text-sm text-gray-300">
                     <span class="w-2 h-2 rounded-full bg-brand-blue animate-pulse-fast"></span>
-                    Free &amp; local-first for Windows x64 &mdash; automatic updates
+                    Free &amp; local-first for Windows x64
                 </div>
 
                 <h1 class="text-5xl md:text-7xl font-bold tracking-tight mb-8 leading-[1.1]">
@@ -107,7 +107,7 @@
                     </a>
                 </div>
                 <p class="text-xs text-gray-500 mb-14">
-                    Windows 10/11 (x64) &middot; Auto-updates included &middot; Free account sign-in
+                    Windows 10/11 (x64) &middot; Free account sign-in &middot; Local-first &amp; private
                 </p>
             </div>
         </section>
@@ -139,48 +139,72 @@
                     </button>
                 </div>
 
-                <!-- Full-bleed Tour Showcase -->
-                <div id="demoGallery" tabindex="0" class="max-w-5xl mx-auto rounded-2xl border border-white/10 bg-[#060608] overflow-hidden shadow-2xl focus:outline-none focus:ring-2 focus:ring-brand-blue/50">
-                    <div class="relative bg-[#060608] aspect-[1440/860] w-full overflow-hidden">
-                        <img
-                            id="demoSlideImage"
-                            src="images/mockup.png?v=1.2.1"
-                            alt="Ghost Writer live desktop overlay and paired mobile companion"
-                            class="w-full h-full object-contain transition-opacity duration-200"
-                        >
-                    </div>
+                <!-- Full-bleed Tour Showcase with Clean Side Chevrons -->
+                <div class="flex items-center justify-center gap-4 max-w-6xl mx-auto">
+                    <button
+                        type="button"
+                        onclick="stepDemoSlide(-1)"
+                        aria-label="Previous demo screenshot"
+                        class="hidden sm:flex w-11 h-11 rounded-full bg-white/[0.04] hover:bg-white/[0.12] border border-white/10 text-gray-300 hover:text-white backdrop-blur-md transition-all items-center justify-center shrink-0"
+                    >
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+                    </button>
 
-                    <!-- Below-image Caption & Controls -->
-                    <div class="px-6 py-5 border-t border-white/10 bg-[#09090d] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div class="text-left">
-                            <div class="flex items-center gap-3 mb-1">
-                                <span id="demoSlideCounter" class="text-[11px] font-bold uppercase tracking-widest text-brand-blue">1 / 5</span>
-                                <h3 id="demoSlideTitle" class="text-lg font-bold text-white">Live Overlay &amp; Mobile Companion</h3>
-                            </div>
-                            <p id="demoSlideDesc" class="text-gray-400 text-sm">
-                                Real-time system audio &amp; mic transcription, cross-meeting memory recall, scratchpad notes, and optional 6-digit PIN browser display.
-                            </p>
-                        </div>
+                    <div id="demoGallery" tabindex="0" class="flex-1 min-w-0 max-w-5xl rounded-2xl border border-white/10 bg-[#060608] overflow-hidden shadow-2xl focus:outline-none focus:ring-2 focus:ring-brand-blue/50">
+                        <div class="relative bg-[#060608] aspect-[1440/860] w-full overflow-hidden">
+                            <img
+                                id="demoSlideImage"
+                                src="images/mockup.png?v=1.2.1"
+                                alt="Ghost Writer live desktop overlay and paired mobile companion"
+                                class="w-full h-full object-contain transition-opacity duration-200"
+                            >
 
-                        <div class="flex items-center gap-2 shrink-0">
+                            <!-- Mobile Side Arrows -->
                             <button
                                 type="button"
                                 onclick="stepDemoSlide(-1)"
                                 aria-label="Previous demo screenshot"
-                                class="px-3.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 text-xs font-semibold transition-colors"
+                                class="sm:hidden absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/70 hover:bg-black/90 border border-white/15 text-white flex items-center justify-center backdrop-blur-md transition-colors"
                             >
-                                &larr; Prev
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
                             </button>
                             <button
                                 type="button"
                                 onclick="stepDemoSlide(1)"
                                 aria-label="Next demo screenshot"
-                                class="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-semibold transition-colors"
+                                class="sm:hidden absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/70 hover:bg-black/90 border border-white/15 text-white flex items-center justify-center backdrop-blur-md transition-colors"
                             >
-                                Next &rarr;
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
                             </button>
                         </div>
+
+                        <!-- Clean Below-Image Caption & Dot Indicators -->
+                        <div class="px-6 py-5 border-t border-white/10 bg-[#09090d] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div class="text-left">
+                                <h3 id="demoSlideTitle" class="text-base sm:text-lg font-bold text-white mb-1">Live Overlay &amp; Mobile Companion</h3>
+                                <p id="demoSlideDesc" class="text-gray-400 text-sm">
+                                    Real-time system audio &amp; mic transcription, cross-meeting memory recall, scratchpad notes, and optional 6-digit PIN browser display.
+                                </p>
+                            </div>
+
+                            <div id="demoGalleryDots" class="flex items-center gap-2 shrink-0" aria-label="Slide indicators">
+                                <button type="button" onclick="setDemoSlide(0)" aria-label="Slide 1" class="demo-dot h-1.5 w-6 rounded-full bg-white transition-all"></button>
+                                <button type="button" onclick="setDemoSlide(1)" aria-label="Slide 2" class="demo-dot h-1.5 w-1.5 rounded-full bg-white/25 hover:bg-white/50 transition-all"></button>
+                                <button type="button" onclick="setDemoSlide(2)" aria-label="Slide 3" class="demo-dot h-1.5 w-1.5 rounded-full bg-white/25 hover:bg-white/50 transition-all"></button>
+                                <button type="button" onclick="setDemoSlide(3)" aria-label="Slide 4" class="demo-dot h-1.5 w-1.5 rounded-full bg-white/25 hover:bg-white/50 transition-all"></button>
+                                <button type="button" onclick="setDemoSlide(4)" aria-label="Slide 5" class="demo-dot h-1.5 w-1.5 rounded-full bg-white/25 hover:bg-white/50 transition-all"></button>
+                            </div>
+                        </div>
                     </div>
+
+                    <button
+                        type="button"
+                        onclick="stepDemoSlide(1)"
+                        aria-label="Next demo screenshot"
+                        class="hidden sm:flex w-11 h-11 rounded-full bg-white/[0.04] hover:bg-white/[0.12] border border-white/10 text-gray-300 hover:text-white backdrop-blur-md transition-all items-center justify-center shrink-0"
+                    >
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                    </button>
                 </div>
             </div>
         </section>
@@ -248,8 +272,8 @@
                     </div>
                     <div class="relative">
                         <div class="text-[80px] font-bold text-white/5 absolute -top-12 -left-4">03</div>
-                        <h3 class="text-xl font-bold mb-4 text-green-400">Launch &amp; Auto-Update</h3>
-                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Use <code class="text-gray-200">Ctrl+B</code> and <code class="text-gray-200">Ctrl+J</code> during calls or enable the optional 6-digit PIN browser viewer. New releases update automatically in-app.</p>
+                        <h3 class="text-xl font-bold mb-4 text-green-400">Launch &amp; Go Live</h3>
+                        <p class="text-sm text-gray-400 leading-relaxed mb-6">Use <code class="text-gray-200">Ctrl+B</code> and <code class="text-gray-200">Ctrl+J</code> during calls or enable the optional 6-digit PIN browser viewer. Start live transcription and grounded answers in seconds.</p>
                     </div>
                 </div>
 
@@ -260,7 +284,7 @@
                                 <p class="text-[10px] text-brand-blue uppercase tracking-[0.3em] mb-3 font-black opacity-80">Recommended &middot; Direct Download</p>
                                 <h4 class="text-lg font-semibold text-white mb-2">Windows x64 Installer (.exe)</h4>
                                 <p class="text-xs text-gray-400 leading-relaxed mb-4">
-                                    Always delivers the newest verified Windows build with SHA-256 verification and automatic in-app updates. If Windows SmartScreen warns on early unsigned builds, choose <b>More info &rarr; Run anyway</b>.
+                                    Always delivers the newest verified Windows build with SHA-256 verification. If Windows SmartScreen warns on early unsigned builds, choose <b>More info &rarr; Run anyway</b>.
                                 </p>
                             </div>
                             <div class="flex flex-wrap items-center gap-3">
@@ -502,9 +526,9 @@
                         </p>
                     </div>
                     <div class="glass-card p-6">
-                        <h3 class="text-lg font-semibold mb-2">How do installation and auto-updates work?</h3>
+                        <h3 class="text-lg font-semibold mb-2">How does installation work?</h3>
                         <p class="text-sm text-gray-400 leading-relaxed">
-                        Click the Windows installer button (or run the PowerShell command, which downloads and verifies <code class="text-gray-200">Ghost.Writer.Setup.exe</code> via SHA-256). No Node.js, Git, or developer tools are needed, and new releases update automatically inside the app.
+                        Click the Windows installer button (or run the PowerShell command, which downloads and verifies <code class="text-gray-200">Ghost.Writer.Setup.exe</code> via SHA-256). No Node.js, Git, or developer tools are needed.
                         </p>
                     </div>
                     <div class="glass-card p-6">
@@ -541,7 +565,7 @@
                     Free, local-first Windows assistant for consented meetings and interviews.
                     </p>
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-white/5 bg-white/5 text-[10px] font-bold text-gray-400 uppercase tracking-widest">
-                        Windows x64 &middot; Auto-Updating
+                        Windows x64 Desktop
                     </div>
                 </div>
 
@@ -683,7 +707,6 @@
             const img = document.getElementById('demoSlideImage');
             const title = document.getElementById('demoSlideTitle');
             const desc = document.getElementById('demoSlideDesc');
-            const counter = document.getElementById('demoSlideCounter');
 
             if (img) {
                 img.style.opacity = '0.35';
@@ -695,7 +718,6 @@
             }
             if (title) title.textContent = slide.title;
             if (desc) desc.textContent = slide.desc;
-            if (counter) counter.textContent = `${activeDemoIndex + 1} / ${total}`;
 
             const tabs = document.querySelectorAll('#demoGalleryTabs .demo-tab');
             tabs.forEach((tab, tabIdx) => {
@@ -706,6 +728,14 @@
                 } else {
                     tab.className = 'demo-tab px-4 py-2 rounded-full text-xs font-semibold transition-all bg-white/5 text-gray-400 border border-white/10 hover:text-white hover:bg-white/10';
                 }
+            });
+
+            const dots = document.querySelectorAll('#demoGalleryDots .demo-dot');
+            dots.forEach((dot, dotIdx) => {
+                const isActive = dotIdx === activeDemoIndex;
+                dot.className = isActive
+                    ? 'demo-dot h-1.5 w-6 rounded-full bg-white transition-all'
+                    : 'demo-dot h-1.5 w-1.5 rounded-full bg-white/25 hover:bg-white/50 transition-all';
             });
         }
 
