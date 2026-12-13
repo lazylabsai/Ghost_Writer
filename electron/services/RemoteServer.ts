@@ -137,8 +137,15 @@ export class RemoteServer {
                 this.sessionTimers.delete(ws);
             });
             
-            // Send a welcome message
-            ws.send(JSON.stringify({ type: 'status', message: 'Connected to Ghost Writer' }));
+            // Send a welcome message including configured PIN length
+            const { CredentialsManager } = require('./CredentialsManager');
+            const configuredPin = CredentialsManager.getInstance().getRemoteDisplayPin();
+            const pinLength = /^\d{4,8}$/.test(configuredPin) ? configuredPin.length : 6;
+            ws.send(JSON.stringify({
+                type: 'status',
+                message: 'Connected to Ghost Writer',
+                pinLength,
+            }));
         });
 
         this.server.on('error', (error) => {
@@ -163,7 +170,10 @@ export class RemoteServer {
     }
 
     public pushAnswer(answer: string, context?: string): void {
-        const payload = JSON.stringify({ type: 'answer', data: { answer, context } });
+        const payload = JSON.stringify({
+            type: 'answer',
+            data: { answer, context, timestamp: Date.now() },
+        });
         this.authenticatedClients.forEach((client) => {
             if (client.readyState === WebSocket.OPEN) {
                 client.send(payload);
@@ -172,7 +182,10 @@ export class RemoteServer {
     }
 
     public pushToken(token: string, intent?: string): void {
-        const payload = JSON.stringify({ type: 'token', data: { token, intent } });
+        const payload = JSON.stringify({
+            type: 'token',
+            data: { token, intent, timestamp: Date.now() },
+        });
         this.authenticatedClients.forEach((client) => {
             if (client.readyState === WebSocket.OPEN) {
                 client.send(payload);

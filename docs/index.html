@@ -19,14 +19,20 @@
     <div class="ambient-glow" style="bottom: -20%; left: 25%;"></div>
 
     <nav class="fixed w-full z-50 glass-nav transition-all duration-300 px-6 py-4">
-        <div class="max-w-6xl mx-auto flex justify-between items-center">
-            <a href="#" class="text-2xl font-bold tracking-tighter">Ghost Writer</a>
+        <div class="max-w-6xl mx-auto flex justify-between items-center gap-3">
+            <a href="#" class="text-xl sm:text-2xl font-bold tracking-tighter shrink-0">Ghost Writer</a>
             <div class="hidden md:flex gap-8 items-center text-sm font-medium text-gray-400">
                 <a href="#setup" class="hover:text-brand-white transition-colors">Setup</a>
                 <a href="#guide" class="hover:text-brand-white transition-colors">Guide</a>
                 <a href="#features" class="hover:text-brand-white transition-colors">Features</a>
                 <a href="#faq" class="hover:text-brand-white transition-colors">FAQ</a>
             </div>
+            <a
+                href="https://github.com/lazylabsai/Ghost_Writer/releases/latest/download/Ghost.Writer.Setup.exe"
+                class="md:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-white text-brand-black text-xs font-bold shrink-0"
+            >
+                Download .exe
+            </a>
         </div>
     </nav>
 
@@ -199,8 +205,8 @@
                                     Automatically downloads the latest <code class="text-gray-200">Ghost.Writer.Setup.exe</code>, verifies its SHA-256 checksum, and launches setup. Local STT/diarization models remain optional downloads in Settings.
                                 </p>
                             </div>
-                            <div class="bg-black/40 p-3 rounded-lg flex items-center justify-between gap-4 border border-white/5">
-                                <code class="text-[11px] font-mono text-gray-300 overflow-hidden text-ellipsis whitespace-nowrap">powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1 | iex"</code>
+                            <div class="bg-black/40 p-3 rounded-lg flex items-center justify-between gap-3 border border-white/5 min-w-0">
+                                <code class="text-[11px] font-mono text-gray-300 overflow-x-auto whitespace-nowrap min-w-0">powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lazylabsai/Ghost_Writer/main/install.ps1 | iex"</code>
                                 <button onclick="copyCmd('win')" id="copyBtnWin" class="shrink-0 bg-brand-blue/10 hover:bg-brand-blue/20 text-brand-blue px-3 py-1 rounded text-[10px] font-black uppercase tracking-widest transition-all">Copy</button>
                             </div>
                         </div>
