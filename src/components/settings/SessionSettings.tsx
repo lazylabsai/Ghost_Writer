@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
     Upload, FileText, Trash2, Check, AlertCircle,
     RotateCcw, Terminal, Briefcase, FileJson,
-    ClipboardList, Target
+    ClipboardList, Target, Sparkles
 } from 'lucide-react';
 import { createRendererLogger } from '../../lib/logger';
 const log = createRendererLogger('SessionSettings');
@@ -18,6 +18,7 @@ export const SessionSettings: React.FC<SessionSettingsProps> = ({ mode }) => {
 
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [liveCrossMeetingMemory, setLiveCrossMeetingMemory] = useState(true);
     const [status, setStatus] = useState<{ type: 'success' | 'error' | null, message: string }>({ type: null, message: '' });
 
     const file1InputRef = useRef<HTMLInputElement>(null);
@@ -33,10 +34,13 @@ export const SessionSettings: React.FC<SessionSettingsProps> = ({ mode }) => {
         try {
             setLoading(true);
 
-            const [globalInsts, docs] = await Promise.all([
+            const [globalInsts, docs, memoryEnabled] = await Promise.all([
                 window.electronAPI.getGlobalInstructions(),
-                window.electronAPI.getContextDocuments()
+                window.electronAPI.getContextDocuments(),
+                window.electronAPI.getLiveCrossMeetingMemory?.() ?? Promise.resolve(true)
             ]);
+
+            setLiveCrossMeetingMemory(Boolean(memoryEnabled));
 
             setGlobalInstructions(isInterview ? globalInsts.globalInterviewInstructions : globalInsts.globalMeetingInstructions);
 
@@ -273,6 +277,46 @@ export const SessionSettings: React.FC<SessionSettingsProps> = ({ mode }) => {
                     </p>
                 </div>
             </section>
+
+            {!isInterview && (
+                <section className="bg-[var(--bg-card-alpha)] backdrop-blur-xl rounded-3xl p-6 border border-white/5 shadow-2xl flex items-center justify-between gap-6">
+                    <div className="flex items-center gap-4">
+                        <div className="w-11 h-11 rounded-2xl bg-accent-primary/10 text-accent-primary flex items-center justify-center shrink-0">
+                            <Sparkles size={20} />
+                        </div>
+                        <div>
+                            <h3 className="text-base font-bold text-text-primary tracking-tight">Live Cross-Meeting Memory</h3>
+                            <p className="text-xs text-text-tertiary mt-0.5">
+                                Automatically recall relevant decisions and context from previous meetings during live calls.
+                            </p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked={liveCrossMeetingMemory}
+                        onClick={async () => {
+                            const nextVal = !liveCrossMeetingMemory;
+                            setLiveCrossMeetingMemory(nextVal);
+                            try {
+                                await window.electronAPI.setLiveCrossMeetingMemory?.(nextVal);
+                            } catch (err) {
+                                log.error('Failed to update live cross-meeting memory setting:', err);
+                                setLiveCrossMeetingMemory(!nextVal);
+                            }
+                        }}
+                        className={`relative w-12 h-6 rounded-full transition-colors shrink-0 ${
+                            liveCrossMeetingMemory ? 'bg-accent-primary' : 'bg-white/10'
+                        }`}
+                    >
+                        <span
+                            className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-white transition-transform ${
+                                liveCrossMeetingMemory ? 'translate-x-6' : 'translate-x-0'
+                            }`}
+                        />
+                    </button>
+                </section>
+            )}
 
             <div className="flex flex-col gap-10">
                 <section className="bg-[var(--bg-card-alpha)] backdrop-blur-xl rounded-3xl p-8 border border-white/5 shadow-2xl group hover:border-accent-primary/20 transition-all duration-500">
