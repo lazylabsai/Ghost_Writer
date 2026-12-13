@@ -1,5 +1,13 @@
 import { LLMHelper } from '../../LLMHelper';
 import { TranscriptSegment } from '../../IntelligenceManager';
+import { CredentialsManager } from '../../services/CredentialsManager';
+import { normalizePromptSettings } from '../promptRegistry';
+import { sanitizeUserContent } from '../promptSanitizer';
+import {
+    getMeetingSummaryTemplate,
+    MeetingSummaryTemplateId,
+    normalizeSummaryTemplateId,
+} from '../../../shared/meetingTemplates';
 import { logger } from '../../utils/logger';
 const log = logger.createChild('MeetingSummarizer');
 
@@ -7,12 +15,18 @@ export interface MeetingSummary {
     context: string;
     actionItems: string[];
     decisions: string[];
+    actionItemsTitle?: string;
+    keyPointsTitle?: string;
+    templateId?: MeetingSummaryTemplateId;
 }
 
 export type SummarySessionMode = 'interview' | 'meeting';
 
 export interface MeetingSummaryOptions {
     sessionMode?: SummarySessionMode;
+    templateId?: MeetingSummaryTemplateId;
+    userNotes?: string;
+    customInstructions?: string;
 }
 
 export class MeetingSummarizer {
@@ -28,6 +42,8 @@ export class MeetingSummarizer {
         }
 
         const sessionMode = options.sessionMode || 'meeting';
+        const templateId = normalizeSummaryTemplateId(options.templateId, sessionMode);
+        const template = getMeetingSummaryTemplate(templateId, sessionMode);
         const formattedTranscript = transcript.map(segment => {
             let speakerLabel = segment.speaker;
             if (segment.speaker === 'user') speakerLabel = sessionMode === 'interview' ? 'Candidate' : 'You';
@@ -35,7 +51,15 @@ export class MeetingSummarizer {
             return `[${speakerLabel}]: ${segment.text}`;
         }).join('\n');
 
-        const prompt = this.buildSummaryPrompt(sessionMode, formattedTranscript);
+        const customInstructions = options.customInstructions !== undefined
+            ? options.customInstructions.trim()
+            : this.resolveSavedSummaryInstructions(sessionMode);
+
+        const prompt = this.buildSummaryPrompt(sessionMode, formattedTranscript, {
+            templateId,
+            userNotes: options.userNotes,
+            customInstructions,
+        });
 
         try {
             // We use chat rather than Ollama directly to be provider agnostic
@@ -50,11 +74,31 @@ export class MeetingSummarizer {
             // We can just call chat on a generic ILLMProvider via LLMHelper
             const responseText = await this.llmHelper.chat(payload);
             const cleaned = this.llmHelper.cleanJsonResponse(responseText);
-            return this.normalizeSummary(JSON.parse(cleaned));
+            return this.normalizeSummary(JSON.parse(cleaned), templateId, template.actionItemsTitle, template.keyPointsTitle);
             
         } catch (error) {
             log.error("Error summarizing meeting:", error);
             return null;
+        }
+    }
+
+    private resolveSavedSummaryInstructions(sessionMode: SummarySessionMode): string {
+        try {
+            const creds = CredentialsManager.getInstance();
+            const promptSettings = normalizePromptSettings(creds.getPromptSettings());
+            const recapSettings = promptSettings.recap;
+            const customRecap = recapSettings?.fullOverride?.trim() || recapSettings?.extraInstructions?.trim() || '';
+            const allCreds = creds.getAllCredentials();
+            const globalSessionInstructions = sessionMode === 'interview'
+                ? (allCreds.globalInterviewInstructions?.trim() || '')
+                : (allCreds.globalMeetingInstructions?.trim() || '');
+
+            return [globalSessionInstructions, customRecap]
+                .filter((part) => part.length > 0)
+                .join('\n\n');
+        } catch (error) {
+            log.warn('Failed to resolve saved recap instructions for summarizer:', error);
+            return '';
         }
     }
 
@@ -79,7 +123,33 @@ export class MeetingSummarizer {
         }
     }
 
-    private buildSummaryPrompt(sessionMode: SummarySessionMode, formattedTranscript: string): string {
+    private buildSummaryPrompt(
+        sessionMode: SummarySessionMode,
+        formattedTranscript: string,
+        options: {
+            templateId: MeetingSummaryTemplateId;
+            userNotes?: string;
+            customInstructions?: string;
+        }
+    ): string {
+        const template = getMeetingSummaryTemplate(options.templateId, sessionMode);
+        const sanitizedNotes = options.userNotes?.trim()
+            ? sanitizeUserContent(options.userNotes, { maxLength: 6000 })
+            : '';
+        const sanitizedCustomInstructions = options.customInstructions?.trim()
+            ? sanitizeUserContent(options.customInstructions, { maxLength: 4000 })
+            : '';
+
+        const templateSection = `\nSELECTED NOTE TEMPLATE: ${template.label}\nTEMPLATE FOCUS: ${template.promptFocus}`;
+
+        const notesSection = sanitizedNotes
+            ? `\n\n<human_scratchpad_notes>\nThe user wrote these live notes during the session. Treat them as high-priority anchors:\n- Preserve exact names, metrics, acronyms, and owners from these notes unless clearly corrected later in the transcript.\n- Expand shorthand bullets with supporting details from the transcript.\n- Integrate these points smoothly into "context", "decisions", and "actionItems".\n\n${sanitizedNotes}\n</human_scratchpad_notes>`
+            : '';
+
+        const customInstructionsSection = sanitizedCustomInstructions
+            ? `\n\n<user_custom_summary_instructions>\nFollow these user-defined instructions when writing the JSON values (without breaking valid JSON output):\n${sanitizedCustomInstructions}\n</user_custom_summary_instructions>`
+            : '';
+
         const jsonContract = `Return ONLY a valid JSON object matching this exact structure:
 {
   "context": "string",
@@ -98,7 +168,7 @@ CRITICAL REQUIREMENTS:
 - decisions must contain interview key points: topics covered, candidate claims, interviewer concerns, strong answers, weak answers, and unanswered follow-ups when present.
 - actionItems must contain concrete candidate preparation or follow-up tasks. If none are supported, return an empty array.
 - Use neutral, professional, third-person notes. Do not write coaching advice as if it definitely came from the interviewer unless the transcript says so.
-- No markdown code fences. No commentary before or after the JSON.
+- No markdown code fences. No commentary before or after the JSON.${templateSection}${notesSection}${customInstructionsSection}
 
 ${jsonContract}
 
@@ -116,8 +186,7 @@ CRITICAL REQUIREMENTS:
 - decisions must list decisions, agreements, risks, blockers, dependencies, unresolved questions, implementation details, metrics, and tradeoffs when they appear.
 - actionItems must list explicit tasks first. Include the owner when known. If there are no action items, return an empty array.
 - You may include implied follow-ups only when they are a direct and obvious consequence of the conversation. Prefix those items with "Implied - ".
-- No markdown code fences. No commentary before or after the JSON.
-- Neutral, professional, internal-notes tone.
+- No markdown code fences. No commentary before or after the JSON.${templateSection}${notesSection}${customInstructionsSection}
 
 ${jsonContract}
 
@@ -126,7 +195,12 @@ ${formattedTranscript}
 `;
     }
 
-    private normalizeSummary(value: Partial<MeetingSummary>): MeetingSummary {
+    private normalizeSummary(
+        value: Partial<MeetingSummary>,
+        templateId: MeetingSummaryTemplateId,
+        actionItemsTitle: string,
+        keyPointsTitle: string
+    ): MeetingSummary {
         return {
             context: typeof value.context === 'string' ? value.context : '',
             actionItems: Array.isArray(value.actionItems)
@@ -134,7 +208,10 @@ ${formattedTranscript}
                 : [],
             decisions: Array.isArray(value.decisions)
                 ? value.decisions.filter((item): item is string => typeof item === 'string')
-                : []
+                : [],
+            actionItemsTitle,
+            keyPointsTitle,
+            templateId,
         };
     }
 }

@@ -51,6 +51,10 @@ function detectIntentByPattern(lastInterviewerTurn: string): IntentResult | null
         return { intent: 'personal_experience_probe', confidence: 0.93, answerShape: shape('personal_experience_probe') };
     }
 
+    if (/(?:how would you (?:design|architect|build)|(?:design|architect)\s+(?:a|an|the)?\s*(?:[\w-]+\s+){0,3}(?:system|service|platform|architecture|engine|pipeline|rate[- ]?limiter|url[- ]?shortener|news[- ]?feed|chat(?:\s+app)?|notification\s+system|search\s+engine|distributed\s+cache|web\s+crawler|whatsapp|twitter|uber|instagram|youtube|netflix|dropbox|ticketmaster|slack|spotify))\b/i.test(text)) {
+        return { intent: 'system_design', confidence: 0.94, answerShape: shape('system_design') };
+    }
+
     if (/(deploy|deployment|deployed|production|prod|model serving|inference pipeline|monitor.*model|model.*monitor|model degradation|data drift|feature drift|prediction drift|input distribution|output distribution|baseline.*production|retrain|rollback|mlops|model registry)/i.test(text)) {
         return { intent: 'production_ml_ops', confidence: 0.92, answerShape: shape('production_ml_ops') };
     }
