@@ -312,6 +312,8 @@ export interface ElectronAPI {
   getAirGapMode: () => Promise<boolean>;
   setAirGapMode: (enabled: boolean) => Promise<{ success: boolean; error?: string; status?: FullPrivacyStatus }>;
   getFullPrivacyStatus: () => Promise<FullPrivacyStatus>;
+  getLiveCrossMeetingMemory: () => Promise<boolean>;
+  setLiveCrossMeetingMemory: (enabled: boolean) => Promise<{ success: boolean; enabled?: boolean; error?: string }>;
 
   // Customizable Prompts
   getPromptSettings: () => Promise<PromptSettingsRecord>;

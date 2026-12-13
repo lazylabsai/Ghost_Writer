@@ -17,10 +17,13 @@ export type QueryIntent =
 
 export interface RetrievalOptions {
     meetingId?: string;           // For meeting-scoped queries
+    excludeMeetingId?: string;    // Exclude active/current meeting from global lookup
     maxTokens?: number;           // Context token budget (default: 1500)
     topK?: number;                // Initial retrieval count (default: 8)
     recencyWeight?: number;       // 0-1, how much to weight recent (default: 0.3)
+    minSimilarity?: number;       // Minimum cosine similarity threshold (default: 0.25)
     intent?: QueryIntent;         // Override detected intent
+    formatMeetingHeader?: (meetingId: string) => string;
 }
 
 export interface RetrievedContext {
@@ -158,6 +161,9 @@ export class RAGRetriever {
             maxTokens = 1500,
             topK = 8,
             recencyWeight = 0.3,
+            minSimilarity = 0.25,
+            excludeMeetingId,
+            formatMeetingHeader,
             intent: overrideIntent
         } = options;
 
@@ -183,10 +189,12 @@ export class RAGRetriever {
         // Search both chunks and summaries
         const chunkResults = this.vectorStore.searchSimilar(queryEmbedding, {
             limit: topK * 2,
-            minSimilarity: 0.25
-        });
+            minSimilarity
+        }).filter(chunk => !excludeMeetingId || chunk.meetingId !== excludeMeetingId);
 
-        const summaryResults = this.vectorStore.searchSummaries(queryEmbedding, 5);
+        const summaryResults = this.vectorStore
+            .searchSummaries(queryEmbedding, 5)
+            .filter(summary => !excludeMeetingId || summary.meetingId !== excludeMeetingId);
 
         // Get meeting IDs from top summaries
         const relevantMeetingIds = new Set(summaryResults.map(s => s.meetingId));
@@ -239,7 +247,10 @@ export class RAGRetriever {
             // Sort chunks within meeting by timestamp
             chunks.sort((a, b) => a.startMs - b.startMs);
             const chunkTexts = chunks.map(c => formatChunkForContext(c)).join('\n');
-            contextParts.push(`--- Meeting ${meetingId} ---\n${chunkTexts}`);
+            const header = formatMeetingHeader
+                ? formatMeetingHeader(meetingId)
+                : `--- Meeting ${meetingId} ---`;
+            contextParts.push(`${header}\n${chunkTexts}`);
         }
 
         return {
