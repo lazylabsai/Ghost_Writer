@@ -47,4 +47,17 @@ describe('public website download and automated release flow', () => {
     expect(collectScript).toContain('launchConfig.release.windowsInstallerName');
     expect(collectScript).toContain('getLatestDownloadUrl');
   });
+
+  it('pre-creates ort-sys target directories before cargo check on Windows runners', () => {
+    const ciWorkflow = readRepoFile('.github', 'workflows', 'ci.yml');
+    const releaseWorkflow = readRepoFile('.github', 'workflows', 'release.yml');
+
+    for (const wf of [ciWorkflow, releaseWorkflow]) {
+      expect(wf).toContain('target\\x86_64-pc-windows-msvc\\debug\\examples');
+      expect(wf).toContain('target\\x86_64-pc-windows-msvc\\release\\examples');
+      expect(wf.indexOf('target\\x86_64-pc-windows-msvc\\debug\\examples')).toBeLessThan(
+        wf.indexOf('cargo check --locked --target x86_64-pc-windows-msvc')
+      );
+    }
+  });
 });
