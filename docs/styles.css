@@ -3,6 +3,27 @@
 
 html {
     scroll-padding-top: 80px;
+    color-scheme: dark;
+    scrollbar-color: rgba(255, 255, 255, 0.16) #050507;
+    scrollbar-width: thin;
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #050507;
+}
+
+::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
 }
 
 :root {
