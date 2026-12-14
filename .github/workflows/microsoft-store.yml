@@ -29,9 +29,9 @@ jobs:
           node-version: 24
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: stable
+          toolchain: "1.93.1"
           targets: x86_64-pc-windows-msvc
 
       - name: Install dependencies
@@ -44,9 +44,34 @@ jobs:
 
       - name: Build native audio addon
         working-directory: electron/native
+        shell: pwsh
+        env:
+          RUST_BACKTRACE: "1"
         run: |
+          foreach ($dir in @(
+            "target\debug\deps",
+            "target\debug\examples",
+            "target\debug\build\deps",
+            "target\debug\build\examples",
+            "target\release\deps",
+            "target\release\examples",
+            "target\release\build\deps",
+            "target\release\build\examples",
+            "target\x86_64-pc-windows-msvc\debug\deps",
+            "target\x86_64-pc-windows-msvc\debug\examples",
+            "target\x86_64-pc-windows-msvc\debug\build\deps",
+            "target\x86_64-pc-windows-msvc\debug\build\examples",
+            "target\x86_64-pc-windows-msvc\release\deps",
+            "target\x86_64-pc-windows-msvc\release\examples",
+            "target\x86_64-pc-windows-msvc\release\build\deps",
+            "target\x86_64-pc-windows-msvc\release\build\examples"
+          )) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          }
           cargo check --locked --target x86_64-pc-windows-msvc
-          npx @napi-rs/cli build --platform --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ..\..\node_modules\.bin\napi.cmd build --platform --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Microsoft Store AppX/MSIX package
         shell: pwsh

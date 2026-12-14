@@ -48,14 +48,18 @@ describe('public website download and automated release flow', () => {
     expect(collectScript).toContain('getLatestDownloadUrl');
   });
 
-  it('pre-creates ort-sys target directories before cargo check on Windows runners', () => {
+  it('pins Rust 1.93.1, pre-creates ort-sys nested build dirs, and uses pinned napi CLI across all Windows workflows', () => {
     const ciWorkflow = readRepoFile('.github', 'workflows', 'ci.yml');
     const releaseWorkflow = readRepoFile('.github', 'workflows', 'release.yml');
+    const storeWorkflow = readRepoFile('.github', 'workflows', 'microsoft-store.yml');
 
-    for (const wf of [ciWorkflow, releaseWorkflow]) {
-      expect(wf).toContain('target\\x86_64-pc-windows-msvc\\debug\\examples');
-      expect(wf).toContain('target\\x86_64-pc-windows-msvc\\release\\examples');
-      expect(wf.indexOf('target\\x86_64-pc-windows-msvc\\debug\\examples')).toBeLessThan(
+    for (const wf of [ciWorkflow, releaseWorkflow, storeWorkflow]) {
+      expect(wf).toContain('toolchain: "1.93.1"');
+      expect(wf).toContain('target\\x86_64-pc-windows-msvc\\debug\\build\\examples');
+      expect(wf).toContain('target\\x86_64-pc-windows-msvc\\release\\build\\examples');
+      expect(wf).toContain('..\\..\\node_modules\\.bin\\napi.cmd');
+      expect(wf).not.toContain('npx @napi-rs/cli');
+      expect(wf.indexOf('target\\x86_64-pc-windows-msvc\\debug\\build\\examples')).toBeLessThan(
         wf.indexOf('cargo check --locked --target x86_64-pc-windows-msvc')
       );
     }
